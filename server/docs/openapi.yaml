@@ -22006,7 +22006,7 @@ paths:
                   maxLength: 2000
       responses:
         '200':
-          description: SSE 思考进度流（event: progress / done / error）
+          description: "SSE 思考进度流（event: progress / done / error）"
           content:
             text/event-stream:
               schema:
@@ -22158,7 +22158,7 @@ paths:
                   maxLength: 2000
       responses:
         '200':
-          description: SSE 思考进度流（event: progress / done / error）
+          description: "SSE 思考进度流（event: progress / done / error）"
           content:
             text/event-stream:
               schema:

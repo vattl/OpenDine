@@ -315,9 +315,8 @@ class KdsV2CommandContractTest {
 
         assertEquals(200, response.getStatus());
         assertEquals(0, result.get("code"));
-        verify(workflowService).reportLack(eq(10), eq(101), anyString(), eq(1), eq("售罄缺货"));
-        assertEquals(1, dish.getSold_out());
-        verify(dishService).updateById(eq(dish));
+        verify(workflowService).reportLack(eq(10), eq(101), anyString(), eq(1), eq("售罄缺货"), eq(Boolean.TRUE));
+        verify(dishService, never()).updateById(any());
     }
 
     @Test
