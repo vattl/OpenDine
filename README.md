@@ -5,6 +5,10 @@
     微信小程序点餐 + 智能收银 POS + 多租户 SaaS 管理端 + KDS 2.0 后厨流批协同 + AI 大模型与按需 Skill / MCP Agent 控制台
   </p>
   <p align="center">
+    <a href="https://op.laofei.com.cn"><strong>🌐 产品官网：https://op.laofei.com.cn</strong></a>
+  </p>
+  <p align="center">
+    <a href="https://op.laofei.com.cn"><img src="https://img.shields.io/badge/Website-op.laofei.com.cn-0ea5e9.svg" alt="Website"></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" alt="License"></a>
     <img src="https://img.shields.io/badge/Java-8%20%7C%2011%20%7C%2017-orange.svg" alt="Java">
     <img src="https://img.shields.io/badge/Spring%20Boot-2.3.2.RELEASE-brightgreen.svg" alt="Spring Boot">
