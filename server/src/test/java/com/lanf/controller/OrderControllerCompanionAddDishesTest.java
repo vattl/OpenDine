@@ -97,6 +97,11 @@ class OrderControllerCompanionAddDishesTest {
         when(dishShopMapper.selectOne(any(QueryWrapper.class))).thenReturn(ds);
 
         ReflectionTestUtils.setField(orderController, "orderService", orderService);
+        com.lanf.service.DiningAdmission dining = mock(com.lanf.service.DiningAdmission.class);
+        when(dining.admitted(100,"user_B")).thenReturn(true);
+        when(dining.admitted(100,"user_A")).thenReturn(true);
+        when(dining.menu(any(Order.class), org.mockito.ArgumentMatchers.eq("user_B"))).thenReturn(Collections.singletonMap("order_no","ORD-TABLE5-001"));
+        ReflectionTestUtils.setField(orderController, "diningAdmission", dining);
         ReflectionTestUtils.setField(orderController, "tableService", tableService);
         ReflectionTestUtils.setField(orderController, "orderDetailService", orderDetailService);
         ReflectionTestUtils.setField(orderController, "dishService", dishService);
@@ -290,6 +295,26 @@ class OrderControllerCompanionAddDishesTest {
         assertEquals(403, r.get("code"));
         assertEquals("无权给该订单加菜", r.get("msg"));
         verify(orderRevisionService, never()).assertExpected(any(Order.class), any());
+    }
+
+    @Test
+    void tableNumberAndOrderNumberDoNotConferMembership() {
+        Order order = createSampleOrder();
+        when(orderService.list(any(QueryWrapper.class))).thenReturn(Collections.singletonList(order));
+        when(orderService.getOne(any(QueryWrapper.class))).thenReturn(order);
+        MockHttpServletRequest visitor = new MockHttpServletRequest();
+        visitor.setAttribute(UserIdentityInterceptor.ATTR_USER_OPENID,"visitor");
+        visitor.addHeader("X-Shop-Id","1");
+        R denied = orderController.get("5","unsettled",visitor);
+        assertEquals(403,denied.get("code"));
+        org.junit.jupiter.api.Assertions.assertFalse(denied.containsKey("menu"));
+        org.junit.jupiter.api.Assertions.assertThrows(com.lanf.common.ApiException.class,
+                ()->orderController.get("ORD-TABLE5-001",visitor));
+        OrderDTO addition = new OrderDTO();
+        addition.setOrder_no("ORD-TABLE5-001");
+        addition.setTable_number("5");
+        addition.setOpenid("visitor");
+        assertEquals(403,orderController.addDishes(addition,visitor).get("code"));
     }
 
     @Test

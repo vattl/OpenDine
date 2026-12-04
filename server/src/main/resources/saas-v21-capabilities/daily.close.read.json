@@ -1,0 +1,29 @@
+{
+  "actionId": "daily.close.read",
+  "version": 1,
+  "description": "查询当前门店指定营业日的日结封账状态、实收净额、渠道明细与5项财务交叉核验结果",
+  "risk": "READ",
+  "permission": "daily:view",
+  "entitlement": "ai.chat.use",
+  "roles": [
+    "OWNER",
+    "MANAGER"
+  ],
+  "preconditions": [
+    "POS_MAPPED_STORE"
+  ],
+  "executorKey": "merchantReadQueryService",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "statDate": {
+        "type": "string",
+        "format": "date",
+        "minLength": 10,
+        "maxLength": 10
+      }
+    },
+    "required": []
+  }
+}

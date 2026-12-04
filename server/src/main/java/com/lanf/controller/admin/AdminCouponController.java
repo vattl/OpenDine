@@ -80,6 +80,9 @@ public class AdminCouponController {
     private CouponRedeemCodeMapper couponRedeemCodeMapper;
     @Autowired
     private UserMapper userMapper;
+
+    @Autowired
+    private com.lanf.service.IUserService userService;
     @Autowired
     private OrderMapper orderMapper;
     @Autowired
@@ -88,6 +91,9 @@ public class AdminCouponController {
     private ICouponService couponService;
     @Autowired
     private WeixinProperties weixinProperties;
+
+    @Autowired(required = false)
+    private com.lanf.saas.miniprogram.service.WechatMiniProgramCredentialResolver miniProgramCredentialResolver;
     @Autowired
     private HttpClientUtil httpClientUtil;
     @Autowired
@@ -149,14 +155,31 @@ public class AdminCouponController {
         if (!StringUtils.hasText(coupon.getCoupon_type())) {
             return R.error("coupon_type 不能为空");
         }
+        String validationErr = validateCouponDiscountAndThreshold(coupon, coupon.getCoupon_type());
+        if (validationErr != null) {
+            return R.error(validationErr);
+        }
         if (!StringUtils.hasText(coupon.getApply_dining_type())) {
             coupon.setApply_dining_type("all");
         }
         Date now = new Date();
         if (coupon.getCreate_time() == null) coupon.setCreate_time(now);
         if (coupon.getUpdate_time() == null) coupon.setUpdate_time(now);
+        if (coupon.getStart_time() == null) coupon.setStart_time(now);
+        if (coupon.getEnd_time() == null) coupon.setEnd_time(new Date(now.getTime() + 365L * 24L * 3600L * 1000L));
+        if (coupon.getValidity_time() == null || coupon.getValidity_time() < 0) coupon.setValidity_time(0);
+        if (coupon.getMin_amount() == null) coupon.setMin_amount(java.math.BigDecimal.ZERO);
         if (coupon.getStatus() == null) coupon.setStatus(1);
         if (coupon.getStock() == null) coupon.setStock(-1);
+        coupon.setCenter_visible(Integer.valueOf(1).equals(coupon.getCenter_visible()) ? 1 : 0);
+        if (coupon.getPer_user_limit() == null || coupon.getPer_user_limit() <= 0) {
+            coupon.setPer_user_limit(1);
+        }
+        String normCondType = com.lanf.service.support.CouponClaimConditionEvaluator
+                .normalizeType(coupon.getClaim_condition_type());
+        coupon.setClaim_condition_type(normCondType);
+        coupon.setClaim_condition_value(com.lanf.service.support.CouponClaimConditionEvaluator
+                .normalizeValue(normCondType, coupon.getClaim_condition_value()));
         if (coupon.getGranted_count() == null) {
             coupon.setGranted_count(0);
         }
@@ -426,19 +449,14 @@ public class AdminCouponController {
                     .put("grantedCount", 0);
         }
 
-        int granted = 0;
-        for (User user : targetUsers) {
-            String openid = user.getOpenid() != null ? user.getOpenid().trim() : null;
-            com.lanf.dto.R<Void> receiveRet = couponService.receiveCoupon(openid, couponId);
-            if (receiveRet == null || receiveRet.getCode() == null || receiveRet.getCode() != 0) {
-                String msg = (receiveRet != null && StringUtils.hasText(receiveRet.getMsg()))
-                        ? receiveRet.getMsg()
-                        : "批量发券失败";
-                log.warn("batch-send failed: couponId={}, shopId={}, openid={}, reason={}", couponId, sid, openid, msg);
-                return R.error(msg);
-            }
-            granted++;
+        List<String> targetOpenids = targetUsers.stream()
+                .map(user -> user.getOpenid().trim()).collect(Collectors.toList());
+        com.lanf.dto.R<Void> receiveRet = couponService.grantCouponsTrusted(targetOpenids, couponId);
+        if (receiveRet == null || receiveRet.getCode() == null || receiveRet.getCode() != 0) {
+            throw new IllegalStateException(receiveRet != null && StringUtils.hasText(receiveRet.getMsg())
+                    ? receiveRet.getMsg() : "批量发券失败");
         }
+        int granted = targetOpenids.size();
         log.info("batch-send granted: couponId={}, shopId={}, previewOnly=false, candidateUserCount={}, openidReadyCount={}, consumeMatchedCount={}, targetUserCount={}, grantedCount={}",
                 couponId, sid, candidateCount, openidReadyCount, targetUsers.size(), targetUsers.size(), granted);
         return R.ok()
@@ -606,7 +624,7 @@ public class AdminCouponController {
             if (!StringUtils.hasText(phone)) {
                 return R.error("openid 与 phone 至少填一项");
             }
-            User u = userMapper.selectOne(new QueryWrapper<User>().eq("phone", phone.trim()).last("LIMIT 1"));
+            User u = userService.getUserByPhone(phone);
             if (u == null || !StringUtils.hasText(u.getOpenid())) {
                 return R.error("手机号未绑定用户");
             }
@@ -614,7 +632,7 @@ public class AdminCouponController {
         } else {
             targetOpenid = targetOpenid.trim();
         }
-        com.lanf.dto.R<Void> ret = couponService.receiveCoupon(targetOpenid, couponId);
+        com.lanf.dto.R<Void> ret = couponService.grantCouponTrusted(targetOpenid, couponId);
         if (ret == null || ret.getCode() == null || ret.getCode() != 0) {
             return R.error(ret != null && StringUtils.hasText(ret.getMsg()) ? ret.getMsg() : "发券失败");
         }
@@ -641,16 +659,12 @@ public class AdminCouponController {
             return R.error("优惠券库存不足，当前库存 " + coupon.getStock()
                     + "，本次需发放 " + parsed.openids.size());
         }
-        int granted = 0;
-        for (String openid : parsed.openids) {
-            com.lanf.dto.R<Void> result = couponService.receiveCoupon(openid, couponId);
-            if (result == null || result.getCode() == null || result.getCode() != 0) {
-                String message = result != null && StringUtils.hasText(result.getMsg())
-                        ? result.getMsg() : "发券失败";
-                throw new IllegalStateException("批量发券失败，openid=" + openid + "，原因：" + message);
-            }
-            granted++;
+        com.lanf.dto.R<Void> result = couponService.grantCouponsTrusted(new ArrayList<>(parsed.openids), couponId);
+        if (result == null || result.getCode() == null || result.getCode() != 0) {
+            throw new IllegalStateException(result != null && StringUtils.hasText(result.getMsg())
+                    ? result.getMsg() : "批量发券失败");
         }
+        int granted = parsed.openids.size();
         return R.ok().put("couponId", couponId).put("fileName", file.getOriginalFilename())
                 .put("readCount", parsed.readCount).put("duplicateCount", parsed.duplicateCount)
                 .put("targetOpenidCount", parsed.openids.size()).put("grantedCount", granted);
@@ -1004,9 +1018,20 @@ public class AdminCouponController {
     }
 
     private String getAccessToken() {
+        String effectiveAppId = weixinProperties != null ? weixinProperties.getAppid() : null;
+        String effectiveSecret = weixinProperties != null ? weixinProperties.getSecret() : null;
+        if (miniProgramCredentialResolver != null) {
+            com.lanf.saas.miniprogram.service.WechatMiniProgramCredentialResolver.ResolvedCredentials resolved =
+                    miniProgramCredentialResolver.resolveForCurrentContext();
+            if (!resolved.isUsable()) {
+                return null;
+            }
+            effectiveAppId = resolved.getAppId();
+            effectiveSecret = resolved.getAppSecret();
+        }
         String url = "https://api.weixin.qq.com/cgi-bin/token"
-                + "?grant_type=client_credential&appid=" + weixinProperties.getAppid()
-                + "&secret=" + weixinProperties.getSecret();
+                + "?grant_type=client_credential&appid=" + effectiveAppId
+                + "&secret=" + effectiveSecret;
         String token = httpClientUtil.sendHttpGet(url);
         if (!StringUtils.hasText(token)) {
             return null;
@@ -1053,6 +1078,31 @@ public class AdminCouponController {
         if (!CouponShopFilter.appliesToShop(existing, sid)) {
             return R.error(4003, "优惠券不属于当前门店");
         }
+        String effectiveType = StringUtils.hasText(coupon.getCoupon_type())
+                ? coupon.getCoupon_type()
+                : existing.getCoupon_type();
+        if (coupon.getDiscount_value() != null || coupon.getMin_amount() != null) {
+            Coupon mergedCheck = new Coupon();
+            mergedCheck.setDiscount_value(coupon.getDiscount_value() != null ? coupon.getDiscount_value() : existing.getDiscount_value());
+            mergedCheck.setMin_amount(coupon.getMin_amount() != null ? coupon.getMin_amount() : existing.getMin_amount());
+            String validationErr = validateCouponDiscountAndThreshold(mergedCheck, effectiveType);
+            if (validationErr != null) {
+                return R.error(validationErr);
+            }
+        }
+        if (coupon.getCenter_visible() != null) {
+            coupon.setCenter_visible(Integer.valueOf(1).equals(coupon.getCenter_visible()) ? 1 : 0);
+        }
+        if (coupon.getPer_user_limit() != null && coupon.getPer_user_limit() <= 0) {
+            coupon.setPer_user_limit(1);
+        }
+        if (coupon.getClaim_condition_type() != null) {
+            String normCondType = com.lanf.service.support.CouponClaimConditionEvaluator
+                    .normalizeType(coupon.getClaim_condition_type());
+            coupon.setClaim_condition_type(normCondType);
+            coupon.setClaim_condition_value(com.lanf.service.support.CouponClaimConditionEvaluator
+                    .normalizeValue(normCondType, coupon.getClaim_condition_value()));
+        }
         coupon.setUpdate_time(new Date());
         couponMapper.updateById(coupon);
         return R.ok();
@@ -1074,6 +1124,26 @@ public class AdminCouponController {
         }
         boolean ok = couponMapper.deleteById(id) > 0;
         return ok ? R.ok() : R.error("删除失败");
+    }
+
+    private static String validateCouponDiscountAndThreshold(Coupon coupon, String rawType) {
+        if (coupon.getDiscount_value() == null) {
+            return "优惠面额/折扣值不能为空";
+        }
+        double dv = coupon.getDiscount_value().doubleValue();
+        if (Double.isNaN(dv) || Double.isInfinite(dv) || dv <= 0d) {
+            return "优惠面额/折扣值必须大于 0";
+        }
+        String type = rawType != null ? rawType.trim().toLowerCase() : "";
+        if ("discount".equals(type)) {
+            if (dv < 10d || dv >= 100d) {
+                return "折扣券数值请填写 10～99（例如 88 表示 8.8 折，90 表示 9 折）";
+            }
+        }
+        if (coupon.getMin_amount() != null && coupon.getMin_amount().doubleValue() < 0d) {
+            return "使用门槛金额不能小于 0";
+        }
+        return null;
     }
 }
 

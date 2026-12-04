@@ -1,4 +1,4 @@
-import 'package:admin_panel_flutter/src/features/kds_local/runtime/cashier_kds_token_vault.dart';
+import 'package:pos_app/src/features/kds_local/runtime/cashier_kds_token_vault.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

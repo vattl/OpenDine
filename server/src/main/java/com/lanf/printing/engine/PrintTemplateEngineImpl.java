@@ -1316,7 +1316,7 @@ public class PrintTemplateEngineImpl implements PrintTemplateEngine {
         String titleType = String.valueOf(cfg.getOrDefault("titleType", "SHOP_NAME"));
         String title = "CUSTOM".equalsIgnoreCase(titleType) && cfg.get("customTitle") != null
                 ? String.valueOf(cfg.get("customTitle"))
-                : (options != null && StringUtils.hasText(options.getBrandHeader()) ? options.getBrandHeader() : "老肥油边王");
+                : (options != null && StringUtils.hasText(options.getBrandHeader()) ? options.getBrandHeader() : "OpenDine 餐饮门店");
         title = interpolateVariables(title, order, options);
         String subTitle = cfg.get("subTitle") != null ? interpolateVariables(String.valueOf(cfg.get("subTitle")), order, options) : null;
         Object badge = options != null && options.getBindings() != null ? options.getBindings().get("reprint_badge") : null;

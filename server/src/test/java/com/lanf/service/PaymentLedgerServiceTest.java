@@ -192,6 +192,8 @@ class PaymentLedgerServiceTest {
     @Test
     void recordReversal_createsNegativeReversalEntries() {
         Order order = createOrder(5, "ORD-005", 10, 60.00);
+        Map<String,Object> currentDrawer=new LinkedHashMap<>();currentDrawer.put("drawer_id",301L);currentDrawer.put("shift_id",401L);currentDrawer.put("terminal_id","POS-01");currentDrawer.put("business_day","2026-10-03");
+        when(mapper.lockDefaultCashRefundContext(10)).thenReturn(Collections.singletonList(currentDrawer));
 
         PaymentLedger p1 = PaymentLedger.builder()
                 .id(101L)
@@ -296,6 +298,7 @@ class PaymentLedgerServiceTest {
     @Test
     void recordRefund_createsNegativeRefundEntry() {
         Order order = createOrder(7, "ORD-007", 10, 50.00);
+        when(mapper.selectById(501L)).thenReturn(PaymentLedger.builder().id(501L).shop_id(10).order_id(7L).order_no("ORD-007").entry_type("PAYMENT").channel("WECHAT").status("SUCCEEDED").source("NATIVE").trust_level("TRUST_HIGH").amount_fen(5000).mch_id("MCH-10").merchant_key("default").provider_transaction_id("TX-7").build());
         when(mapper.selectOne(any())).thenReturn(null);
         when(mapper.insert(any(PaymentLedger.class))).thenReturn(1);
 
@@ -327,6 +330,7 @@ class PaymentLedgerServiceTest {
     @Test
     void recordRefund_sameRequestWithDifferentFacts_rejectsIdempotencyConflict() {
         Order order = createOrder(12, "ORD-012", 10, 50.00);
+        when(mapper.selectById(501L)).thenReturn(PaymentLedger.builder().id(501L).shop_id(10).order_id(12L).order_no("ORD-012").entry_type("PAYMENT").channel("WECHAT").status("SUCCEEDED").source("NATIVE").trust_level("TRUST_HIGH").amount_fen(5000).mch_id("MCH-10").merchant_key("default").provider_transaction_id("TX-12").build());
         PaymentLedger existing = PaymentLedger.builder()
                 .id(1301L).request_id("REF-012").shop_id(10).order_id(12L).order_no("ORD-012")
                 .entry_type(PaymentLedger.ENTRY_TYPE_REFUND).channel(PaymentLedger.CHANNEL_WECHAT)

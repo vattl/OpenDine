@@ -745,7 +745,7 @@ class _RestaurantSidebar extends StatelessWidget {
           ),
           const SizedBox(height: 4),
           Text(
-            '松源海鲜街',
+            '当前门店',
             style: TextStyle(
               color: context.cashier.ink,
               fontSize: 21,
@@ -806,7 +806,7 @@ class _BrandMark extends StatelessWidget {
             ),
           ),
           Text(
-            '老肥\n油边王',
+            'OpenDine',
             textAlign: TextAlign.center,
             style: TextStyle(
               height: .95,

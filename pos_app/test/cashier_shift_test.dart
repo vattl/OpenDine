@@ -1,13 +1,14 @@
 import 'dart:convert';
 
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/features/cashier_shift/data/cashier_shift_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_shift/data/real_cashier_shift_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_shift/domain/cashier_shift.dart';
-import 'package:admin_panel_flutter/src/features/cashier_shift/presentation/cashier_shift_page.dart';
-import 'package:admin_panel_flutter/src/features/cashier_shift/presentation/cashier_shift_workbench.dart';
-import 'package:admin_panel_flutter/src/features/cashier_shell/presentation/cashier_app_theme.dart';
-import 'package:admin_panel_flutter/src/features/cashier_shell/presentation/cashier_components.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/features/cashier_shift/data/cashier_shift_repository.dart';
+import 'package:pos_app/src/features/cashier_shift/data/real_cashier_shift_repository.dart';
+import 'package:pos_app/src/features/cashier_shift/domain/cashier_shift.dart';
+import 'package:pos_app/src/features/cashier_shift/presentation/cashier_shift_page.dart';
+import 'package:pos_app/src/features/cashier_shift/presentation/cashier_shift_workbench.dart';
+import 'package:pos_app/src/features/cashier_shift/presentation/cashier_history_management_page.dart';
+import 'package:pos_app/src/features/cashier_shell/presentation/cashier_app_theme.dart';
+import 'package:pos_app/src/features/cashier_shell/presentation/cashier_components.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -520,12 +521,13 @@ void main() {
     });
 
     test(
-      'loads dashboard with shop header only when explicitly requested',
+      'loads an authoritative dashboard for the selected shop',
       () async {
         final transport = FakeHttpTransport({
-          'GET /admin/report/dashboard': jsonEncode({
+          'GET /cashier/report/daily-dashboard': jsonEncode({
             'code': 0,
             'data': {
+              'shopId': 2,
               'businessDay': {'todayRevenue': 88.8, 'revenueByPayChannel': []},
             },
           }),
@@ -542,14 +544,38 @@ void main() {
 
         expect(report.revenue, 88.8);
         expect(transport.requests.single.headers['X-Shop-Id'], '2');
+        expect(transport.requests.single.uri.queryParameters['scope'], 'shop');
       },
     );
+
+    test('rejects unavailable or mismatched report data', () async {
+      for (final data in [
+        {'businessDay': <String, Object?>{}},
+        {
+          'shopId': 9,
+          'businessDay': {'todayRevenue': 0},
+        },
+      ]) {
+        final transport = FakeHttpTransport({
+          'GET /cashier/report/daily-dashboard': jsonEncode({'code': 0, 'data': data}),
+        });
+        final repository = RealCashierShiftRepository(
+          AdminApiClient(
+            baseUrl: 'http://api.test',
+            transport: transport,
+            token: 'token',
+          ),
+        );
+        await expectLater(repository.loadTodayReport(shopId: 2),
+            throwsA(isA<FormatException>()));
+      }
+    });
 
     test(
       'omits stat_date query/body when null to let server resolve active shift window',
       () async {
         final transport = FakeHttpTransport({
-          'GET /admin/daily/summary': jsonEncode({
+          'GET /cashier/daily/summary': jsonEncode({
             'code': 0,
             'summary': {
               'stat_date': '2026-09-11',
@@ -563,7 +589,7 @@ void main() {
             'code': 0,
             'channels': {'微信支付': 1000.0, '现金': 880.0},
           }),
-          'POST /admin/daily/settle': jsonEncode({
+          'POST /cashier/daily/settle': jsonEncode({
             'code': 0,
             'dailyStat': {
               'stat_date': '2026-09-11',
@@ -636,7 +662,7 @@ void main() {
             ],
             'has_more': false,
           }),
-          'GET /admin/daily/z-reports': jsonEncode({
+          'GET /cashier/daily/z-reports': jsonEncode({
             'code': 0,
             'items': [
               {
@@ -696,7 +722,7 @@ void main() {
       'voidStaleTakeoutOrders posts to backend with stat_date and minutes (WI-036)',
       () async {
         final transport = FakeHttpTransport({
-          'POST /admin/daily/void-stale-takeout-orders': jsonEncode({
+          'POST /cashier/daily/void-stale-takeout-orders': jsonEncode({
             'code': 0,
             'voided_count': 2,
             'voided_amount': 48.0,
@@ -726,7 +752,7 @@ void main() {
 
         final req = transport.requests.single;
         expect(req.method, 'POST');
-        expect(req.uri.path, '/admin/daily/void-stale-takeout-orders');
+        expect(req.uri.path, '/cashier/daily/void-stale-takeout-orders');
         final body = jsonDecode(req.body!);
         expect(body['stat_date'], '2026-10-12');
         expect(body['minutes'], 30);
@@ -735,18 +761,36 @@ void main() {
   });
 
   group('CashierShiftPage', () {
-    testWidgets('shows centered start card when there is no active shift', (
+    testWidgets('shows centered start card when there is no active shift with takeover and history settle actions', (
       tester,
     ) async {
       final repository = _FakeCashierShiftRepository();
-      await _pumpPage(tester, repository: repository, canViewReport: false);
+      await _pumpPage(
+        tester,
+        repository: repository,
+        canViewReport: false,
+        canSettleDaily: true,
+      );
       await tester.pumpAndSettle();
 
       expect(find.text('尚未开班'), findsOneWidget);
       expect(find.text('开班'), findsOneWidget);
-      expect(find.text('暂无今日简报权限'), findsOneWidget);
+      expect(find.text('接班'), findsOneWidget);
+      expect(find.text('历史日结'), findsOneWidget);
       expect(repository.reportLoads, 0);
       expect(find.byType(Scaffold), findsOneWidget);
+
+      // Tap takeover button
+      await tester.tap(find.byKey(const Key('shift-takeover-button')));
+      await tester.pumpAndSettle();
+      expect(find.text('确认接班'), findsWidgets);
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pumpAndSettle();
+
+      // Tap history daily settle button
+      await tester.tap(find.byKey(const Key('history-daily-close-button')));
+      await tester.pumpAndSettle();
+      expect(find.byType(CashierHistoryManagementPage), findsOneWidget);
     });
 
     testWidgets(
@@ -823,7 +867,7 @@ void main() {
         await tester.tap(find.byKey(const Key('shift-detail-open-button')));
         await tester.pumpAndSettle();
 
-        expect(find.byType(CashierShiftHistoryPage), findsOneWidget);
+        expect(find.byType(CashierHistoryManagementPage), findsOneWidget);
         expect(find.text('班次 #1037 · 张倩'), findsOneWidget);
         expect(find.text('现金流水'), findsOneWidget);
       },
@@ -1426,7 +1470,7 @@ void main() {
       expect(find.text('长短款差异风控'), findsOneWidget);
       expect(find.text('营业日日结'), findsOneWidget);
       expect(find.text('当日 Z 报表'), findsOneWidget);
-      expect(find.text('归档'), findsOneWidget);
+      expect(find.text('历史日结'), findsWidgets);
       expect(find.byKey(const Key('daily-close-open-button')), findsOneWidget);
       expect(repository.dailyLoads, 2);
 
@@ -1496,9 +1540,268 @@ void main() {
     });
 
     testWidgets(
+      'daily settle automatically prints daily report and triggers logout when confirm button tapped',
+      (tester) async {
+        final repository = _FakeCashierShiftRepository(
+          shift: CashierShift.fromJson({'id': 1, 'start_cash': 100}),
+          dailySummary: const CashierDailySummary(
+            statDate: '2026-09-09',
+            totalAmount: 5213,
+            discountAmount: 186,
+            refundAmount: 86.5,
+            settled: false,
+          ),
+          dailyChannels: const {'wechat': 3210, 'alipay': 1540, 'cash': 463},
+        );
+
+        var loggedOut = false;
+        await _pumpPage(
+          tester,
+          repository: repository,
+          canViewReport: false,
+          canSettleDaily: true,
+          onLogout: () => loggedOut = true,
+        );
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(
+          find.byKey(const Key('daily-close-open-button')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('daily-close-open-button')));
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(find.text('运行预检并日结'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('运行预检并日结'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('cashier-daily-settle-password-input')),
+          'admin123',
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const Key('cashier-daily-settle-confirm-button')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+
+        final confirmBtn = find.byKey(
+          const Key('daily-settle-logout-confirm-button'),
+        );
+        expect(confirmBtn, findsOneWidget);
+        final msgFinder = find.textContaining('秒后自动退出登录');
+        expect(msgFinder, findsOneWidget);
+
+        final dialogFrame = find.ancestor(
+          of: confirmBtn,
+          matching: find.byType(CashierDialogFrame),
+        );
+        final scrollRect = tester.getRect(
+          find.descendant(
+            of: dialogFrame,
+            matching: find.byType(SingleChildScrollView),
+          ),
+        );
+        final iconRect = tester.getRect(
+          find.descendant(
+            of: dialogFrame,
+            matching: find.byIcon(Icons.check_circle_rounded),
+          ),
+        );
+        final msgRect = tester.getRect(msgFinder);
+        expect(iconRect.top >= scrollRect.top, isTrue);
+        expect(iconRect.bottom <= scrollRect.bottom, isTrue);
+        expect(msgRect.top >= scrollRect.top, isTrue);
+        expect(msgRect.bottom <= scrollRect.bottom, isTrue);
+
+        await tester.tap(confirmBtn);
+        await tester.pumpAndSettle();
+
+        expect(repository.settleCalls, 1);
+        expect(repository.printDailyReportCalls, 1);
+        expect(repository.lastPrintDailyReportDate, '2026-09-09');
+        expect(find.byType(CashierDailyClosePage), findsNothing);
+        expect(loggedOut, isTrue);
+      },
+    );
+
+    testWidgets(
+      'daily settle automatically triggers logout after 3 seconds countdown without tapping confirm',
+      (tester) async {
+        final repository = _FakeCashierShiftRepository(
+          shift: CashierShift.fromJson({'id': 1, 'start_cash': 100}),
+          dailySummary: const CashierDailySummary(
+            statDate: '2026-09-09',
+            totalAmount: 5213,
+            discountAmount: 186,
+            refundAmount: 86.5,
+            settled: false,
+          ),
+          dailyChannels: const {'wechat': 3210, 'alipay': 1540, 'cash': 463},
+        );
+
+        var loggedOut = false;
+        await _pumpPage(
+          tester,
+          repository: repository,
+          canViewReport: false,
+          canSettleDaily: true,
+          onLogout: () => loggedOut = true,
+        );
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(
+          find.byKey(const Key('daily-close-open-button')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('daily-close-open-button')));
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(find.text('运行预检并日结'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('运行预检并日结'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('cashier-daily-settle-password-input')),
+          'admin123',
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const Key('cashier-daily-settle-confirm-button')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+
+        expect(find.byKey(const Key('daily-settle-logout-confirm-button')), findsOneWidget);
+        expect(loggedOut, isFalse);
+
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.textContaining('2 秒'), findsOneWidget);
+        expect(loggedOut, isFalse);
+
+        await tester.pump(const Duration(seconds: 1));
+        expect(find.textContaining('1 秒'), findsOneWidget);
+        expect(loggedOut, isFalse);
+
+        await tester.pump(const Duration(seconds: 1));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(CashierDailyClosePage), findsNothing);
+        expect(loggedOut, isTrue);
+      },
+    );
+
+    testWidgets(
+      'daily settle pops pushed daily close route to expose root login page without blank dialog in dark theme',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final repository = _FakeCashierShiftRepository(
+          shift: CashierShift.fromJson({'id': 1, 'start_cash': 100}),
+          dailySummary: const CashierDailySummary(
+            statDate: '2026-09-09',
+            totalAmount: 5213,
+            discountAmount: 186,
+            refundAmount: 86.5,
+            settled: false,
+          ),
+          dailyChannels: const {'wechat': 3210, 'alipay': 1540, 'cash': 463},
+        );
+
+        var authenticated = true;
+        late StateSetter rootSetState;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: CashierAppTheme.dark(),
+            home: StatefulBuilder(
+              builder: (context, setState) {
+                rootSetState = setState;
+                if (!authenticated) {
+                  return const Scaffold(
+                    body: Center(child: Text('LOGIN_SCREEN_ROOT')),
+                  );
+                }
+                return Scaffold(
+                  body: CashierShiftPage(
+                    repository: repository,
+                    canViewReport: false,
+                    canSettleDaily: true,
+                    shopId: 2,
+                    onLogout: () => rootSetState(() => authenticated = false),
+                    now: () => DateTime(2026, 10, 3, 17, 30),
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.ensureVisible(
+          find.byKey(const Key('daily-close-open-button')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('daily-close-open-button')));
+        await tester.pumpAndSettle();
+        expect(find.byType(CashierDailyClosePage), findsOneWidget);
+
+        await tester.ensureVisible(find.text('运行预检并日结'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('运行预检并日结'));
+        await tester.pumpAndSettle();
+
+        await tester.enterText(
+          find.byKey(const Key('cashier-daily-settle-password-input')),
+          'admin123',
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const Key('cashier-daily-settle-confirm-button')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+
+        final confirmBtn = find.byKey(
+          const Key('daily-settle-logout-confirm-button'),
+        );
+        expect(confirmBtn, findsOneWidget);
+        final msgFinder = find.textContaining('秒后自动退出登录');
+        final dialogFrame = find.ancestor(
+          of: confirmBtn,
+          matching: find.byType(CashierDialogFrame),
+        );
+        final scrollRect = tester.getRect(
+          find.descendant(
+            of: dialogFrame,
+            matching: find.byType(SingleChildScrollView),
+          ),
+        );
+        final msgRect = tester.getRect(msgFinder);
+        expect(msgRect.top >= scrollRect.top, isTrue);
+        expect(msgRect.bottom <= scrollRect.bottom, isTrue);
+
+        await tester.tap(confirmBtn);
+        await tester.pumpAndSettle();
+
+        expect(find.byType(CashierDailyClosePage), findsNothing);
+        expect(find.text('LOGIN_SCREEN_ROOT').hitTestable(), findsOneWidget);
+      },
+    );
+
+    testWidgets(
       'daily settle blocks when precheck blockers exist and displays blockers dialog',
       (tester) async {
         final repository = _FakeCashierShiftRepository(
+          shift: CashierShift.fromJson({'id': 1, 'start_cash': 100}),
           dailySummary: const CashierDailySummary(
             statDate: '2026-09-09',
             totalAmount: 5213,
@@ -1559,6 +1862,7 @@ void main() {
       'daily settle blocker dialog displays void stale takeout button and invokes voiding (WI-036)',
       (tester) async {
         final repository = _FakeCashierShiftRepository(
+          shift: CashierShift.fromJson({'id': 1, 'start_cash': 100}),
           dailySummary: const CashierDailySummary(
             statDate: '2026-09-09',
             totalAmount: 5213,
@@ -1653,6 +1957,7 @@ void main() {
       'daily settle blocks on wrong password and displays error message',
       (tester) async {
         final repository = _FakeCashierShiftRepository(
+          shift: CashierShift.fromJson({'id': 1, 'start_cash': 100}),
           dailySummary: const CashierDailySummary(
             statDate: '2026-09-09',
             totalAmount: 5213,
@@ -1888,6 +2193,7 @@ Future<void> _pumpPage(
   required bool canViewReport,
   bool canSettleDaily = false,
   String? currentAccount,
+  VoidCallback? onLogout,
   Size surfaceSize = const Size(1280, 800),
 }) async {
   tester.view.physicalSize = surfaceSize;
@@ -1904,6 +2210,7 @@ Future<void> _pumpPage(
           canSettleDaily: canSettleDaily,
           shopId: 2,
           currentAccount: currentAccount,
+          onLogout: onLogout,
           now: () => DateTime(2026, 10, 3, 17, 30),
         ),
       ),
@@ -2156,6 +2463,7 @@ class _FakeCashierShiftRepository implements CashierShiftRepository {
   @override
   Future<DailyPrecheckResult> loadDailyContext({
     String? statDate,
+    String? merchantKey,
     int? shopId,
     int? minutes,
   }) => precheckDaily(statDate: statDate, shopId: shopId, minutes: minutes);
@@ -2265,10 +2573,29 @@ class _FakeCashierShiftRepository implements CashierShiftRepository {
   }
 
   int? reprintedShiftId;
+  int printDailyReportCalls = 0;
+  String? lastPrintDailyReportDate;
+  int? lastPrintDailyReportShiftId;
+  String? lastPrintDailyReportText;
 
   @override
   Future<void> reprintShiftTicket(int shiftId) async {
     reprintedShiftId = shiftId;
+  }
+
+  @override
+  Future<void> printDailyReport({
+    String? statDate,
+    int? shiftId,
+    String? printableText,
+  }) async {
+    printDailyReportCalls++;
+    lastPrintDailyReportDate = statDate;
+    lastPrintDailyReportShiftId = shiftId;
+    lastPrintDailyReportText = printableText;
+    if (shiftId != null && shiftId > 0) {
+      await reprintShiftTicket(shiftId);
+    }
   }
 }
 
@@ -2388,10 +2715,12 @@ class _VarianceApprovalFakeRepository implements CashierShiftRepository {
   @override
   Future<DailyPrecheckResult> loadDailyContext({
     String? statDate,
+    String? merchantKey,
     int? shopId,
     int? minutes,
   }) => baseRepo.loadDailyContext(
     statDate: statDate,
+    merchantKey: merchantKey,
     shopId: shopId,
     minutes: minutes,
   );
@@ -2476,4 +2805,15 @@ class _VarianceApprovalFakeRepository implements CashierShiftRepository {
   @override
   Future<void> reprintShiftTicket(int shiftId) =>
       baseRepo.reprintShiftTicket(shiftId);
+
+  @override
+  Future<void> printDailyReport({
+    String? statDate,
+    int? shiftId,
+    String? printableText,
+  }) => baseRepo.printDailyReport(
+        statDate: statDate,
+        shiftId: shiftId,
+        printableText: printableText,
+      );
 }

@@ -9,8 +9,11 @@
     </resultMap>
 
     <select id="selectAvailableCoupons" parameterType="Map" resultMap="CategoryResult">
-        select * from t_coupon WHERE status = 1;
-
+        select * from t_coupon
+        WHERE status = 1
+          AND center_visible = 1
+          AND (end_time IS NULL OR end_time > NOW())
+        ORDER BY id DESC;
     </select>
     <select id="selectValidCouponById" parameterType="Map" resultMap="CategoryResult">
         select * from t_coupon

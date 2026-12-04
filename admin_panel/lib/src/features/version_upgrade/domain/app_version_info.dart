@@ -104,6 +104,40 @@ class AppVersionInfo {
     return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
   }
 
+  AppVersionInfo copyWith({
+    String? platform,
+    String? channel,
+    String? latest,
+    int? versionCode,
+    String? minSupported,
+    bool? forceUpdate,
+    bool? hasUpdate,
+    UpgradeType? upgradeType,
+    InstallMode? installMode,
+    String? packageType,
+    int? fileSize,
+    String? sha256,
+    String? releaseNotes,
+    String? downloadUrl,
+  }) {
+    return AppVersionInfo(
+      platform: platform ?? this.platform,
+      channel: channel ?? this.channel,
+      latest: latest ?? this.latest,
+      versionCode: versionCode ?? this.versionCode,
+      minSupported: minSupported ?? this.minSupported,
+      forceUpdate: forceUpdate ?? this.forceUpdate,
+      hasUpdate: hasUpdate ?? this.hasUpdate,
+      upgradeType: upgradeType ?? this.upgradeType,
+      installMode: installMode ?? this.installMode,
+      packageType: packageType ?? this.packageType,
+      fileSize: fileSize ?? this.fileSize,
+      sha256: sha256 ?? this.sha256,
+      releaseNotes: releaseNotes ?? this.releaseNotes,
+      downloadUrl: downloadUrl ?? this.downloadUrl,
+    );
+  }
+
   factory AppVersionInfo.fromJson(Object? data) {
     final map = data is Map ? data.cast<String, Object?>() : const <String, Object?>{};
     final rawUpgrade = map['upgradeType'] as String?;

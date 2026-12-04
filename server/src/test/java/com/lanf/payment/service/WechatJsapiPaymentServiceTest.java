@@ -192,6 +192,24 @@ class WechatJsapiPaymentServiceTest {
     }
 
     @Test
+    void notFoundCannotReleaseUnknownProviderAttemptForBalance() {
+        Order order = order();
+        WechatJsapiPaymentAttemptEntity attempt = activeAttempt();
+        attempt.setStatus("UNKNOWN");
+        when(orderService.getOne(any(QueryWrapper.class))).thenReturn(order);
+        when(attemptMapper.selectOne(any(QueryWrapper.class))).thenReturn(attempt);
+        WechatNativeApiClient.ApiException notFound = new WechatNativeApiClient.ApiException(
+                "not found", null, WechatNativeApiClient.FailureType.REJECTED, 404, "ORDER_NOT_EXIST", null, null);
+        when(apiClient.query(7, "1", 9L, 3, "OUT-1")).thenThrow(notFound);
+
+        assertThrows(IllegalStateException.class, () -> service.prepareForBalancePayment(order));
+
+        assertEquals("UNKNOWN", attempt.getStatus());
+        assertEquals("7:ORDER-1", attempt.getActive_key());
+        verify(apiClient, never()).close(anyInt(), anyString(), any(), any(), anyString());
+    }
+
+    @Test
     void successfulWechatStateBlocksAmountMutationWithoutClosingPaidTransaction() {
         Order order = order();
         WechatJsapiPaymentAttemptEntity attempt = activeAttempt();

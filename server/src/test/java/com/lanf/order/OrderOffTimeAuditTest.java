@@ -132,7 +132,9 @@ public class OrderOffTimeAuditTest {
     void testTakeoutDeliveryCompletionSetsOffTime() {
         TakeoutDeliveryServiceImpl service = spy(new TakeoutDeliveryServiceImpl());
         IOrderService orderService = mock(IOrderService.class);
+        com.lanf.service.CourierCancellationRecovery cancellationRecovery = mock(com.lanf.service.CourierCancellationRecovery.class);
         ReflectionTestUtils.setField(service, "orderService", orderService);
+        ReflectionTestUtils.setField(service, "cancellationRecovery", cancellationRecovery);
 
         Order order = new Order();
         order.setId(301);
@@ -148,12 +150,10 @@ public class OrderOffTimeAuditTest {
 
         when(orderService.getById(301)).thenReturn(order);
         doReturn(delivery).when(service).getByOrderId(301);
-        doReturn(true).when(service).updateById(delivery);
+        when(cancellationRecovery.updateMerchantStatus(1, delivery, "completed")).thenReturn(true);
 
         boolean updated = service.updateDispatchStatus(301, "completed", 1);
         assertTrue(updated);
-        assertEquals("off_order", order.getOrder_receiving());
-        assertNotNull(order.getOff_time());
-        verify(orderService).updateById(order);
+        verify(cancellationRecovery).updateMerchantStatus(1, delivery, "completed");
     }
 }

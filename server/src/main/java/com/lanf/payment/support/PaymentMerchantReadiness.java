@@ -7,7 +7,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 判断 DB 微信商户是否满足线上支付前置条件。
+ * 判断 DB 商户是否满足支付前置条件。
  */
 public final class PaymentMerchantReadiness {
 
@@ -30,6 +30,19 @@ public final class PaymentMerchantReadiness {
     }
 
     public static List<String> missingFields(PaymentMerchantConfigEntity row) {
+        return missingFields(row, row != null ? row.getChannel() : null);
+    }
+
+    public static List<String> missingFields(PaymentMerchantConfigEntity row, String channel) {
+        String ch = StringUtils.hasText(channel) ? channel.trim().toLowerCase() :
+                (row != null && StringUtils.hasText(row.getChannel()) ? row.getChannel().trim().toLowerCase() : "wechat");
+        if ("alipay".equals(ch)) {
+            return missingAlipayFields(row);
+        }
+        return missingWechatFields(row);
+    }
+
+    public static List<String> missingWechatFields(PaymentMerchantConfigEntity row) {
         List<String> missing = new ArrayList<>();
         if (row == null || row.getEnabled() == null || row.getEnabled() == 0) {
             missing.add("enabled");
@@ -44,6 +57,19 @@ public final class PaymentMerchantReadiness {
         if (row == null || !StringUtils.hasText(row.getApi_v3_key_enc())) {
             missing.add("apiV3Key");
         }
+        return missing;
+    }
+
+    public static List<String> missingAlipayFields(PaymentMerchantConfigEntity row) {
+        List<String> missing = new ArrayList<>();
+        if (row == null || row.getEnabled() == null || row.getEnabled() == 0) {
+            missing.add("enabled");
+        }
+        requireText(missing, "appId", row != null ? row.getApp_id() : null);
+        requireText(missing, "privateKeyRef", row != null ? row.getPrivate_key_ref() : null);
+        requireText(missing, "alipayAppCertRef", row != null ? row.getAlipay_app_cert_ref() : null);
+        requireText(missing, "alipayPublicCertRef", row != null ? row.getAlipay_public_cert_ref() : null);
+        requireText(missing, "alipayRootCertRef", row != null ? row.getAlipay_root_cert_ref() : null);
         return missing;
     }
 

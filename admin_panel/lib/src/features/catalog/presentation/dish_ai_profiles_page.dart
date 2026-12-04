@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/app_state.dart';
+import '../../admin_v21/admin_v21_theme.dart';
 import '../data/dish_ai_profile_repository.dart';
 import '../domain/dish_ai_profile_models.dart';
 
@@ -20,11 +21,13 @@ class DishAiProfilesPage extends StatefulWidget {
     required this.appState,
     required this.repository,
     this.initialShopId,
+    this.onAskAiAssistant,
   });
 
   final AppState appState;
   final DishAiProfileRepository repository;
   final int? initialShopId;
+  final ValueChanged<String>? onAskAiAssistant;
 
   @override
   State<DishAiProfilesPage> createState() => _DishAiProfilesPageState();
@@ -41,12 +44,14 @@ class _DishAiProfilesPageState extends State<DishAiProfilesPage> {
   final _searchController = TextEditingController();
 
   final Set<int> _selectedDishIds = {};
+  final ScrollController _hScrollCtrl = ScrollController();
+  final ScrollController _vScrollCtrl = ScrollController();
 
   int get _shopId =>
       widget.initialShopId ?? widget.appState.currentShopId ?? 1;
 
   String get _shopName =>
-      widget.appState.currentShop?.name ?? '深圳宝安店';
+      widget.appState.currentShop?.name ?? '当前门店';
 
   @override
   void initState() {
@@ -65,6 +70,8 @@ class _DishAiProfilesPageState extends State<DishAiProfilesPage> {
   @override
   void dispose() {
     _searchController.dispose();
+    _hScrollCtrl.dispose();
+    _vScrollCtrl.dispose();
     super.dispose();
   }
 
@@ -107,6 +114,8 @@ class _DishAiProfilesPageState extends State<DishAiProfilesPage> {
 
   int get _configuredCount => _dishes.where((d) => d.hasProfile).length;
   int get _unconfiguredCount => _dishes.where((d) => !d.hasProfile).length;
+  int get _fitnessCount =>
+      _dishes.where((d) => d.profile?.isSuitableFitness == true).length;
 
   List<DishWithProfileVO> get _filteredDishes {
     return _dishes.where((dish) {
@@ -117,6 +126,9 @@ class _DishAiProfilesPageState extends State<DishAiProfilesPage> {
         return false;
       }
       if (_configFilter == 'UNCONFIGURED' && dish.hasProfile) {
+        return false;
+      }
+      if (_configFilter == 'FITNESS' && dish.profile?.isSuitableFitness != true) {
         return false;
       }
       if (_searchQuery.isNotEmpty) {
@@ -130,6 +142,26 @@ class _DishAiProfilesPageState extends State<DishAiProfilesPage> {
   }
 
   Future<void> _onAutoInit() async {
+    // 优先通过右侧「AI 经营助手」调用大模型读取菜品与参数规范并生成批量配置提案
+    if (widget.onAskAiAssistant != null) {
+      final unconfigured = _dishes.where((d) => !d.hasProfile).length;
+      final scopeHint = unconfigured > 0
+          ? '请先调用 dish.aiProfile.read（onlyUnconfigured=true）读取当前门店尚未配置 AI 配餐画像的 $unconfigured 道菜品与画像参数规范'
+          : '请先调用 dish.aiProfile.read（onlyUnconfigured=false）读取当前门店全部菜品与画像参数规范';
+      final prompt =
+          '$scopeHint，根据每道菜的名称、分类、单位和单价，逐一合理推断并设置免辣能力、辣度选项、常见过敏原、交叉接触风险、健身友好度以及热量/蛋白/脂肪/净重估算，然后调用 dish.aiProfile.batchSet 生成批量配置提案供我确认执行。';
+      widget.onAskAiAssistant!(prompt);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('已向右侧 AI 经营助手发送智能画像初始化指令，确认提案后点击刷新即可查看结果'),
+            backgroundColor: Color(0xFF8B5CF6),
+          ),
+        );
+      }
+      return;
+    }
+
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -343,93 +375,106 @@ class _DishAiProfilesPageState extends State<DishAiProfilesPage> {
   Widget build(BuildContext context) {
     final filtered = _filteredDishes;
 
-    return Scaffold(
-      backgroundColor: const Color(0xFFF8F9FA),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(24),
-        child: Center(
-          child: Container(
-            constraints: const BoxConstraints(maxWidth: 1380),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: const Color(0xFFE5E7EB)),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x0A000000),
-                  blurRadius: 6,
-                  offset: Offset(0, 4),
-                ),
-              ],
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _buildBreadcrumbs(),
-                _buildHeader(),
-                _buildFilterBar(),
-                if (_loading)
-                  const Padding(
-                    padding: EdgeInsets.all(48),
-                    child: Center(child: CircularProgressIndicator()),
-                  )
-                else if (_error != null)
-                  Padding(
-                    padding: const EdgeInsets.all(32),
-                    child: Center(
-                      child: Column(
-                        children: [
-                          const Icon(Icons.error_outline, color: Color(0xFFEF4444), size: 40),
-                          const SizedBox(height: 8),
-                          Text('加载失败: $_error', style: const TextStyle(color: Color(0xFFEF4444))),
-                          const SizedBox(height: 12),
-                          OutlinedButton(
-                            onPressed: _loadDishes,
-                            child: const Text('重试'),
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                else if (filtered.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.all(48),
-                    child: Center(
-                      child: Text(
-                        '未检索到符合条件的菜品画像数据',
-                        style: TextStyle(color: Color(0xFF9CA3AF), fontSize: 14),
-                      ),
-                    ),
-                  )
-                else
-                  _buildTable(filtered),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildBreadcrumbs() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-      decoration: const BoxDecoration(
-        color: Color(0xFFFAFAFA),
-        border: Border(bottom: BorderSide(color: Color(0xFFE5E7EB))),
-      ),
-      child: const Row(
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text('后台管理端', style: TextStyle(fontSize: 13, color: Color(0xFF6B7280))),
-          const Text(' / ', style: TextStyle(fontSize: 13, color: Color(0xFF9CA3AF))),
-          const Text('商品菜单', style: TextStyle(fontSize: 13, color: Color(0xFF6B7280))),
-          const Text(' / ', style: TextStyle(fontSize: 13, color: Color(0xFF9CA3AF))),
-          const Text(
-            'AI 配餐画像维护',
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: Color(0xFFFF5A1F),
+          // 1. Top KPI Summary Strip (click to filter)
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final narrow = constraints.maxWidth < 760;
+              final tiles = [
+                _profileStatTile(
+                  context,
+                  icon: Icons.restaurant_menu_rounded,
+                  label: '门店菜品总数',
+                  value: '${_dishes.length}',
+                  color: context.v21Primary,
+                  selected: _configFilter == 'ALL',
+                  onTap: () => setState(() => _configFilter = 'ALL'),
+                ),
+                _profileStatTile(
+                  context,
+                  icon: Icons.verified_outlined,
+                  label: '已配置画像',
+                  value: '$_configuredCount',
+                  color: const Color(0xFF15803D),
+                  selected: _configFilter == 'CONFIGURED',
+                  onTap: () => setState(() => _configFilter = 'CONFIGURED'),
+                ),
+                _profileStatTile(
+                  context,
+                  icon: Icons.pending_outlined,
+                  label: '待配置画像',
+                  value: '$_unconfiguredCount',
+                  color: const Color(0xFFD97706),
+                  selected: _configFilter == 'UNCONFIGURED',
+                  onTap: () => setState(() => _configFilter = 'UNCONFIGURED'),
+                ),
+                _profileStatTile(
+                  context,
+                  icon: Icons.fitness_center_rounded,
+                  label: '健身友好菜品',
+                  value: '$_fitnessCount',
+                  color: const Color(0xFF0F766E),
+                  selected: _configFilter == 'FITNESS',
+                  onTap: () => setState(() => _configFilter = 'FITNESS'),
+                ),
+              ];
+              if (narrow) {
+                return Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [
+                    for (final t in tiles) SizedBox(width: 170, child: t),
+                  ],
+                );
+              }
+              return Row(
+                children: [
+                  for (var i = 0; i < tiles.length; i++) ...[
+                    Expanded(child: tiles[i]),
+                    if (i < tiles.length - 1) const SizedBox(width: 12),
+                  ],
+                ],
+              );
+            },
+          ),
+          const SizedBox(height: 14),
+
+          if (_error != null) ...[
+            V21ErrorBanner(message: _error!, onRetry: _loadDishes),
+            const SizedBox(height: 12),
+          ],
+
+          // 2. Main Full-Width Profile Table Card
+          Expanded(
+            child: Container(
+              decoration: BoxDecoration(
+                color: context.v21Surface,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: context.v21Border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _buildToolbar(context),
+                  Divider(height: 1, color: context.v21Border),
+                  Expanded(
+                    child: _loading
+                        ? const Center(child: CircularProgressIndicator())
+                        : filtered.isEmpty
+                            ? const Center(
+                                child: V21EmptyBox(
+                                  title: '未检索到符合条件的菜品画像',
+                                  subtitle: '可点击右上角「一键智能初始化」自动补全菜品风味与营养标签',
+                                ),
+                              )
+                            : _buildTable(context, filtered),
+                  ),
+                ],
+              ),
             ),
           ),
         ],
@@ -437,89 +482,191 @@ class _DishAiProfilesPageState extends State<DishAiProfilesPage> {
     );
   }
 
-  Widget _buildHeader() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-      decoration: const BoxDecoration(
-        border: Border(bottom: BorderSide(color: Color(0xFFE5E7EB))),
+  Widget _profileStatTile(
+    BuildContext context, {
+    required IconData icon,
+    required String label,
+    required String value,
+    required Color color,
+    required bool selected,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(11),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: selected ? color.withValues(alpha: 0.06) : context.v21Surface,
+          borderRadius: BorderRadius.circular(11),
+          border: Border.all(
+            color: selected ? color.withValues(alpha: 0.55) : context.v21Border,
+            width: selected ? 1.4 : 1,
+          ),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: color.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Icon(icon, size: 19, color: color),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontSize: 12, color: context.v21Ink3),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    value,
+                    style: TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w800,
+                      color: color,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
+    );
+  }
+
+  Widget _buildToolbar(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
       child: Wrap(
         alignment: WrapAlignment.spaceBetween,
         crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 16,
-        runSpacing: 16,
+        spacing: 12,
+        runSpacing: 10,
         children: [
-          Row(
-            mainAxisSize: MainAxisSize.min,
+          Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 10,
+            runSpacing: 8,
             children: [
-              const Text(
-                '菜品 AI 配餐画像管理',
-                style: TextStyle(
-                  fontSize: 20,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF1F2937),
+              SizedBox(
+                width: 220,
+                child: TextField(
+                  key: const ValueKey('input-search'),
+                  controller: _searchController,
+                  decoration: const InputDecoration(
+                    isDense: true,
+                    hintText: '搜索菜品名称或编号...',
+                    prefixIcon: Icon(Icons.search_rounded, size: 18),
+                  ),
+                  onChanged: (val) => setState(() => _searchQuery = val.trim()),
                 ),
               ),
-              const SizedBox(width: 10),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFFFF0EB),
-                  borderRadius: BorderRadius.circular(20),
-                  border: Border.all(color: const Color(0x33FF5A1F)),
+                  color: context.v21Subtle,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: context.v21Border),
                 ),
-                child: Text(
-                  _shopName,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                    color: Color(0xFFFF5A1F),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    key: const ValueKey('dropdown-category'),
+                    value: _categories.contains(_selectedCategory)
+                        ? _selectedCategory
+                        : 'ALL',
+                    isDense: true,
+                    items: _categories.map((c) {
+                      return DropdownMenuItem(
+                        value: c,
+                        child: Text(
+                          c == 'ALL' ? '全部分类' : c,
+                          style: const TextStyle(fontSize: 13),
+                        ),
+                      );
+                    }).toList(),
+                    onChanged: (val) {
+                      if (val != null) setState(() => _selectedCategory = val);
+                    },
                   ),
                 ),
               ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: context.v21Subtle,
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: context.v21Border),
+                ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    key: const ValueKey('dropdown-status'),
+                    value: _configFilter,
+                    isDense: true,
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'ALL',
+                        child: Text('全部状态', style: TextStyle(fontSize: 13)),
+                      ),
+                      DropdownMenuItem(
+                        value: 'CONFIGURED',
+                        child: Text('已配置', style: TextStyle(fontSize: 13)),
+                      ),
+                      DropdownMenuItem(
+                        value: 'UNCONFIGURED',
+                        child: Text('未配置', style: TextStyle(fontSize: 13)),
+                      ),
+                      DropdownMenuItem(
+                        value: 'FITNESS',
+                        child: Text('健身友好', style: TextStyle(fontSize: 13)),
+                      ),
+                    ],
+                    onChanged: (val) {
+                      if (val != null) setState(() => _configFilter = val);
+                    },
+                  ),
+                ),
+              ),
+              V21Badge(_shopName, tone: V21Tone.neutral),
             ],
           ),
-          Row(
-            mainAxisSize: MainAxisSize.min,
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              FilledButton.icon(
+              IconButton(
+                tooltip: '刷新画像列表',
+                onPressed: _loading ? null : _loadDishes,
+                icon: const Icon(Icons.refresh_rounded, size: 19),
+              ),
+              OutlinedButton.icon(
                 key: const ValueKey('btn-auto-init'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF8B5CF6),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                ),
                 onPressed: _loading ? null : _onAutoInit,
-                icon: const Icon(Icons.auto_awesome, size: 16),
+                icon: const Icon(Icons.auto_awesome_outlined, size: 16),
                 label: const Text('一键智能初始化'),
               ),
-              const SizedBox(width: 10),
               OutlinedButton.icon(
                 key: const ValueKey('btn-batch-edit'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: const Color(0xFF1F2937),
-                  side: const BorderSide(color: Color(0xFFD1D5DB)),
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                ),
                 onPressed: _loading ? null : _onBatchEdit,
-                icon: const Icon(Icons.playlist_add_check, size: 18),
+                icon: const Icon(Icons.playlist_add_check_rounded, size: 17),
                 label: Text(
                   _selectedDishIds.isEmpty
                       ? '批量编辑'
                       : '批量编辑 (${_selectedDishIds.length})',
                 ),
               ),
-              const SizedBox(width: 10),
               FilledButton.icon(
                 key: const ValueKey('btn-save-all'),
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFFFF5A1F),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
-                ),
                 onPressed: _loading ? null : _onSaveAll,
                 icon: const Icon(Icons.save_outlined, size: 16),
                 label: const Text('保存全部'),
@@ -531,364 +678,237 @@ class _DishAiProfilesPageState extends State<DishAiProfilesPage> {
     );
   }
 
-  Widget _buildFilterBar() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        border: Border(bottom: BorderSide(color: Color(0xFFE5E7EB))),
-      ),
-      child: Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 16,
-        runSpacing: 12,
-        children: [
-          Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 16,
-            runSpacing: 10,
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text('分类: ', style: TextStyle(fontSize: 13, color: Color(0xFF6B7280))),
-                  DropdownButton<String>(
-                    key: const ValueKey('dropdown-category'),
-                    value: _selectedCategory,
-                    underline: const SizedBox(),
-                    items: _categories.map((c) {
-                      return DropdownMenuItem(
-                        value: c,
-                        child: Text(c == 'ALL' ? '全部分类' : c, style: const TextStyle(fontSize: 13)),
-                      );
-                    }).toList(),
-                    onChanged: (val) {
-                      if (val != null) setState(() => _selectedCategory = val);
-                    },
-                  ),
-                ],
-              ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text('配置状态: ', style: TextStyle(fontSize: 13, color: Color(0xFF6B7280))),
-                  DropdownButton<String>(
-                    key: const ValueKey('dropdown-status'),
-                    value: _configFilter,
-                    underline: const SizedBox(),
-                    items: const [
-                      DropdownMenuItem(value: 'ALL', child: Text('全部状态', style: TextStyle(fontSize: 13))),
-                      DropdownMenuItem(value: 'CONFIGURED', child: Text('已配置', style: TextStyle(fontSize: 13))),
-                      DropdownMenuItem(value: 'UNCONFIGURED', child: Text('未配置', style: TextStyle(fontSize: 13))),
+  Widget _buildTable(BuildContext context, List<DishWithProfileVO> dishes) {
+    return LayoutBuilder(
+      builder: (ctx, constraints) {
+        final minTableWidth =
+            constraints.maxWidth > 1020 ? constraints.maxWidth : 1020.0;
+        return Scrollbar(
+          controller: _vScrollCtrl,
+          thumbVisibility: true,
+          child: SingleChildScrollView(
+            controller: _vScrollCtrl,
+            child: Scrollbar(
+              controller: _hScrollCtrl,
+              thumbVisibility: true,
+              notificationPredicate: (n) => n.depth == 0,
+              child: SingleChildScrollView(
+                controller: _hScrollCtrl,
+                scrollDirection: Axis.horizontal,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minWidth: minTableWidth),
+                  child: DataTable(
+                    headingRowHeight: 44,
+                    dataRowMinHeight: 60,
+                    dataRowMaxHeight: 70,
+                    headingRowColor: WidgetStatePropertyAll(context.v21Subtle),
+                    horizontalMargin: 16,
+                    columnSpacing: 18,
+                    columns: const [
+                      DataColumn(label: Text('菜品名称')),
+                      DataColumn(label: Text('分类')),
+                      DataColumn(label: Text('单价'), numeric: true),
+                      DataColumn(label: Text('免辣能力')),
+                      DataColumn(label: Text('辣度选项')),
+                      DataColumn(label: Text('健身友好')),
+                      DataColumn(label: Text('热量 / 营养')),
+                      DataColumn(label: Text('操作')),
                     ],
-                    onChanged: (val) {
-                      if (val != null) setState(() => _configFilter = val);
-                    },
-                  ),
-                ],
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF3F4F6),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.circle, size: 8, color: Color(0xFF10B981)),
-                    const SizedBox(width: 4),
-                    Text(
-                      '已配置 $_configuredCount',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF10B981),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    const Icon(Icons.circle_outlined, size: 8, color: Color(0xFF9CA3AF)),
-                    const SizedBox(width: 4),
-                    Text(
-                      '未配置 $_unconfiguredCount',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        color: Color(0xFF6B7280),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          SizedBox(
-            width: 220,
-            height: 36,
-            child: TextField(
-              key: const ValueKey('input-search'),
-              controller: _searchController,
-              decoration: InputDecoration(
-                hintText: '搜索菜品...',
-                hintStyle: const TextStyle(fontSize: 13, color: Color(0xFF9CA3AF)),
-                prefixIcon: const Icon(Icons.search, size: 18, color: Color(0xFF9CA3AF)),
-                contentPadding: const EdgeInsets.symmetric(vertical: 0, horizontal: 10),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(4),
-                  borderSide: const BorderSide(color: Color(0xFFE5E7EB)),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(4),
-                  borderSide: const BorderSide(color: Color(0xFFE5E7EB)),
-                ),
-              ),
-              style: const TextStyle(fontSize: 13),
-              onChanged: (val) => setState(() => _searchQuery = val.trim()),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
+                    rows: dishes.map((dish) {
+                      final profile = dish.profile;
+                      final isSelected = _selectedDishIds.contains(dish.dishId);
 
-  Widget _buildTable(List<DishWithProfileVO> dishes) {
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(minWidth: 1000),
-        child: DataTable(
-          headingRowHeight: 44,
-          dataRowMinHeight: 60,
-          dataRowMaxHeight: 68,
-          headingRowColor: WidgetStateProperty.all(const Color(0xFFF9FAFB)),
-          horizontalMargin: 20,
-          columnSpacing: 16,
-          columns: const [
-            DataColumn(label: Text('菜品名称', style: TextStyle(fontWeight: FontWeight.bold))),
-            DataColumn(label: Text('分类', style: TextStyle(fontWeight: FontWeight.bold))),
-            DataColumn(label: Text('单价', style: TextStyle(fontWeight: FontWeight.bold))),
-            DataColumn(label: Text('免辣能力', style: TextStyle(fontWeight: FontWeight.bold))),
-            DataColumn(label: Text('辣度选项', style: TextStyle(fontWeight: FontWeight.bold))),
-            DataColumn(label: Text('健身友好', style: TextStyle(fontWeight: FontWeight.bold))),
-            DataColumn(label: Text('卡路里', style: TextStyle(fontWeight: FontWeight.bold))),
-            DataColumn(label: Text('操作', style: TextStyle(fontWeight: FontWeight.bold))),
-          ],
-          rows: dishes.map((dish) {
-            final profile = dish.profile;
-            final isSelected = _selectedDishIds.contains(dish.dishId);
-
-            return DataRow(
-              selected: isSelected,
-              onSelectChanged: (val) {
-                setState(() {
-                  if (val == true) {
-                    _selectedDishIds.add(dish.dishId);
-                  } else {
-                    _selectedDishIds.remove(dish.dishId);
-                  }
-                });
-              },
-              cells: [
-                DataCell(
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: 40,
-                        height: 40,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF3F4F6),
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: dish.imageUrl != null && dish.imageUrl!.isNotEmpty
-                            ? ClipRRect(
-                                borderRadius: BorderRadius.circular(6),
-                                child: Image.network(
-                                  dish.imageUrl!,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, __, ___) => const Icon(
-                                    Icons.restaurant_menu,
-                                    size: 20,
-                                    color: Color(0xFF9CA3AF),
+                      return DataRow(
+                        selected: isSelected,
+                        onSelectChanged: (val) {
+                          setState(() {
+                            if (val == true) {
+                              _selectedDishIds.add(dish.dishId);
+                            } else {
+                              _selectedDishIds.remove(dish.dishId);
+                            }
+                          });
+                        },
+                        cells: [
+                          DataCell(
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 40,
+                                  height: 40,
+                                  decoration: BoxDecoration(
+                                    color: context.v21Subtle,
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: dish.imageUrl != null &&
+                                          dish.imageUrl!.startsWith('http')
+                                      ? Image.network(
+                                          dish.imageUrl!,
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, _, _) => Icon(
+                                            Icons.restaurant_menu,
+                                            size: 18,
+                                            color: context.v21Ink3,
+                                          ),
+                                        )
+                                      : Icon(
+                                          Icons.restaurant_menu,
+                                          size: 18,
+                                          color: context.v21Ink3,
+                                        ),
+                                ),
+                                const SizedBox(width: 10),
+                                ConstrainedBox(
+                                  constraints:
+                                      const BoxConstraints(maxWidth: 200),
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        dish.dishName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: context.v21Ink,
+                                        ),
+                                      ),
+                                      Text(
+                                        '#${dish.dishId}',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          color: context.v21Ink3,
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                              )
-                            : const Icon(
-                                Icons.restaurant_menu,
-                                size: 20,
-                                color: Color(0xFF9CA3AF),
-                              ),
-                      ),
-                      const SizedBox(width: 10),
-                      Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            dish.dishName,
-                            style: const TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w600,
-                              color: Color(0xFF1F2937),
+                              ],
                             ),
                           ),
-                          Text(
-                            'ID: ${dish.dishId}',
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: Color(0xFF9CA3AF),
+                          DataCell(
+                            V21Badge(
+                              dish.categoryName ?? '未分类',
+                              tone: V21Tone.neutral,
+                            ),
+                          ),
+                          DataCell(
+                            Text(
+                              '¥${dish.price.toStringAsFixed(2)}',
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w700,
+                                color: context.v21Ink,
+                              ),
+                            ),
+                          ),
+                          DataCell(
+                            profile == null
+                                ? Text(
+                                    '未配置',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: context.v21Ink3,
+                                    ),
+                                  )
+                                : V21Badge(
+                                    profile.nonSpicyAvailable ? '可免辣' : '不可免辣',
+                                    tone: profile.nonSpicyAvailable
+                                        ? V21Tone.ok
+                                        : V21Tone.danger,
+                                  ),
+                          ),
+                          DataCell(
+                            profile == null || profile.spiceOptions.isEmpty
+                                ? Text(
+                                    '未配置',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: context.v21Ink3,
+                                    ),
+                                  )
+                                : Wrap(
+                                    spacing: 4,
+                                    runSpacing: 4,
+                                    children: [
+                                      for (final s in profile.spiceOptions)
+                                        V21Badge(s, tone: V21Tone.warn),
+                                    ],
+                                  ),
+                          ),
+                          DataCell(
+                            profile == null
+                                ? Text(
+                                    '未配置',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: context.v21Ink3,
+                                    ),
+                                  )
+                                : V21Badge(
+                                    profile.isSuitableFitness ? '健身友好' : '普通',
+                                    tone: profile.isSuitableFitness
+                                        ? V21Tone.ok
+                                        : V21Tone.neutral,
+                                  ),
+                          ),
+                          DataCell(
+                            profile == null
+                                ? Text(
+                                    '未配置',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: context.v21Ink3,
+                                    ),
+                                  )
+                                : Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        profile.caloriesKcal != null
+                                            ? '${profile.caloriesKcal!.toStringAsFixed(0)} kcal'
+                                            : '-- kcal',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w700,
+                                          color: context.v21Ink,
+                                        ),
+                                      ),
+                                      Text(
+                                        '蛋白 ${profile.proteinG != null ? "${profile.proteinG}g" : "--"} · 净重 ${profile.edibleWeightG != null ? "${profile.edibleWeightG}g" : "--"}',
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          color: context.v21Ink3,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                          ),
+                          DataCell(
+                            TextButton.icon(
+                              key: ValueKey('btn-edit-${dish.dishId}'),
+                              onPressed: () => _onEditDish(dish),
+                              icon: const Icon(Icons.tune_rounded, size: 15),
+                              label: const Text('编辑'),
                             ),
                           ),
                         ],
-                      ),
-                    ],
+                      );
+                    }).toList(),
                   ),
                 ),
-                DataCell(
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFEFF6FF),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      dish.categoryName ?? '未分类',
-                      style: const TextStyle(fontSize: 12, color: Color(0xFF1E40AF)),
-                    ),
-                  ),
-                ),
-                DataCell(
-                  Text(
-                    '¥${dish.price.toStringAsFixed(1)}',
-                    style: const TextStyle(
-                      fontSize: 14,
-                      fontWeight: FontWeight.w600,
-                      color: Color(0xFF1F2937),
-                    ),
-                  ),
-                ),
-                DataCell(
-                  profile == null
-                      ? const Text('未配置', style: TextStyle(fontSize: 12, color: Color(0xFF9CA3AF)))
-                      : Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                          decoration: BoxDecoration(
-                            color: profile.nonSpicyAvailable
-                                ? const Color(0xFFECFDF5)
-                                : const Color(0xFFFEF2F2),
-                            borderRadius: BorderRadius.circular(4),
-                            border: Border.all(
-                              color: profile.nonSpicyAvailable
-                                  ? const Color(0xFFA7F3D0)
-                                  : const Color(0xFFFECACA),
-                            ),
-                          ),
-                          child: Text(
-                            profile.nonSpicyAvailable ? '可免辣' : '不可免辣',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w500,
-                              color: profile.nonSpicyAvailable
-                                  ? const Color(0xFF065F46)
-                                  : const Color(0xFF991B1B),
-                            ),
-                          ),
-                        ),
-                ),
-                DataCell(
-                  profile == null || profile.spiceOptions.isEmpty
-                      ? const Text('未配置', style: TextStyle(fontSize: 12, color: Color(0xFF9CA3AF)))
-                      : Wrap(
-                          spacing: 4,
-                          children: profile.spiceOptions.map((s) {
-                            return Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFFFFBEB),
-                                borderRadius: BorderRadius.circular(3),
-                                border: Border.all(color: const Color(0xFFFDE68A)),
-                              ),
-                              child: Text(
-                                s,
-                                style: const TextStyle(fontSize: 11, color: Color(0xFF92400E)),
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                ),
-                DataCell(
-                  profile == null
-                      ? const Text('未配置', style: TextStyle(fontSize: 12, color: Color(0xFF9CA3AF)))
-                      : profile.isSuitableFitness
-                          ? Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFECFDF5),
-                                borderRadius: BorderRadius.circular(4),
-                                border: Border.all(color: const Color(0xFFA7F3D0)),
-                              ),
-                              child: const Text(
-                                '★ 健身友好',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.bold,
-                                  color: Color(0xFF065F46),
-                                ),
-                              ),
-                            )
-                          : Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFF3F4F6),
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: const Text(
-                                '普通',
-                                style: TextStyle(fontSize: 11, color: Color(0xFF6B7280)),
-                              ),
-                            ),
-                ),
-                DataCell(
-                  profile == null
-                      ? const Text('未配置', style: TextStyle(fontSize: 12, color: Color(0xFF9CA3AF)))
-                      : Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              profile.caloriesKcal != null
-                                  ? '${profile.caloriesKcal!.toStringAsFixed(0)} kcal'
-                                  : '-- kcal',
-                              style: const TextStyle(
-                                fontSize: 13,
-                                fontWeight: FontWeight.bold,
-                                color: Color(0xFF1F2937),
-                              ),
-                            ),
-                            Text(
-                              '蛋: ${profile.proteinG != null ? "${profile.proteinG}g" : "--"} / ${profile.edibleWeightG != null ? "${profile.edibleWeightG}g" : "--"}',
-                              style: const TextStyle(fontSize: 11, color: Color(0xFF9CA3AF)),
-                            ),
-                          ],
-                        ),
-                ),
-                DataCell(
-                  TextButton.icon(
-                    key: ValueKey('btn-edit-${dish.dishId}'),
-                    style: TextButton.styleFrom(
-                      foregroundColor: const Color(0xFFFF5A1F),
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    ),
-                    onPressed: () => _onEditDish(dish),
-                    icon: const Icon(Icons.tune, size: 16),
-                    label: const Text('编辑', style: TextStyle(fontSize: 13)),
-                  ),
-                ),
-              ],
-            );
-          }).toList(),
-        ),
-      ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

@@ -71,6 +71,9 @@ public class AdminTableController {
     @Autowired
     private WeixinProperties weixinProperties;
 
+    @Autowired(required = false)
+    private com.lanf.saas.miniprogram.service.WechatMiniProgramCredentialResolver miniProgramCredentialResolver;
+
     @Autowired
     HttpClientUtil httpClientUtil;
     @Autowired
@@ -246,8 +249,11 @@ public class AdminTableController {
      */
     @GetMapping("/qrcode")
     public ResponseEntity<byte[]> getTableQrcode(@RequestParam(name = "number", required = false) String number,
-                                                 @RequestParam(name = "id", required = false) Integer id) {
-        Integer shopId = AdminShopRequest.getResolvedShopId(httpServletRequest);
+                                                 @RequestParam(name = "id", required = false) Integer id,
+                                                 @RequestParam(name = "shop_id", required = false) Integer shopIdParam) {
+        Integer shopId = shopIdParam != null && shopIdParam > 0
+                ? shopIdParam
+                : AdminShopRequest.getResolvedShopId(httpServletRequest);
         QueryWrapper<Table> qw = new QueryWrapper<>();
         if (id != null) {
             qw.eq("id", id);
@@ -406,10 +412,10 @@ public class AdminTableController {
             List<Map<String, Object>> amountAudits = new ArrayList<>();
             double tablePayable = 0d;
             enrichMemberPhones(orderList);
+            takeoutDeliveryService.enrichOrders(orderList);
+            Map<Integer, List<OrderDetail>> detailsByOrderId = listDetailsByOrderId(orderList);
             for (Order order : orderList) {
-                takeoutDeliveryService.enrichOrder(order);
-                List<OrderDetail> goodsList = orderDetailService.list(
-                    new QueryWrapper<OrderDetail>().eq("mId", order.getId()));
+                List<OrderDetail> goodsList = detailsByOrderId.getOrDefault(order.getId(), Collections.emptyList());
                 order.setGoods_list(goodsList);
                 TableStatusAmountCalculator.Result amount = TableStatusAmountCalculator.calculate(order, goodsList);
                 tablePayable += amount.getPayableAmount();
@@ -442,6 +448,23 @@ public class AdminTableController {
 
     public R status(String number) {
         return status(number, null, null);
+    }
+
+    private Map<Integer, List<OrderDetail>> listDetailsByOrderId(List<Order> orders) {
+        Map<Integer, List<OrderDetail>> byOrderId = new HashMap<>();
+        if (orders.isEmpty()) {
+            return byOrderId;
+        }
+        List<Integer> orderIds = new ArrayList<>();
+        for (Order order : orders) {
+            orderIds.add(order.getId());
+        }
+        List<OrderDetail> details = orderDetailService.list(
+                new QueryWrapper<OrderDetail>().in("mId", orderIds));
+        for (OrderDetail detail : details) {
+            byOrderId.computeIfAbsent(detail.getMId(), key -> new ArrayList<>()).add(detail);
+        }
+        return byOrderId;
     }
 
     private List<Order> listUnsettledTableOrders(String tableNumber, Integer shopId) {
@@ -550,11 +573,25 @@ public class AdminTableController {
 
 
     public String getAccessToken(){
-        String url="https://api.weixin.qq.com/cgi-bin/token" + "?grant_type=client_credential&appid=" + weixinProperties.getAppid()+ "&secret=" + weixinProperties.getSecret();
-        System.out.println(url);
+        String effectiveAppId = weixinProperties != null ? weixinProperties.getAppid() : null;
+        String effectiveSecret = weixinProperties != null ? weixinProperties.getSecret() : null;
+        if (miniProgramCredentialResolver != null) {
+            com.lanf.saas.miniprogram.service.WechatMiniProgramCredentialResolver.ResolvedCredentials resolved =
+                    miniProgramCredentialResolver.resolveForCurrentContext();
+            if (!resolved.isUsable()) {
+                throw new IllegalStateException(resolved.getReason());
+            }
+            effectiveAppId = resolved.getAppId();
+            effectiveSecret = resolved.getAppSecret();
+        }
+        String url="https://api.weixin.qq.com/cgi-bin/token" + "?grant_type=client_credential&appid=" + effectiveAppId + "&secret=" + effectiveSecret;
         String token = httpClientUtil.sendHttpGet(url);
         JSONObject jsonObject = JSON.parseObject(token);
-        return jsonObject.get("access_token").toString();
+        Object accessToken = jsonObject != null ? jsonObject.get("access_token") : null;
+        if (accessToken == null) {
+            throw new IllegalStateException("获取微信 access_token 失败，请检查【小程序管理】中的 AppID/AppSecret 与 IP 白名单");
+        }
+        return accessToken.toString();
     }
 
     /**

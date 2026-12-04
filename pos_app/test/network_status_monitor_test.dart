@@ -1,7 +1,7 @@
 import 'dart:async';
 
-import 'package:admin_panel_flutter/src/core/http_transport.dart';
-import 'package:admin_panel_flutter/src/core/network_status_monitor.dart';
+import 'package:pos_app/src/core/http_transport.dart';
+import 'package:pos_app/src/core/network_status_monitor.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

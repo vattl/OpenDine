@@ -62,7 +62,7 @@ class TakeoutZsqTrackingPersistenceTest {
 
         assertEquals(new BigDecimal("6.13"), fixture.delivery.getZsq_actual_fee());
         assertEquals("京东特惠", fixture.delivery.getZsq_delivery_supplier_name());
-        verify(fixture.deliveryService).updateById(fixture.delivery);
+        verify(fixture.deliveryService).updateTracking(fixture.delivery,54159992L,null);
     }
 
     @Test
@@ -71,7 +71,7 @@ class TakeoutZsqTrackingPersistenceTest {
 
         fixture.service.getTrackingForOrder(13573);
 
-        verify(fixture.deliveryService, never()).updateById(any(TakeoutDelivery.class));
+        verify(fixture.deliveryService, never()).updateTracking(any(TakeoutDelivery.class),any(Long.class),org.mockito.ArgumentMatchers.nullable(String.class));
     }
 
     @Test
@@ -80,7 +80,7 @@ class TakeoutZsqTrackingPersistenceTest {
 
         fixture.service.getTrackingForOrder(13573);
 
-        verify(fixture.deliveryService).updateById(any(TakeoutDelivery.class));
+        verify(fixture.deliveryService).updateTracking(any(TakeoutDelivery.class),any(Long.class),org.mockito.ArgumentMatchers.nullable(String.class));
     }
 
     @Test
@@ -121,7 +121,7 @@ class TakeoutZsqTrackingPersistenceTest {
                 () -> fixture.service.getTrackingForOrder(13573));
         assertEquals("真省钱配送订单不存在或已删除，可重新下单配送", repeated.getMessage());
 
-        verify(fixture.deliveryService).updateById(fixture.delivery);
+        verify(fixture.deliveryService).updateTracking(fixture.delivery,54159992L,null);
         verify(fixture.alertService).onRemoteOrderMissing(fixture.delivery, 54159992L);
     }
 
@@ -136,12 +136,13 @@ class TakeoutZsqTrackingPersistenceTest {
 
         assertEquals("dispatched", fixture.delivery.getZsq_dispatch_status());
         assertEquals(54159992L, fixture.delivery.getZsq_open_order_id());
-        verify(fixture.deliveryService, never()).updateById(any(TakeoutDelivery.class));
+        verify(fixture.deliveryService, never()).updateTracking(any(TakeoutDelivery.class),any(Long.class),org.mockito.ArgumentMatchers.nullable(String.class));
         verify(fixture.alertService, never()).onRemoteOrderMissing(any(TakeoutDelivery.class), any(Long.class));
     }
 
     private static Fixture fixture(String remoteRiderLng) {
         ITakeoutDeliveryService deliveryService = mock(ITakeoutDeliveryService.class);
+        when(deliveryService.updateTracking(any(TakeoutDelivery.class),any(Long.class),org.mockito.ArgumentMatchers.nullable(String.class))).thenReturn(true);
         IOrderService orderService = mock(IOrderService.class);
         IShopTakeoutConfigService configService = mock(IShopTakeoutConfigService.class);
         IShopService shopService = mock(IShopService.class);
@@ -183,7 +184,7 @@ class TakeoutZsqTrackingPersistenceTest {
 
         TakeoutZsqIntegrationServiceImpl service = new TakeoutZsqIntegrationServiceImpl(
                 deliveryService, orderService, configService, shopService, addressService,
-                zsqDeliveryService, new ObjectMapper(), alertService, settings);
+                zsqDeliveryService, new ObjectMapper(), alertService, settings, mock(com.lanf.service.CourierCancellationRecovery.class));
         return new Fixture(service, deliveryService, zsqDeliveryService, alertService, delivery);
     }
 

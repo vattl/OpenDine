@@ -2253,7 +2253,7 @@ void main() {
     );
 
     expect(find.textContaining('正在展示 37 秒前的缓存数据'), findsOneWidget);
-    expect(find.textContaining('操作将进入待确认队列'), findsOneWidget);
+    expect(find.textContaining('离线只读'), findsOneWidget);
     expect(find.text('缓存菜品'), findsWidgets);
   });
 

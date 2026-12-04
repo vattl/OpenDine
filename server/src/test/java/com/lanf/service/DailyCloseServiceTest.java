@@ -91,6 +91,66 @@ class DailyCloseServiceTest {
         when(shopService.getOne(any(), anyBoolean())).thenReturn(shop);
     }
 
+    private List<Map<String, Object>> readChannelRows(String json) {
+        try {
+            return new ObjectMapper().readValue(json, new com.fasterxml.jackson.core.type.TypeReference<List<Map<String, Object>>>() {});
+        } catch (java.io.IOException ex) {
+            throw new AssertionError(ex);
+        }
+    }
+
+    @Test
+    void previewRetainsClassifiedConfirmedFundsAndExcludesClassifiedSales() {
+        Date start = new Date(0L);
+        Date end = new Date(86_400_000L);
+        Order sale = new Order();
+        sale.setOrder_no("SALE");
+        sale.setSett_amount(100d);
+        sale.setDiscount_amount(10d);
+        sale.setRefund_amount(20d);
+        Order classified = new Order();
+        classified.setOrder_no("CLASSIFIED");
+        classified.setSett_amount(50d);
+        classified.setIs_test(1);
+        when(orderService.list(any(Wrapper.class))).thenAnswer(inv -> {
+            Wrapper<?> query = inv.getArgument(0);
+            return query.getSqlSegment().contains("is_test")
+                    ? Collections.singletonList(sale) : Arrays.asList(sale, classified);
+        });
+        PaymentLedger confirmed = PaymentLedger.builder().id(9L).shop_id(1)
+                .order_no("CLASSIFIED").channel(PaymentLedger.CHANNEL_WECHAT)
+                .status(PaymentLedger.STATUS_SUCCEEDED).is_test(1)
+                .entry_type(PaymentLedger.ENTRY_TYPE_PAYMENT).amount_fen(5000).build();
+        when(paymentLedgerMapper.selectList(any())).thenAnswer(inv -> {
+            Wrapper<?> query = inv.getArgument(0);
+            return query.getSqlSegment().contains("is_test")
+                    ? Collections.emptyList() : Collections.singletonList(confirmed);
+        });
+        when(paymentService.list(any())).thenReturn(Collections.emptyList());
+        when(drawerSessionMapper.selectList(any())).thenReturn(Collections.emptyList());
+        Map<String, Object> preview = ReflectionTestUtils.invokeMethod(
+                service, "calculateWindowSummary", shop, new Date[]{start, end}, "1970-01-01");
+        assertAll(
+                () -> assertEquals(7000L, preview.get("net_sales_fen"), "classified sales excluded"),
+                () -> assertEquals(10000L, preview.get("gross_sales_fen"), "gross restores refunds and discounts"),
+                () -> assertEquals(5000L, preview.get("total_collections_fen"), "confirmed funds retained"));
+        when(orderService.count(any())).thenReturn(0);
+        when(paymentLedgerMapper.selectCount(any())).thenReturn(0);
+        when(snapshotMapper.selectOne(any())).thenReturn(null);
+        Map<String, Object> sealed = service.settle(1, 1, "2026-10-03", validPrecheckToken(), null, false);
+        DailyCloseSnapshot snapshot = (DailyCloseSnapshot) sealed.get("snapshot");
+        assertEquals(preview.get("net_sales_fen"), snapshot.getNet_sales_fen());
+        assertEquals(preview.get("gross_sales_fen"), snapshot.getTotal_sales_fen());
+        assertEquals(preview.get("total_collections_fen"), snapshot.getTotal_collections_fen());
+        assertEquals(5000, readChannelRows(snapshot.getChannel_breakdown_json()).get(0).get("net_amount_fen"));
+        when(snapshotMapper.selectOne(any())).thenReturn(snapshot);
+        clearInvocations(orderService, paymentLedgerMapper);
+        Map<String, Object> historic = service.generateZReport(1, "2026-10-03");
+        assertEquals(7000L, ((Map<?, ?>) historic.get("sales_summary")).get("net_sales_fen"));
+        verify(orderService, never()).list(any(Wrapper.class));
+        verify(paymentLedgerMapper, never()).selectList(any());
+    }
+
     @Test
     void precheck_whenOpenDrawerSessionExists_returnsBlocker() {
         DrawerSession openSession = new DrawerSession();
@@ -230,7 +290,8 @@ class DailyCloseServiceTest {
         String orderSql = orderCaptor.getValue().getCustomSqlSegment();
         assertTrue(orderSql.contains("transac_status"), "Must query transac_status column");
         assertFalse(orderSql.contains("order_status"), "Must not query nonexistent order_status column");
-        assertTrue(orderSql.contains("merchantId"), "Must query merchantId column");
+        assertTrue(orderSql.contains("shop_id"), "Must query shop_id column");
+        assertFalse(orderSql.contains("merchantId"), "Must not restrict merchantId so all merchants are checked");
     }
 
     @Test
@@ -519,12 +580,18 @@ class DailyCloseServiceTest {
                 .id(100L)
                 .snapshot_no("DSN-ORIGINAL")
                 .shop_id(1)
+                .merchant_key("ALL")
                 .business_day(current.toString())
                 .state(DailyCloseSnapshot.STATE_REOPENED)
                 .reopen_reason("补录漏单")
                 .build();
         when(snapshotMapper.selectList(any())).thenReturn(Collections.singletonList(reopened));
-        when(snapshotMapper.selectOne(any())).thenReturn(null);
+        when(snapshotMapper.selectOne(any())).thenAnswer(invocation -> {
+            com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<?> query = invocation.getArgument(0);
+            query.getSqlSegment();
+            return query.getParamNameValuePairs().containsValue(DailyCloseSnapshot.STATE_REOPENED)
+                    ? reopened : null;
+        });
         when(drawerSessionMapper.selectList(any())).thenReturn(Collections.emptyList());
         when(orderService.count(any())).thenReturn(0);
         when(paymentLedgerMapper.selectCount(any())).thenReturn(0);
@@ -672,6 +739,7 @@ class DailyCloseServiceTest {
                 .id(101L)
                 .snapshot_no("DSN20261003001")
                 .shop_id(1)
+                .merchant_key("ALL")
                 .business_day("2026-10-03")
                 .net_sales_fen(50000L)
                 .order_count(25)
@@ -804,12 +872,51 @@ class DailyCloseServiceTest {
         claims.put("order_id", 0L);
         claims.put("member_recharge_id", 0L);
         claims.put("member_recharge_success_count", 0L);
+        claims.put("projection_fingerprint", ReflectionTestUtils.invokeMethod(service, "windowProjectionFingerprint", 1,
+                com.lanf.util.ShopBusinessWindowResolver.settlementWindowFor(shop, LocalDate.parse(businessDay))));
         return jwtTokenService.createToken(UUID.randomUUID().toString(), "daily-precheck", 300_000L, claims);
     }
 
+    @Test
+    void sealedReportRechargeWatermark() {
+        when(shopService.getById(1)).thenReturn(shop);
+        DailyCloseSnapshot snapshot = DailyCloseSnapshot.builder()
+                .id(100L)
+                .snapshot_no("SNAP20261003001")
+                .shop_id(1)
+                .business_day("2026-10-03")
+                .total_sales_fen(10000L)
+                .discount_amount_fen(1000L)
+                .refund_amount_fen(0L)
+                .net_sales_fen(9000L)
+                .order_count(5)
+                .state(DailyCloseSnapshot.STATE_CLOSED)
+                .channel_breakdown_json("{\"wxpay\":90.0}")
+                .drawer_summary_json("{\"expected\":90.0}")
+                .total_cash_variance_fen(0)
+                .snapshot_hash("abc1234567890def1234567890abcdef")
+                .build();
+        snapshot.setCutoff_ledger_id(11L);
+        snapshot.setCutoff_movement_id(22L);
+        snapshot.setCutoff_order_id(33L);
+        snapshot.setCutoff_receivable_ledger_id(44L);
+        when(snapshotMapper.selectOne(any())).thenReturn(snapshot);
+        for (Long cutoff : Arrays.asList(37L, null)) {
+            snapshot.setCutoff_recharge_id(cutoff);
+            Map<String, Object> report = service.generateZReport(1, snapshot.getBusiness_day());
+            Map<?, ?> marks = (Map<?, ?>) report.get("watermarks");
+            assertEquals(cutoff == null ? 0L : cutoff.longValue(), marks.get("member_recharge_id"));
+            assertEquals(11L, marks.get("payment_ledger_id"));
+            assertEquals(22L, marks.get("cash_event_id"));
+            assertEquals(33L, marks.get("order_id"));
+            assertEquals(44L, marks.get("receivable_ledger_id"));
+            assertFalse(marks.containsKey("member_recharge_success_count"));
+        }
+    }
     private DailyCloseSnapshot closedSnapshot(LocalDate day) {
         return DailyCloseSnapshot.builder()
                 .shop_id(1)
+                .merchant_key("ALL")
                 .business_day(day.toString())
                 .state(DailyCloseSnapshot.STATE_CLOSED)
                 .build();
@@ -884,6 +991,149 @@ class DailyCloseServiceTest {
         List<Map<String, Object>> blockers = (List<Map<String, Object>>) result.get("blockers");
         assertTrue(blockers.stream().noneMatch(b -> "IN_BUSINESS_HOURS".equals(b.get("code"))),
                 "打烊非营业时段内不得产生 IN_BUSINESS_HOURS 阻断");
+    }
+
+    @Test
+    void precheck_whenBeforeOpenTime_blocksDueToPrematureDailyClose() {
+        shop.setOpen_time("10:00");
+        shop.setClose_time("22:00");
+        shop.setSettle_time("04:00");
+
+        // 模拟当前时间为 08:00（开门前提前日结）
+        java.time.Instant simulatedNow = LocalDateTime.of(2026, 10, 29, 8, 0, 0)
+                .atZone(java.time.ZoneId.of("Asia/Shanghai")).toInstant();
+        service.setClock(java.time.Clock.fixed(simulatedNow, java.time.ZoneId.of("Asia/Shanghai")));
+
+        when(drawerSessionMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(orderService.count(any())).thenReturn(0);
+        when(paymentLedgerMapper.selectCount(any())).thenReturn(0);
+        when(orderService.list(any(Wrapper.class))).thenReturn(Collections.emptyList());
+        when(paymentService.list(any())).thenReturn(Collections.emptyList());
+
+        Map<String, Object> result = service.precheck(1, "2026-10-29");
+
+        assertFalse((Boolean) result.get("can_settle"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> blockers = (List<Map<String, Object>>) result.get("blockers");
+        assertTrue(blockers.stream().anyMatch(b -> "PREMATURE_DAILY_CLOSE".equals(b.get("code"))),
+                "开门营业前尝试日结必须产生 PREMATURE_DAILY_CLOSE 阻断项");
+        assertNull(result.get("precheck_token"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void precheck_blocksUnlinkedPaymentLedgersAndContextFlagsDiscrepancy() {
+        java.time.Instant simulatedNow = LocalDateTime.of(2026, 12, 1, 2, 2, 3)
+                .atZone(java.time.ZoneId.of("Asia/Shanghai")).toInstant();
+        service.setClock(java.time.Clock.fixed(simulatedNow, java.time.ZoneId.of("Asia/Shanghai")));
+
+        Order validOrder = new Order();
+        validOrder.setId(1001);
+        validOrder.setOrder_no("ORD-20261130-001");
+        validOrder.setSett_amount(714.0);
+        validOrder.setPay_amount_wechat(714.0);
+        validOrder.setDiscount_amount(0.0);
+        validOrder.setRefund_amount(0.0);
+        validOrder.setOrder_receiving("completed");
+
+        PaymentLedger linkedLedger = PaymentLedger.builder()
+                .id(5001L)
+                .ledger_no("PL-VALID-714")
+                .order_no("ORD-20261130-001")
+                .channel(PaymentLedger.CHANNEL_WECHAT)
+                .entry_type(PaymentLedger.ENTRY_TYPE_PAYMENT)
+                .amount_fen(71400)
+                .status(PaymentLedger.STATUS_SUCCEEDED)
+                .build();
+        PaymentLedger unlinkedLedger = PaymentLedger.builder()
+                .id(5002L)
+                .ledger_no("PL-ORPHAN-110")
+                .order_no("ORD-ORPHAN-999")
+                .channel(PaymentLedger.CHANNEL_WECHAT)
+                .entry_type(PaymentLedger.ENTRY_TYPE_PAYMENT)
+                .amount_fen(11000)
+                .status(PaymentLedger.STATUS_SUCCEEDED)
+                .build();
+
+        when(drawerSessionMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(orderService.count(any())).thenReturn(0);
+        when(paymentLedgerMapper.selectCount(any())).thenReturn(0);
+        when(orderService.list(any(Wrapper.class))).thenReturn(Collections.singletonList(validOrder));
+        when(paymentLedgerMapper.selectList(any(Wrapper.class))).thenReturn(Arrays.asList(linkedLedger, unlinkedLedger));
+        when(paymentService.list(any())).thenReturn(Collections.emptyList());
+
+        Map<String, Object> precheck = service.precheck(1, "2026-11-30");
+        assertFalse((Boolean) precheck.get("can_settle"));
+        List<Map<String, Object>> blockers = (List<Map<String, Object>>) precheck.get("blockers");
+        assertTrue(blockers.stream().anyMatch(b -> "UNLINKED_PAYMENT_LEDGERS".equals(b.get("code"))),
+                "存在未关联有效订单的孤立支付流水时必须阻断日结");
+
+        Map<String, Object> ctx = service.getDailyContext(1, 1, "2026-11-30", 30);
+        Map<String, Object> verification = (Map<String, Object>) ctx.get("verification");
+        assertNotNull(verification);
+        assertEquals(Boolean.FALSE, verification.get("all_passed"));
+        assertEquals(11000L, ((Number) verification.get("channel_vs_net_sales_diff_fen")).longValue());
+        assertEquals(11000L, ((Number) verification.get("unlinked_payment_net_fen")).longValue());
+        List<Map<String, Object>> checks = (List<Map<String, Object>>) verification.get("checks");
+        Map<String, Object> unlinkedCheck = checks.stream()
+                .filter(c -> "NO_UNLINKED_LEDGER".equals(c.get("code")))
+                .findFirst().orElseThrow(() -> new AssertionError("NO_UNLINKED_LEDGER missing"));
+        assertEquals(Boolean.FALSE, unlinkedCheck.get("passed"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void getDailyContext_balancedDayPassesAllFiveVerificationChecksAndIncludesDrawerSummary() {
+        java.time.Instant simulatedNow = LocalDateTime.of(2026, 12, 1, 2, 2, 3)
+                .atZone(java.time.ZoneId.of("Asia/Shanghai")).toInstant();
+        service.setClock(java.time.Clock.fixed(simulatedNow, java.time.ZoneId.of("Asia/Shanghai")));
+
+        Order validOrder = new Order();
+        validOrder.setId(1002);
+        validOrder.setOrder_no("ORD-20261130-002");
+        validOrder.setSett_amount(714.0);
+        validOrder.setPay_amount_wechat(714.0);
+        validOrder.setDiscount_amount(0.0);
+        validOrder.setRefund_amount(0.0);
+        validOrder.setOrder_receiving("completed");
+
+        PaymentLedger linkedLedger = PaymentLedger.builder()
+                .id(5003L)
+                .ledger_no("PL-VALID-714")
+                .order_no("ORD-20261130-002")
+                .channel(PaymentLedger.CHANNEL_WECHAT)
+                .entry_type(PaymentLedger.ENTRY_TYPE_PAYMENT)
+                .amount_fen(71400)
+                .status(PaymentLedger.STATUS_SUCCEEDED)
+                .build();
+
+        DrawerSession closedDrawer = new DrawerSession();
+        closedDrawer.setId(9001L);
+        closedDrawer.setState(DrawerSession.STATE_CLOSED);
+        closedDrawer.setOpening_float_fen(20000);
+        closedDrawer.setExpected_cash_fen(20000);
+        closedDrawer.setCounted_cash_fen(20000);
+        closedDrawer.setVariance_fen(0);
+
+        when(drawerSessionMapper.selectList(any())).thenReturn(Collections.singletonList(closedDrawer));
+        when(orderService.count(any())).thenReturn(0);
+        when(paymentLedgerMapper.selectCount(any())).thenReturn(0);
+        when(orderService.list(any(Wrapper.class))).thenReturn(Collections.singletonList(validOrder));
+        when(paymentLedgerMapper.selectList(any(Wrapper.class))).thenReturn(Collections.singletonList(linkedLedger));
+        when(paymentService.list(any())).thenReturn(Collections.emptyList());
+
+        Map<String, Object> ctx = service.getDailyContext(1, 1, "2026-11-30", 30);
+        Map<String, Object> verification = (Map<String, Object>) ctx.get("verification");
+        assertNotNull(verification);
+        assertEquals(Boolean.TRUE, verification.get("all_passed"));
+        assertEquals(5, ((Number) verification.get("passed_count")).intValue());
+        assertEquals(0, ((Number) verification.get("failed_count")).intValue());
+
+        Map<String, Object> drawerSummary = (Map<String, Object>) ctx.get("drawer_summary");
+        assertNotNull(drawerSummary);
+        assertEquals(1, ((Number) drawerSummary.get("sessions_count")).intValue());
+        assertEquals(20000L, ((Number) drawerSummary.get("opening_float_fen")).longValue());
+        assertEquals(20000L, ((Number) drawerSummary.get("counted_cash_fen")).longValue());
     }
 }
 

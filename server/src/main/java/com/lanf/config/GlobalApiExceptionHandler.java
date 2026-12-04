@@ -42,6 +42,20 @@ public class GlobalApiExceptionHandler {
         return safeError(400, "请求体格式错误", ex);
     }
 
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    @ExceptionHandler(IllegalArgumentException.class)
+    public R onIllegalArgument(IllegalArgumentException ex) {
+        String msg = (ex.getMessage() != null && !ex.getMessage().trim().isEmpty()) ? ex.getMessage() : "请求参数不合法";
+        return safeError(400, msg, ex);
+    }
+
+    @ResponseStatus(HttpStatus.BAD_REQUEST)
+    @ExceptionHandler(IllegalStateException.class)
+    public R onIllegalState(IllegalStateException ex) {
+        String msg = (ex.getMessage() != null && !ex.getMessage().trim().isEmpty()) ? ex.getMessage() : "操作状态不合法";
+        return safeError(400, msg, ex);
+    }
+
     /**
      * MyBatis/JDBC 异常（如库表缺少 balance 列）时 Spring 默认 500 且 message 常为空，此处转为统一 R 便于排查。
      */

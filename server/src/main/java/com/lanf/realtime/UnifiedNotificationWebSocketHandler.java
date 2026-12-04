@@ -41,7 +41,14 @@ public class UnifiedNotificationWebSocketHandler extends TextWebSocketHandler {
     private final UnifiedSessionRegistry sessionRegistry;
     private final UnifiedNotificationService notificationService;
     private final JwtTokenService jwtTokenService;
+    @Autowired
+    private com.lanf.mapper.UserMapper loginOrigins;
+    @Autowired(required = false)
+    private com.lanf.mapper.AdminMapper adminMapper;
+    @Autowired(required = false)
+    private com.lanf.service.IAdminShopAccessService adminShopAccessService;
     private final CashierKdsLeaseService cashierKdsLeaseService;
+    private static final String ATTR_LEASE_BOUND_SHOP = "ws_lease_bound_shop_id";
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     @Autowired
@@ -107,9 +114,14 @@ public class UnifiedNotificationWebSocketHandler extends TextWebSocketHandler {
                         return;
                     }
                     openid = verifiedOpenid;
+                    bindPrivateCredential(session, rawUserToken);
+                } else if (StringUtils.hasText(openid) || userId != null) {
+                    session.close(CloseStatus.POLICY_VIOLATION.withReason("private identity requires a user token"));
+                    return;
                 }
             }
 
+            if (UnifiedSessionRegistry.CLIENT_TYPE_MINI_PROGRAM.equals(clientType)) userId = null;
             sessionRegistry.register(session, clientType, shopId, openid, userId, adminId, deviceId);
 
             long headSeq = notificationService != null ? notificationService.currentServerHeadSeqId(shopId) : 0L;
@@ -201,6 +213,8 @@ public class UnifiedNotificationWebSocketHandler extends TextWebSocketHandler {
     }
 
     private void handleAckFrame(WebSocketSession session, Map<String, Object> frame) {
+        if (isMiniProgram(session) && !UnifiedSessionRegistry.authorizedPrivateSession(session,
+                (String) session.getAttributes().get(UnifiedSessionRegistry.ATTR_OPENID))) return;
         Long seqId = parseLongOrNull(frame.get("seq_id"));
         if (seqId != null && seqId > 0) {
             sessionRegistry.acknowledgeSession(session, seqId);
@@ -247,16 +261,34 @@ public class UnifiedNotificationWebSocketHandler extends TextWebSocketHandler {
         String newOpenid = asString(frame.get("openid"));
         Integer newUserId = parseIntOrNull(frame.get("user_id") != null ? frame.get("user_id").toString() : null);
         String token = firstNonBlank(asString(frame.get("user_token")), asString(frame.get("token")));
-        if (StringUtils.hasText(token)) {
-            String verifiedOpenid = authenticateMiniProgramToken(token);
-            if (!StringUtils.hasText(verifiedOpenid)
-                    || (StringUtils.hasText(newOpenid) && !verifiedOpenid.equals(newOpenid.trim()))) {
+        if (isMiniProgram(session)) {
+            String bound = (String) session.getAttributes().get(UnifiedSessionRegistry.ATTR_OPENID);
+            if (StringUtils.hasText(token) || newUserId != null ||
+                    (StringUtils.hasText(newOpenid) && !newOpenid.equals(bound)) ||
+                    (StringUtils.hasText(bound) && !UnifiedSessionRegistry.authorizedPrivateSession(session, bound))) {
+                session.close(CloseStatus.POLICY_VIOLATION.withReason("reconnect to change private identity"));
+                return;
+            }
+            newOpenid = null;
+        } else if (StringUtils.hasText(token)) {
+            String verified = authenticateMiniProgramToken(token);
+            if (verified == null || (StringUtils.hasText(newOpenid) && !verified.equals(newOpenid.trim()))) {
                 session.close(CloseStatus.POLICY_VIOLATION.withReason("invalid bind_context user token"));
                 return;
             }
-            newOpenid = verifiedOpenid;
+            newOpenid = verified;
+        } else if (newShopId != null && newShopId > 0) {
+            Object leaseBoundShop = session.getAttributes().get(ATTR_LEASE_BOUND_SHOP);
+            if (leaseBoundShop instanceof Integer && !leaseBoundShop.equals(newShopId)) {
+                session.close(CloseStatus.POLICY_VIOLATION.withReason("lease session cannot switch shop"));
+                return;
+            }
+            Object adminAttr = session.getAttributes().get(UnifiedSessionRegistry.ATTR_ADMIN_ID);
+            if (adminAttr instanceof Integer && !canAdminAccessShop((Integer) adminAttr, newShopId)) {
+                session.close(CloseStatus.POLICY_VIOLATION.withReason("forbidden shop scope"));
+                return;
+            }
         }
-
         sessionRegistry.rebindContext(session, newShopId, newOpenid, newUserId);
 
         Integer effectiveShop = (Integer) session.getAttributes().get(UnifiedSessionRegistry.ATTR_SHOP_ID);
@@ -301,7 +333,15 @@ public class UnifiedNotificationWebSocketHandler extends TextWebSocketHandler {
                 try {
                     Claims claims = jwtTokenService.parseToken(token);
                     if (claims != null && "admin".equals(claims.getSubject()) && StringUtils.hasText(claims.getId())) {
-                        return Integer.parseInt(claims.getId().trim());
+                        int adminId = Integer.parseInt(claims.getId().trim());
+                        if (!isAdminTokenActive(adminId, claims)) {
+                            return null;
+                        }
+                        Integer targetShopId = (shopId != null && shopId > 0) ? shopId : 1;
+                        if (!canAdminAccessShop(adminId, targetShopId)) {
+                            return null;
+                        }
+                        return adminId;
                     }
                 } catch (Exception e) {
                     log.debug("[ws/v1/notify] JWT validation failed: {}", e.getMessage());
@@ -317,12 +357,61 @@ public class UnifiedNotificationWebSocketHandler extends TextWebSocketHandler {
             try {
                 long epoch = Long.parseLong(epochStr.trim());
                 cashierKdsLeaseService.validate(shopId, device.trim(), epoch, leaseToken.trim());
+                session.getAttributes().put(ATTR_LEASE_BOUND_SHOP, shopId);
                 return 1;
             } catch (Exception e) {
                 log.debug("[ws/v1/notify] Cashier lease validation failed: {}", e.getMessage());
             }
         }
         return null;
+    }
+
+    private boolean isAdminTokenActive(int adminId, Claims claims) {
+        if (adminMapper == null) {
+            return true;
+        }
+        com.lanf.entity.Admin admin = adminMapper.selectById(adminId);
+        if (admin == null) {
+            return false;
+        }
+        String status = admin.getAccountStatus();
+        if (StringUtils.hasText(status) && !"ACTIVE".equalsIgnoreCase(status.trim())) {
+            return false;
+        }
+        Object tvClaim = claims.get("tv");
+        Integer dbTv = admin.getTokenVersion();
+        if (tvClaim instanceof Number && dbTv != null && ((Number) tvClaim).intValue() != dbTv) {
+            return false;
+        }
+        if (admin.getForceLogoutAt() != null && claims.getIssuedAt() != null
+                && claims.getIssuedAt().before(admin.getForceLogoutAt())) {
+            return false;
+        }
+        return true;
+    }
+
+    private boolean canAdminAccessShop(Integer adminId, Integer shopId) {
+        if (adminId == null) {
+            return false;
+        }
+        if (adminShopAccessService == null || adminShopAccessService.isSuperAdmin(adminId)) {
+            return true;
+        }
+        if (shopId == null || shopId <= 0) {
+            return false;
+        }
+        java.util.Set<Integer> allowed = adminShopAccessService.listAccessibleShopIds(adminId);
+        return allowed != null && allowed.contains(shopId);
+    }
+
+    private static boolean isMiniProgram(WebSocketSession session) {
+        return UnifiedSessionRegistry.CLIENT_TYPE_MINI_PROGRAM.equals(
+                session.getAttributes().get(UnifiedSessionRegistry.ATTR_CLIENT_TYPE));
+    }
+
+    private void bindPrivateCredential(WebSocketSession session, String token) {
+        java.util.function.Supplier<String> verifier = () -> authenticateMiniProgramToken(token);
+        session.getAttributes().put(UnifiedSessionRegistry.ATTR_PRIVATE_VERIFIER, verifier);
     }
 
     private String authenticateMiniProgramToken(String rawToken) {
@@ -336,7 +425,10 @@ public class UnifiedNotificationWebSocketHandler extends TextWebSocketHandler {
         try {
             Claims claims = jwtTokenService.parseToken(token);
             if (claims != null && "user".equals(claims.getSubject()) && StringUtils.hasText(claims.getId())) {
-                return claims.getId().trim();
+                String physical = claims.getId();
+                if (!physical.equals(physical.trim())) return null;
+                return com.lanf.security.MemberGrantValidator.containsGrantClaims(claims)
+                        || com.lanf.security.MemberGrantValidator.currentRawOrigin(loginOrigins, claims) ? physical : null;
             }
         } catch (Exception e) {
             log.debug("[ws/v1/notify] mini program user token validation failed: {}", e.getMessage());

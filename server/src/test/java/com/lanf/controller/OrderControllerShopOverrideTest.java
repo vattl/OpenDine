@@ -113,49 +113,25 @@ class OrderControllerShopOverrideTest {
     }
 
     @Test
-    void getOnSaleMenuForAi_noArg_readsShopFromAiSession() throws Exception {
+    void getOnSaleMenuForAi_noArg_fallsBackToHqMenu() throws Exception {
         newController();
-        // 无参版本：从 AI 会话 ThreadLocal 读门店 → 走门店菜单分支
-        Class<?> sessCls = Class.forName("com.lanf.controller.OrderController$AiSuggestSession");
-        java.lang.reflect.Constructor<?> ctor = sessCls.getDeclaredConstructor();
-        ctor.setAccessible(true);
-        Object sess = ctor.newInstance();
-        Field shopIdF = sessCls.getDeclaredField("shopId");
-        shopIdF.setAccessible(true);
-        shopIdF.set(sess, 7);
-        Field tls = OrderController.class.getDeclaredField("AI_SUGGEST_SESSION");
-        tls.setAccessible(true);
+        Dish d1 = new Dish();
+        d1.setId(1);
+        d1.setName("总部菜");
+        d1.setTypeId(10);
+        d1.setOnsale(true);
+        when(dishService.list(any(Wrapper.class))).thenReturn(Arrays.asList(d1));
+
+        Category cat10 = new Category();
+        cat10.setId(10);
+        when(categoryService.list(any(Wrapper.class))).thenReturn(new ArrayList<>(Arrays.asList(cat10)));
+
+        Method m = OrderController.class.getDeclaredMethod("getOnSaleMenuForAi");
+        m.setAccessible(true);
         @SuppressWarnings("unchecked")
-        ThreadLocal<Object> tl = (ThreadLocal<Object>) tls.get(null);
-        tl.set(sess);
-        try {
-            DishShop link = new DishShop();
-            link.setDish_id(1);
-            link.setName_override("会话门店菜");
-            link.setType_id_override(10);
-            link.setOnsale_override(1);
-            when(dishShopMapper.selectList(any(Wrapper.class))).thenReturn(Arrays.asList(link));
+        List<Category> result = (List<Category>) m.invoke(controller);
 
-            Dish d1 = new Dish();
-            d1.setId(1);
-            d1.setName("总部菜");
-            d1.setTypeId(99);
-            d1.setOnsale(true);
-            when(dishService.list(any(Wrapper.class))).thenReturn(Arrays.asList(d1));
-
-            Category cat10 = new Category();
-            cat10.setId(10);
-            when(categoryService.list(any(Wrapper.class))).thenReturn(new ArrayList<>(Arrays.asList(cat10)));
-
-            Method m = OrderController.class.getDeclaredMethod("getOnSaleMenuForAi");
-            m.setAccessible(true);
-            @SuppressWarnings("unchecked")
-            List<Category> result = (List<Category>) m.invoke(controller);
-
-            assertEquals(1, result.size());
-            assertEquals("会话门店菜", result.get(0).getDishList().get(0).getName());
-        } finally {
-            tl.remove();
-        }
+        assertEquals(1, result.size());
+        assertEquals("总部菜", result.get(0).getDishList().get(0).getName());
     }
 }

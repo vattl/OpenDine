@@ -18,7 +18,7 @@ class PersonalAlipayWebhookControllerTest {
 
     private PersonalAlipayWebhookController controller;
     private PersonalPaymentWebhookService webhookService;
-    private static final String SECRET = "my_secret_key_888";
+    private static final String SECRET = "test_personal_collect_webhook_secret_32b";
 
     @BeforeEach
     void setUp() {

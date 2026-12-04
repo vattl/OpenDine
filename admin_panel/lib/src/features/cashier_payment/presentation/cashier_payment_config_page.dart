@@ -20,12 +20,14 @@ class CashierPaymentConfigPage extends StatefulWidget {
     super.key,
     required this.repository,
     this.permissions = const {},
+    this.isSuperAdmin = false,
     this.canEdit,
     this.onDirtyChanged,
   });
 
   final CashierPaymentRepository repository;
   final Set<String> permissions;
+  final bool isSuperAdmin;
   final bool? canEdit;
   final ValueChanged<bool>? onDirtyChanged;
 
@@ -138,6 +140,10 @@ class _CashierPaymentConfigPageState extends State<CashierPaymentConfigPage> {
   }
 
   Future<void> _addMerchant(PaymentChannel channel) async {
+    if (!_isSuperAdmin) {
+      await _showMessage('仅超级管理员 (admin:super) 拥有新增商户权限', error: true);
+      return;
+    }
     final existingKeys = (_merchants[channel]?.owned ?? [])
         .map((m) => m.merchantKey)
         .toSet();
@@ -167,6 +173,10 @@ class _CashierPaymentConfigPageState extends State<CashierPaymentConfigPage> {
   }
 
   Future<void> _editMerchant(PaymentMerchant merchant) async {
+    if (!_isSuperAdmin) {
+      await _showMessage('仅超级管理员 (admin:super) 拥有编辑商户权限', error: true);
+      return;
+    }
     if (merchant.readOnly || merchant.id == null) return;
     try {
       final form = await widget.repository.loadMerchant(merchant.id!);
@@ -197,6 +207,10 @@ class _CashierPaymentConfigPageState extends State<CashierPaymentConfigPage> {
   );
 
   Future<void> _deleteMerchant(PaymentMerchant merchant) async {
+    if (!_isSuperAdmin) {
+      await _showMessage('仅超级管理员 (admin:super) 拥有删除商户权限', error: true);
+      return;
+    }
     if (merchant.readOnly || merchant.id == null) return;
     final confirmed = await showDialog<bool>(
       context: context,
@@ -223,9 +237,13 @@ class _CashierPaymentConfigPageState extends State<CashierPaymentConfigPage> {
     );
   }
 
+  bool get _isSuperAdmin =>
+      widget.isSuperAdmin || widget.permissions.contains('admin:super');
+
   bool get _canEditPaymentConfig {
     if (widget.canEdit != null) return widget.canEdit!;
-    return widget.permissions.contains('payment:config:write') ||
+    return _isSuperAdmin ||
+        widget.permissions.contains('payment:config:write') ||
         widget.permissions.contains('payment:manage') ||
         widget.permissions.contains('payment:config') ||
         widget.permissions.contains('admin:manage') ||
@@ -256,14 +274,16 @@ class _CashierPaymentConfigPageState extends State<CashierPaymentConfigPage> {
                     },
                     onSave: _saveCapabilities,
                   ),
-                  if (_canEditPaymentConfig) ...[
+                  if (_isSuperAdmin) ...[
                     const SizedBox(height: 20),
                     for (final channel in PaymentChannel.values) ...[
                       _MerchantSection(
+                        key: Key('cashier-merchant-section-${channel.code}'),
                         channel: channel,
                         value:
                             _merchants[channel] ??
                             const PaymentMerchantCollection(),
+                        canAdd: _canEditPaymentConfig,
                         onAdd: () => _addMerchant(channel),
                         onEdit: _editMerchant,
                         onDelete: _deleteMerchant,
@@ -620,8 +640,10 @@ class _ChannelTile extends StatelessWidget {
 
 class _MerchantSection extends StatelessWidget {
   const _MerchantSection({
+    super.key,
     required this.channel,
     required this.value,
+    this.canAdd = true,
     required this.onAdd,
     required this.onEdit,
     required this.onDelete,
@@ -629,6 +651,7 @@ class _MerchantSection extends StatelessWidget {
 
   final PaymentChannel channel;
   final PaymentMerchantCollection value;
+  final bool canAdd;
   final VoidCallback onAdd;
   final ValueChanged<PaymentMerchant> onEdit;
   final ValueChanged<PaymentMerchant> onDelete;
@@ -657,14 +680,15 @@ class _MerchantSection extends StatelessWidget {
                     ),
                   ),
                 ),
-                CashierActionButton(
-                  key: Key('cashier-merchant-add-${channel.code}'),
-                  label: '新增商户',
-                  icon: Icons.add,
-                  onPressed: onAdd,
-                  minimumWidth: 142,
-                  height: 52,
-                ),
+                if (canAdd)
+                  CashierActionButton(
+                    key: Key('cashier-merchant-add-${channel.code}'),
+                    label: '新增商户',
+                    icon: Icons.add,
+                    onPressed: onAdd,
+                    minimumWidth: 142,
+                    height: 52,
+                  ),
               ],
             ),
           ),
@@ -1116,6 +1140,9 @@ class _MerchantFormDialogState extends State<MerchantFormDialog> {
     _fields = {
       'appId': TextEditingController(text: value.appId),
       'mchId': TextEditingController(text: value.mchId),
+      'feeRate': TextEditingController(
+        text: (value.feeRate * 100).toStringAsFixed(2).replaceAll(RegExp(r'\.?0+$'), ''),
+      ),
       'notifyUrl': TextEditingController(text: value.notifyUrl),
       'refundNotifyUrl': TextEditingController(text: value.refundNotifyUrl),
       'apiV3Key': TextEditingController(),
@@ -1531,6 +1558,12 @@ class _MerchantFormDialogState extends State<MerchantFormDialog> {
         enabled: _enabled,
         appId: _text('appId'),
         mchId: _text('mchId'),
+        feeRate: (() {
+          final raw = _text('feeRate').replaceAll('%', '').trim();
+          final parsed = double.tryParse(raw);
+          if (parsed == null || parsed <= 0) return 0.006;
+          return parsed >= 0.05 ? (parsed / 100.0) : parsed;
+        })(),
         notifyUrl: _text('notifyUrl'),
         refundNotifyUrl: _text('refundNotifyUrl'),
         apiV3Key: _text('apiV3Key'),
@@ -1543,7 +1576,7 @@ class _MerchantFormDialogState extends State<MerchantFormDialog> {
         alipayAppCertRef: alipayAppCertRef,
         alipayPublicCertRef: alipayPublicCertRef,
         alipayRootCertRef: alipayRootCertRef,
-        routingRuleJson: _text('routingRuleJson'),
+        routingRuleJson: '',
         sortOrder: sortOrderParsed,
         remark: _text('remark'),
       );
@@ -2482,6 +2515,12 @@ class _MerchantFormDialogState extends State<MerchantFormDialog> {
               ),
               if (wechat)
                 _field('mchId', '商户号 (mch_id)', hint: '微信支付分配的 10 位商户号'),
+              _field(
+                'feeRate',
+                '签约交易手续费率 (%)',
+                hint: '如 0.6 代表 0.6%（微信标准千六），优惠费率填写如 0.38 或 0.2',
+                helper: '用于日结聚合自动测算预估手续费与预计微信到账净额',
+              ),
               if (wechat) ...[
                 _field(
                   'apiV3Key',
@@ -3446,6 +3485,7 @@ class _PaymentRoutingRulesCardState extends State<_PaymentRoutingRulesCard> {
     final cond = rule.conditions;
     final keywords = cond?.goodsMatch?.goodsNameKeywords ?? [];
     final dining = cond?.diningTypes ?? [];
+    final platforms = cond?.platforms ?? [];
     final hasMin = cond?.minPaidYuan != null;
     final hasMax = cond?.maxPaidYuan != null;
     final hasTime = (cond?.timeRange?.startTime.isNotEmpty ?? false) ||
@@ -3582,6 +3622,8 @@ class _PaymentRoutingRulesCardState extends State<_PaymentRoutingRulesCard> {
                     ),
                     if (dining.isNotEmpty)
                       _buildChip('就餐: ${dining.join('/')}'),
+                    if (platforms.isNotEmpty)
+                      _buildChip('平台: ${platforms.map((p) => p == 'cashier' ? '收银端' : (p == 'mini_program' ? '小程序' : p)).join('/')}'),
                     if (hasMin || hasMax)
                       _buildChip(
                         '实付: ¥${cond?.minPaidYuan?.toStringAsFixed(2) ?? "0"} ~ ${cond?.maxPaidYuan != null ? "¥${cond!.maxPaidYuan!.toStringAsFixed(2)}" : "不限"}',

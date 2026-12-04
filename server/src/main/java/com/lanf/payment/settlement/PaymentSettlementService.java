@@ -48,6 +48,7 @@ public class PaymentSettlementService {
     public R fillPayableAmountContext(Order order, Long couponId, String openidForCoupon, PayableAmountContext ctx) {
         OrderDTO orderDTO = new OrderDTO();
         BeanUtils.copyProperties(order, orderDTO);
+        orderDTO.setDiscount_amount(0d);
         if (couponId != null && couponId > 0L) {
             orderDTO.setCoupon_id(couponId);
         }
@@ -83,6 +84,9 @@ public class PaymentSettlementService {
         ctx.merchantId = orderDTO.getMerchantId();
         double orderSett = orderDTO.getSett_amount() != null ? orderDTO.getSett_amount() : 0d;
         double orderSvcFee = orderDTO.getService_fee() != null ? orderDTO.getService_fee() : 0d;
+        if (orderSvcFee < 0d) {
+            return R.error("订单服务费异常，无法支付");
+        }
         ctx.orderOriginalYuan = decimal(orderSett).add(decimal(orderSvcFee)).doubleValue();
         ctx.couponDiscount = orderDTO.getDiscount_amount() != null ? orderDTO.getDiscount_amount() : 0d;
         ctx.basePaidYuan = roundYuan(decimal(ctx.orderOriginalYuan).subtract(decimal(ctx.couponDiscount)));
@@ -96,6 +100,9 @@ public class PaymentSettlementService {
             log.warn("settleOrderPayableAmounts 九折时间窗: orderTime 为空，回退为当前时刻 orderNo={}", order.getOrder_no());
         }
         ctx.dineInOrTakeOut = order.getDineInOrTakeOut();
+        if (!StringUtils.hasText(ctx.platform)) {
+            ctx.platform = "mini_program";
+        }
         return R.ok();
     }
 
@@ -113,6 +120,10 @@ public class PaymentSettlementService {
         }
         int ninefoldShopId = PaymentNinefoldService.resolveOrderShopId(order);
         PaymentNinefoldService.ResolvedNinefold ninefold = paymentNinefoldService.resolve(ninefoldShopId);
+        double persistedDisc = (order != null && order.getDiscount_amount() != null) ? order.getDiscount_amount() : 0d;
+        boolean likelyNineFold = ctx.hasPersistedPositiveDiscount && isPersistedDiscountLikelyNineFold(
+                ctx.orderOriginalYuan, ctx.basePaidYuan, persistedDisc, ninefold.payRate);
+        ctx.usesCouponForSettlement = orderUsesCouponForSettlement(order, ctx.couponDiscount, likelyNineFold);
         boolean nineFoldTime = ninefold.isTimeWindowActive(ctx.nineFoldTimeRef);
         boolean nineFoldEligibleDining = ninefold.isEligibleDiningType(ctx.dineInOrTakeOut);
         boolean applyNineFold = allowNineFold && ninefold.qualifiesForNineFold(
@@ -120,12 +131,14 @@ public class PaymentSettlementService {
         double wxPayYuan;
         double totalDiscountYuan;
         if (ctx.hasPersistedPositiveDiscount) {
-            double persistedDisc = order.getDiscount_amount() != null ? order.getDiscount_amount() : 0d;
-            double payRate = ninefold.payRate;
-            if (!allowNineFold && isPersistedDiscountLikelyNineFold(
-                    ctx.orderOriginalYuan, ctx.basePaidYuan, persistedDisc, payRate)) {
-                wxPayYuan = ctx.basePaidYuan;
-                totalDiscountYuan = roundYuan(decimal(ctx.couponDiscount));
+            if (likelyNineFold) {
+                if (applyNineFold) {
+                    wxPayYuan = roundYuan(decimal(ctx.basePaidYuan).multiply(decimal(ninefold.payRate)));
+                    totalDiscountYuan = roundYuan(decimal(ctx.orderOriginalYuan).subtract(decimal(wxPayYuan)));
+                } else {
+                    wxPayYuan = ctx.basePaidYuan;
+                    totalDiscountYuan = roundYuan(decimal(ctx.couponDiscount));
+                }
             } else {
                 wxPayYuan = roundYuan(decimal(ctx.orderOriginalYuan).subtract(decimal(persistedDisc)));
                 totalDiscountYuan = roundYuan(decimal(persistedDisc));
@@ -144,11 +157,13 @@ public class PaymentSettlementService {
         com.lanf.payment.routing.PaymentRoutingContext routingCtx =
                 new com.lanf.payment.routing.PaymentRoutingContext(ninefoldShopId, wxPayYuan, ctx.dineInOrTakeOut, ctx.merchantId);
         routingCtx.orderTime = ctx.nineFoldTimeRef;
+        routingCtx.platform = StringUtils.hasText(ctx.platform) ? ctx.platform : "mini_program";
         if (ctx.goodsItems != null) {
             routingCtx.goodsItems = ctx.goodsItems;
         }
         String routedMerchantKey = merchantRoutingService.route(routingCtx);
         order.setMerchantId(routedMerchantKey);
+        order.setMerchant_key(routedMerchantKey);
         orderService.updateById(order);
         log.info("settleOrderPayableAmounts: orderNo={} ninefoldShopId={} allowNineFold={} nineFoldEnabled={} nineFoldTime={} nineFoldEligibleDining={} usesCoupon={} persistedDisc={} applyNineFold={} payRate={} eligibleTypes={} dineType={} originalYuan={} couponDisc={} basePaidYuan={} wxPayYuan={} totalDiscYuan={}",
                 order.getOrder_no(), ninefoldShopId, allowNineFold, ninefold.enabled, nineFoldTime, nineFoldEligibleDining,
@@ -163,8 +178,14 @@ public class PaymentSettlementService {
     }
 
     static boolean orderUsesCouponForSettlement(Order order, double couponDiscountAfterValidate) {
-        return orderHasPositiveDiscount(order)
-                || (couponDiscountAfterValidate > 0d && !Double.isNaN(couponDiscountAfterValidate));
+        return orderUsesCouponForSettlement(order, couponDiscountAfterValidate, false);
+    }
+
+    static boolean orderUsesCouponForSettlement(Order order, double couponDiscountAfterValidate, boolean likelyNineFoldDiscount) {
+        if (couponDiscountAfterValidate > 0d && !Double.isNaN(couponDiscountAfterValidate)) {
+            return true;
+        }
+        return orderHasPositiveDiscount(order) && !likelyNineFoldDiscount;
     }
 
     static boolean isPersistedDiscountLikelyNineFold(double orderOriginalYuan, double basePaidYuan,

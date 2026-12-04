@@ -55,6 +55,8 @@ class AdminMemberRechargeShiftAttributionTest {
         ReflectionTestUtils.setField(controller, "userService", userService);
         ReflectionTestUtils.setField(controller, "memberRechargeService", rechargeService);
         ReflectionTestUtils.setField(controller, "shiftService", shiftService);
+        com.lanf.service.IShopMemberWalletService wallets = mock(com.lanf.service.IShopMemberWalletService.class);
+        ReflectionTestUtils.setField(controller, "shopMemberWalletService", wallets);
         ReflectionTestUtils.setField(controller, "adminShopScopeGuard", guard);
         ReflectionTestUtils.setField(controller, "httpServletRequest", request);
 
@@ -66,8 +68,10 @@ class AdminMemberRechargeShiftAttributionTest {
         R result = controller.recharge(body);
 
         assertEquals(0, result.get("code"));
-        verify(rechargeService).recordAdminSuccess(3, "openid-3", 7, 9, 88L,
+        verify(wallets).addBalance(3,7,new BigDecimal("100.00"),new BigDecimal("10.00"));
+        verify(rechargeService).recordAdminEntry(3, "openid-3", 7, 9, 88L,
                 new BigDecimal("100.00"), new BigDecimal("10.00"),
+                "RECHARGE", "OTHER", null,
                 "后台人工充值，手机号 13800000000");
     }
 }

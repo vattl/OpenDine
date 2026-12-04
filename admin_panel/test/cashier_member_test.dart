@@ -760,6 +760,21 @@ void _useDesktopViewport(WidgetTester tester) {
 }
 
 class _FakeMemberRepository implements CashierMemberRepository {
+
+  @override
+  Future<List<DuplicateMemberGroup>> loadDuplicates() async => const [];
+
+  @override
+  Future<MemberMergeResult> mergeMembers({
+    required int primaryUserId,
+    required int secondaryUserId,
+    String reason = '管理员手动合并',
+  }) async => throw UnsupportedError('Member merge is outside this fixture');
+
+  @override
+  Future<int> mergeAllDuplicates() async =>
+      throw UnsupportedError('Batch member merge is outside this fixture');
+
   _FakeMemberRepository({
     this.missing = false,
     this.emptyConsumption = false,
@@ -870,6 +885,10 @@ class _FakeMemberRepository implements CashierMemberRepository {
     required String phone,
     required double amount,
     required double giftAmount,
+    String paymentMethod = 'CASH',
+    String? idempotencyKey,
+    String? remark,
+    String? approvalToken,
   }) async {
     lastRechargePhone = phone;
     return const MemberRechargeResult(newBalance: 378.5);

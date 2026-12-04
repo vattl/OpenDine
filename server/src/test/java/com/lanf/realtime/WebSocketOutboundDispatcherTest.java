@@ -25,6 +25,39 @@ import static org.mockito.Mockito.when;
 class WebSocketOutboundDispatcherTest {
 
     @Test
+    void dropsRevokedQueuedPrivateFrameAndContinuesPublicDelivery() throws Exception {
+        WebSocketSession session = openSession("private");
+        CompletableFuture<Void> blocked = new CompletableFuture<>();
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch finished = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean allowed = new java.util.concurrent.atomic.AtomicBoolean(true);
+        List<String> sent = new java.util.concurrent.CopyOnWriteArrayList<>();
+        WebSocketOutboundDispatcher dispatcher = new WebSocketOutboundDispatcher(1, 8, 4, 1024, 5000,
+                (target, message) -> {
+                    sent.add(message.getPayload());
+                    if ("first".equals(message.getPayload())) {
+                        started.countDown();
+                        return blocked;
+                    }
+                    if ("public".equals(message.getPayload())) finished.countDown();
+                    return CompletableFuture.completedFuture(null);
+                });
+        try {
+            assertTrue(dispatcher.dispatch(session, new TextMessage("first")));
+            assertTrue(started.await(2, TimeUnit.SECONDS));
+            assertTrue(dispatcher.dispatchPrivate(session, new TextMessage("private"), allowed::get));
+            assertTrue(dispatcher.dispatch(session, new TextMessage("public")));
+            allowed.set(false);
+            blocked.complete(null);
+            assertTrue(finished.await(2, TimeUnit.SECONDS));
+            org.junit.jupiter.api.Assertions.assertEquals(Arrays.asList("first", "public"), sent);
+        } finally {
+            blocked.complete(null);
+            dispatcher.shutdown();
+        }
+    }
+
+    @Test
     void keepsNativeWriteInFlightUntilTransportCompletionAndIsolatesHealthyPeer() throws Exception {
         WebSocketSession slow = openSession("slow-native");
         WebSocketSession healthy = openSession("healthy-native");

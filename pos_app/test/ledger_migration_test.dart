@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:admin_panel_flutter/src/features/mobile/presentation/payment_reconcile_page.dart';
-import 'package:admin_panel_flutter/src/features/reconciliation/data/ledger_migration_repository.dart';
-import 'package:admin_panel_flutter/src/features/reconciliation/data/reconciliation_repository.dart';
-import 'package:admin_panel_flutter/src/features/reconciliation/domain/migration_models.dart';
-import 'package:admin_panel_flutter/src/features/reconciliation/domain/reconciliation_models.dart';
+import 'package:pos_app/src/features/mobile/presentation/payment_reconcile_page.dart';
+import 'package:pos_app/src/features/reconciliation/data/ledger_migration_repository.dart';
+import 'package:pos_app/src/features/reconciliation/data/reconciliation_repository.dart';
+import 'package:pos_app/src/features/reconciliation/domain/migration_models.dart';
+import 'package:pos_app/src/features/reconciliation/domain/reconciliation_models.dart';
 
 class _FakeReconciliationRepository implements ReconciliationRepository {
   @override

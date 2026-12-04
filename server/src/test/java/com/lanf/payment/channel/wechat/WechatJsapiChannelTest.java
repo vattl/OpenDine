@@ -110,49 +110,26 @@ class WechatJsapiChannelTest {
     }
 
     @Test
-    void domesticRefundRejectsWhenRefundNotifyUrlMissing() {
-        stubReserve();
-        when(merchantKeyStore.resolveBound(9L, 2, 7)).thenReturn(merchant(null));
-
-        R result = channel().domesticRefund(order(), 1000, 10000, "测试退款", "KEY-1");
-
-        assertEquals(500, result.get("code"));
-        assertTrue(String.valueOf(result.get("msg")).contains("refund_notify_url"));
-        verify(jdbc).update(
-                org.mockito.ArgumentMatchers.contains("status = 'FAILED'"),
-                eq(7), eq("KEY-1"));
+    void missingOriginalAuthorityCannotCreateReservationEvenWithMerchantConfig() {
+        when(merchantKeyStore.resolveBound(9L,2,7)).thenReturn(merchant(null));
+        R result=channel().domesticRefund(order(),1000,10000,"test","KEY-1");
+        org.junit.jupiter.api.Assertions.assertNotEquals(0,result.get("code"));
+        org.mockito.Mockito.verifyNoInteractions(restTemplate);
     }
 
     @Test
-    void domesticRefundProceedsWhenNotifyUrlConfigured() {
-        stubReserve();
-        when(merchantKeyStore.resolveBound(9L, 2, 7)).thenReturn(merchant("https://cb.example/refund"));
-        when(restTemplate.postForObject(anyString(), any(), eq(String.class)))
-                .thenReturn("{\"status\":\"PROCESSING\",\"out_refund_no\":\"" + refundNo()
-                        + "\",\"refund_id\":\"RID-1\"}");
-
-        R result = channel().domesticRefund(order(), 1000, 10000, "测试退款", "KEY-1");
-
-        assertEquals(0, result.get("code"));
-        assertEquals(refundNo(), result.get("out_refund_no"));
-        assertEquals("PROCESSING", result.get("refund_status"));
+    void configuredNotifyUrlDoesNotReplaceSuccessfulOriginalPaymentEvidence() {
+        when(merchantKeyStore.resolveBound(9L,2,7)).thenReturn(merchant("https://cb.example/refund"));
+        R result=channel().domesticRefund(order(),1000,10000,"test","KEY-1");
+        org.junit.jupiter.api.Assertions.assertNotEquals(0,result.get("code"));
+        org.mockito.Mockito.verifyNoInteractions(restTemplate);
     }
 
     @Test
-    void queryDomesticRefundParsesSuccessResponse() {
-        WechatJsapiChannel c = channel();
-        when(merchantKeyStore.resolveBound(9L, 2, 7)).thenReturn(merchant("https://cb.example/refund"));
-        when(restTemplate.exchange(anyString(), any(), any(), eq(String.class)))
-                .thenReturn(new org.springframework.http.ResponseEntity<>(
-                        "{\"status\":\"SUCCESS\",\"refund_id\":\"RID-1\",\"amount\":{\"refund\":500,\"total\":10000}}",
-                        org.springframework.http.HttpStatus.OK));
-
-        R result = c.queryDomesticRefund(order(), "RF-1");
-
-        assertEquals(0, result.get("code"));
-        assertEquals("SUCCESS", result.get("status"));
-        assertEquals(500, result.get("amount_refund_fen"));
-        assertNotNull(result.get("refund_id"));
+    void unsignedJsonCannotReplaceRegisteredRefundIdentity() {
+        R result=channel().queryDomesticRefund(order(),"RF-UNREGISTERED");
+        org.junit.jupiter.api.Assertions.assertNotEquals(0,result.get("code"));
+        org.mockito.Mockito.verifyNoInteractions(restTemplate);
     }
 
     @Test

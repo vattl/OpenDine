@@ -53,7 +53,6 @@ import com.lanf.entity.InviteRecord;
 import com.lanf.mapper.InviteRecordMapper;
 import com.lanf.service.InviteService;
 import javax.annotation.PostConstruct;
-import javax.annotation.PreDestroy;
 import javax.crypto.AEADBadTagException;
 import javax.crypto.Cipher;
 import javax.crypto.SecretKey;
@@ -61,9 +60,11 @@ import javax.crypto.spec.GCMParameterSpec;
 import javax.crypto.spec.SecretKeySpec;
 import javax.servlet.ServletInputStream;
 import javax.servlet.http.HttpServletRequest;
+import com.lanf.service.OrderRecordOrigin;
 import javax.servlet.http.HttpServletResponse;
 import java.io.*;
 import java.math.BigDecimal;
+import com.lanf.util.ExactMoney;
 import java.math.RoundingMode;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -147,12 +148,20 @@ public class OrderController {
     private com.lanf.kds.service.KdsDetailStatusResolver kdsDetailStatusResolver;
     @Autowired(required = false)
     private CashierCheckoutService cashierCheckoutService;
+    @Autowired
+    private com.lanf.payment.support.PaymentSettlementLedgerHelper paymentSettlementLedgerHelper;
     @Autowired(required = false)
     private com.lanf.service.IShopMemberWalletService shopMemberWalletService;
+    @Autowired
+    private com.lanf.service.WalletRefundAuthority walletRefundAuthority;
     @Autowired
     private com.lanf.service.IOrderLogService orderLogService;
     @Autowired
     private OrderRevisionService orderRevisionService;
+    @Autowired(required = false)
+    private com.lanf.service.IMemberMergeService memberMergeService;
+    @Autowired(required = false)
+    private com.lanf.saas.miniprogram.service.MiniProgramOrderControlService miniProgramOrderControlService;
 
     public static final String CASHIER_QUICK_ORDER_ATTRIBUTE =
             "com.lanf.order.cashierQuickOrder";
@@ -285,8 +294,17 @@ public class OrderController {
 
     @Autowired
     private WechatMiniProgramAuthService wechatMiniProgramAuthService;
+
+    @Autowired(required = false)
+    private com.lanf.saas.miniprogram.service.WechatMiniProgramCredentialResolver miniProgramCredentialResolver;
     @Autowired
     private JwtTokenService jwtTokenService;
+
+    @Autowired
+    private com.lanf.security.OfficialMemberVerification officialMemberVerification;
+
+    @Autowired
+    private com.lanf.security.MemberAssetAccess memberAssets;
     @Value("${auth.user-token-ttl-ms:604800000}")
     private long userTokenTtlMillis;
 
@@ -467,18 +485,7 @@ public class OrderController {
     private PrivateKeySigner signer1;
     private PrivateKeySigner signer2;
 
-    // 使用Caffeine缓存处理中的订单
-    private final Cache<String, Boolean> processingOrders = Caffeine.newBuilder()
-            .expireAfterWrite(5, TimeUnit.MINUTES)
-            .build();
-    /** Delays order-key release without creating one native thread per successful request. */
-    private final java.util.concurrent.ThreadPoolExecutor processingOrderCleanup =
-            new java.util.concurrent.ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS,
-                    new java.util.concurrent.ArrayBlockingQueue<>(128), task -> {
-                        Thread thread = new Thread(task, "order-key-cleanup");
-                        thread.setDaemon(true);
-                        return thread;
-                    }, new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
+    @Autowired private com.lanf.service.OrderCreationTransaction orderCreationTransaction;
 
     // 缓存access_token，区分两个商户
     private final Cache<String, String> tokenCache = Caffeine.newBuilder()
@@ -489,53 +496,56 @@ public class OrderController {
     // AI 菜单缓存：减少推荐场景重复查库
     private final Cache<String, List<Category>> aiOnSaleMenuCache = Caffeine.newBuilder()
             .expireAfterWrite(60, TimeUnit.SECONDS)
-            .maximumSize(1)
+            .maximumSize(32)
             .build();
-    // 多轮对话缓存：按 openid 隔离会话，30 分钟无交互自动过期
-    private final Cache<String, List<Map<String, Object>>> aiChatMemoryCache = Caffeine.newBuilder()
-            .expireAfterWrite(30, TimeUnit.MINUTES)
-            .maximumSize(5000)
-            .build();
-
-    /** 大模型工具调用链最大递归深度（含纠错重试），避免死循环 */
-    private static final int MAX_AI_TOOL_RECURSION_DEPTH = 8;
-    /** 自然语言点餐 /chatSuggest：允许更多轮工具纠错与补参 */
-    private static final int MAX_AI_TOOL_RECURSION_DEPTH_SUGGEST = 14;
-
-    /** 单次 AI 请求内是否真实走通 create_order / add_dishes（防模型捏造「下单成功」） */
-    private static final class AiToolTurnTracker {
-        boolean createOrderInvoked;
-        boolean createOrderOk;
-        /** 加菜成功同属真实写单，不应再拦截「下单成功/订单号」类话术 */
-        boolean addDishesOk;
-        String serverOrderNo;
-        /** 本轮 query_order / get_order_by_table / order_history 等查询成功返回的订单号，回复中引用不算捏造 */
-        Set<String> trustedOrderNosFromQuery;
-    }
-
-    private static final ThreadLocal<AiToolTurnTracker> AI_TOOL_TURN = new ThreadLocal<>();
-
-    /** /ai/chatSuggest 当前请求的会话默认值：补全模型未带的 openid、桌号等 */
-    private static final class AiSuggestSession {
-        String openid;
-        String tableNumber;
-        /** 连锁：与 chatSuggest 请求体/头解析后的门店，用于 merge 到 create_order */
-        Integer shopId;
-    }
-
-    private static final ThreadLocal<AiSuggestSession> AI_SUGGEST_SESSION = new ThreadLocal<>();
-
-    private static int maxAiToolRecursionDepth() {
-        return AI_SUGGEST_SESSION.get() != null ? MAX_AI_TOOL_RECURSION_DEPTH_SUGGEST : MAX_AI_TOOL_RECURSION_DEPTH;
-    }
-
-    private static final Pattern ORDER_NO_MENTION_PATTERN =
-            Pattern.compile("(?:订单号|单号)[:：\\s]*([A-Za-z0-9_-]{6,40})");
-    /** 助手正文中 ```json ... ``` 内嵌工具参数 */
-    /** 长文本内嵌单对象工具调用：{"name":"任意工具名" ...}（匹配起点为 {，不限于 create_order） */
 
     @Autowired
     private UserMapper userMapper;
+    @org.springframework.beans.factory.annotation.Autowired
+    private OrderRecordOrigin orderRecordOrigin;
+    @Autowired private com.lanf.service.DiningAdmission diningAdmission;
+    @Autowired(required = false) private com.lanf.realtime.TableCartWebSocketHub tableCartWebSocketHub;
+
+    @PostMapping("/dining/invitations")
+    public R inviteToDining(@RequestBody Map<String,String> body, HttpServletRequest request) {
+        String code = diningAdmission.issue(body.get("order_no"), requireResolvedCShop(request),
+                OrderRecordOrigin.actor(request), false);
+        return R.ok().put("code_text", code);
+    }
+
+    @PostMapping("/dining/join")
+    public R joinDining(@RequestBody Map<String,String> body, HttpServletRequest request) {
+        return R.ok(diningAdmission.join(body.get("code"), requireResolvedCShop(request), OrderRecordOrigin.actor(request)));
+    }
+
+    /**
+     * 统一扫桌台码进桌检查：若该桌已有未结账堂食单，自动登记为本餐次同桌参与者并返回订单号供前端直跳订单详情页。
+     */
+    @PostMapping("/table/checkin")
+    public R tableCheckin(@RequestBody(required = false) Map<String, Object> body, HttpServletRequest request) {
+        String tableNumber = body != null && body.get("table_number") != null
+                ? String.valueOf(body.get("table_number")).trim()
+                : request.getParameter("table_number");
+        if (!StringUtils.hasText(tableNumber)) {
+            return R.error(400, "缺少桌号参数");
+        }
+        Integer shopId = requireResolvedCShop(request);
+        String actor = OrderRecordOrigin.actor(request);
+        Map<String, Object> activeOrder = diningAdmission != null
+                ? diningAdmission.admitByTableScan(shopIdOrDefault(shopId), tableNumber, actor)
+                : null;
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("shop_id", shopIdOrDefault(shopId));
+        data.put("table_number", tableNumber);
+        if (activeOrder != null) {
+            data.put("hasUnsettledOrder", true);
+            data.putAll(activeOrder);
+        } else {
+            data.put("hasUnsettledOrder", false);
+        }
+        return R.ok(data);
+    }
+
 
 
     private Integer resolveChainShop(HttpServletRequest request, Integer bodyShopId, String bodyShopCode) {
@@ -698,8 +708,6 @@ public class OrderController {
             channel = CHANNEL_CASHIER;
         } else if ("外卖".equals(order.getDineInOrTakeOut())) {
             channel = CHANNEL_TAKEOUT;
-        } else if (AI_TOOL_TURN.get() != null) {
-            channel = CHANNEL_AI;
         }
         order.setOrder_channel(channel);
         Integer adminId = null;
@@ -907,19 +915,127 @@ public class OrderController {
         if (shop == null) {
             return R.error(404, "门店不存在");
         }
-        boolean business = !Integer.valueOf(0).equals(shop.getOrdering_open());
+        boolean shopOpen = !Integer.valueOf(0).equals(shop.getOrdering_open());
+        com.lanf.saas.miniprogram.service.MiniProgramOrderControlService.OrderControlState mpCtrl =
+                miniProgramOrderControlService != null
+                        ? miniProgramOrderControlService.resolve(shopId)
+                        : com.lanf.saas.miniprogram.service.MiniProgramOrderControlService.OrderControlState.defaultOpen();
+        boolean business = shopOpen && mpCtrl.isOrderEnabled();
         boolean isReview = Integer.valueOf(1).equals(shop.getOrdering_review());
-        return Objects.requireNonNull(R.ok().put("business", business)).put("isReview", isReview).put("shopId", shopId);
+        return Objects.requireNonNull(R.ok().put("business", business))
+                .put("shopOrderingOpen", shopOpen)
+                .put("miniProgramOrderEnabled", mpCtrl.isOrderEnabled())
+                .put("dineInEnabled", mpCtrl.isDineInEnabled())
+                .put("pickupEnabled", mpCtrl.isPickupEnabled())
+                .put("miniProgramOrderClosedMessage", mpCtrl.getClosedMessage())
+                .put("isReview", isReview)
+                .put("shopId", shopId);
     }
 
-    /** 门店营业中（{@code ordering_open=1}）时自动接单；不再依赖运营端自动接单开关。 */
-    private boolean shouldAutoAcceptForOrder(Order order) {
-        if (order == null) {
+    /** 门店营业中（{@code ordering_open=1}）时自动接单；堂食预定单永不自动接单。 */
+    public boolean shouldAutoAcceptForOrder(Order order) {
+        if (order == null || order.isReservationOrder()) {
             return false;
         }
         Integer shopId = shopIdOrDefault(order.getShop_id());
         Shop shop = shopService.getById(shopId);
         return ShopOrderingOpenHelper.isOrderingOpen(shop);
+    }
+
+    /**
+     * 校验并解析堂食提前预定单时间（WI-147）：
+     * - 仅允许堂食（dineInOrTakeOut == "堂食"）
+     * - 预约时间必须严格晚于当前时间，且不超过未来 7 天
+     * - 30 分钟粒度（分钟为 00 或 30，秒为 00）
+     */
+    public static Date validateAndParseReservation(OrderDTO order, Date now) {
+        if (order == null || !order.isReservationOrder()) {
+            return null;
+        }
+        if (!"堂食".equals(order.getDineInOrTakeOut())) {
+            throw new IllegalArgumentException("仅堂食订单支持提前预定");
+        }
+        String raw = order.getReservation_time();
+        if (!StringUtils.hasText(raw)) {
+            throw new IllegalArgumentException("请选择预约到店时间");
+        }
+        String trimmed = raw.trim().replace('T', ' ');
+        Date parsed = null;
+        for (String pattern : new String[]{"yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd HH:mm"}) {
+            try {
+                java.text.SimpleDateFormat sdf = new java.text.SimpleDateFormat(pattern);
+                sdf.setLenient(false);
+                if (trimmed.length() == pattern.length()) {
+                    parsed = sdf.parse(trimmed);
+                    break;
+                }
+            } catch (Exception ignored) {
+                // try next pattern
+            }
+        }
+        if (parsed == null) {
+            throw new IllegalArgumentException("预约时间格式非法，请使用 yyyy-MM-dd HH:mm:ss");
+        }
+        Date effectiveNow = now != null ? now : new Date();
+        if (!parsed.after(effectiveNow)) {
+            throw new IllegalArgumentException("预约到店时间必须晚于当前时间");
+        }
+        long maxWindowMs = 7L * 24L * 60L * 60L * 1000L;
+        if (parsed.getTime() - effectiveNow.getTime() > maxWindowMs) {
+            throw new IllegalArgumentException("仅支持预约今天及未来 7 天内的堂食时段");
+        }
+        java.util.Calendar cal = java.util.Calendar.getInstance();
+        cal.setTime(parsed);
+        int minute = cal.get(java.util.Calendar.MINUTE);
+        int second = cal.get(java.util.Calendar.SECOND);
+        if ((minute != 0 && minute != 30) || second != 0) {
+            throw new IllegalArgumentException("预约时间仅支持 30 分钟整点/半点时段");
+        }
+        return parsed;
+    }
+
+    /**
+     * 预定单在线支付成功后原子幂等锁库存（reservation_stock_locked: 0 -> 1），防止重复回调双扣库存。
+     */
+    public boolean lockReservationStockOnPaid(Order order) {
+        if (order == null || order.getId() == null || !order.isReservationOrder()) {
+            return false;
+        }
+        boolean locked = orderService.update(new UpdateWrapper<Order>()
+                .eq("id", order.getId())
+                .eq("is_reservation", 1)
+                .apply("COALESCE(reservation_stock_locked, 0) = 0")
+                .set("reservation_stock_locked", 1));
+        if (!locked) {
+            return false;
+        }
+        order.setReservation_stock_locked(1);
+        List<OrderDetail> details = orderDetailService.list(
+                new QueryWrapper<OrderDetail>().eq("mId", order.getId()));
+        if (details != null && !details.isEmpty()) {
+            applyStockDeductionForGoodsList(details, order.getShop_id());
+        }
+        return true;
+    }
+
+    /**
+     * 已锁库存的预定单取消/退款时原子幂等释放库存（reservation_stock_locked: 1 -> 0）。
+     */
+    public boolean releaseReservationStockIfLocked(Order order) {
+        if (order == null || order.getId() == null || !order.isReservationOrder()) {
+            return false;
+        }
+        boolean released = orderService.update(new UpdateWrapper<Order>()
+                .eq("id", order.getId())
+                .eq("is_reservation", 1)
+                .eq("reservation_stock_locked", 1)
+                .set("reservation_stock_locked", 0));
+        if (!released) {
+            return false;
+        }
+        order.setReservation_stock_locked(0);
+        restoreStockForCancelledOrder(order.getId(), order.getShop_id());
+        return true;
     }
 
     private void pushKdsAfterAccepted(Order order, java.util.List<Integer> newDetailIds,
@@ -1072,22 +1188,56 @@ public class OrderController {
     /**
      * 创建订单
      */
-    @Transactional(rollbackFor = Exception.class)
     @RequestMapping("/create")
     public R create(@RequestBody OrderDTO order, HttpServletRequest request) {
+        return createOrder(order, request, false);
+    }
+
+    public R createAiDraft(OrderDTO order, HttpServletRequest request) {
+        return createOrder(order, request, true);
+    }
+
+    private R createOrder(OrderDTO order, HttpServletRequest request, boolean aiDraft) {
         try {
             applyShopContextToOrderDto(order, request);
             resolveOrderChannelAndOperator(order, request);
+            if (aiDraft) order.setOrder_channel(CHANNEL_AI);
         } catch (RuntimeException e) {
             return R.error(e.getMessage());
         }
         Shop currentShop = shopService.getById(order.getShop_id());
         boolean isCashier = request != null && Boolean.TRUE.equals(request.getAttribute(CASHIER_QUICK_ORDER_ATTRIBUTE));
+        HttpServletRequest customerRequest = request != null ? request : OrderRecordOrigin.currentRequest();
+        String customerActor = OrderRecordOrigin.actor(customerRequest);
+        if (!isCashier && customerActor != null) order.setOpenid(customerActor);
+        if (customerRequest != null && Boolean.TRUE.equals(customerRequest.getAttribute(UserIdentityInterceptor.ATTR_ORIGINAL_ONLY))) {
+            if (customerActor == null || (order.getCoupon_id() != null && order.getCoupon_id() > 0))
+                return R.error(403, "会员资产需重新验证");
+            if (!"堂食".equals(order.getDineInOrTakeOut()) && !"打包".equals(order.getDineInOrTakeOut()))
+                return R.error(403, "请使用普通点餐入口");
+        }
         if (!isCashier && !ShopOrderingOpenHelper.isOrderingOpen(currentShop)) {
             return R.error(4003, "门店已打烊，暂不接单");
         }
+        if (!isCashier && miniProgramOrderControlService != null) {
+            String mpBlockMsg = miniProgramOrderControlService.checkOrderAllowed(
+                    order.getShop_id(), order.getDineInOrTakeOut());
+            if (mpBlockMsg != null) {
+                return R.error(4003, mpBlockMsg);
+            }
+        }
         // 堂食：按桌台做防重；打包：不做并发限制，一个二维码可多次下单
         boolean isDineIn = Objects.equals(order.getDineInOrTakeOut(), "堂食");
+
+        // 堂食提前预定单校验（WI-147）：仅堂食允许，7天内30分钟粒度，不占桌台不提前扣库存
+        if (order.isReservationOrder()) {
+            try {
+                validateAndParseReservation(order, new Date());
+            } catch (IllegalArgumentException ex) {
+                return R.error(400, ex.getMessage());
+            }
+            return createOrderAtomically(order, customerActor, null);
+        }
 
         // 桌号 666 为打包专用二维码，只在堂食模式下禁止使用
         if (isDineIn && Objects.equals(order.getTable_number(), "666")) {
@@ -1105,23 +1255,7 @@ public class OrderController {
             }
         }
 
-        // 打包订单：不使用 processingOrders 防重，一个二维码可以多次下单打包
-        if (!isDineIn) {
-            try {
-                boolean ok = processOrder(order);
-                if (!ok) {
-                    return R.error("创建订单失败");
-                }
-                
-                logOrder(order.getOrder_no(), "create", "openid", order.getOpenid(), order.getShop_id(), null);
-                return R.ok().put("order_no", order.getOrder_no()).put("id", order.getId());
-            } catch (Exception e) {
-                log.error("外带/外卖订单创建失败", e);
-                String packMsg = (e.getMessage() != null && !e.getMessage().isEmpty())
-                        ? e.getMessage() : "系统繁忙，请稍后再试";
-                return R.error(packMsg);
-            }
-        }
+        if (!isDineIn) return createOrderAtomically(order, customerActor, null);
 
         // 堂食订单：检测该桌是否存在未结账订单，存在则走加菜，否则创建新单
         QueryWrapper<Order> unsettledQw = new QueryWrapper<Order>()
@@ -1135,6 +1269,9 @@ public class OrderController {
                 .orderByDesc("order_time")
                 .last("LIMIT 1"));
         if (existingUnsettled != null) {
+            if (!isCashier && !diningAdmission.admitted(existingUnsettled.getId(), OrderRecordOrigin.actor(request != null ? request : OrderRecordOrigin.currentRequest()))) {
+                return R.error(403, "请使用本餐次加入码");
+            }
             String existingOrderNo = existingUnsettled.getOrder_no();
             String tip = (existingOrderNo != null && !existingOrderNo.trim().isEmpty())
                     ? "该桌台存在未结账订单，订单号：" + existingOrderNo.trim() + "，请使用加菜或先结清后再开新单。"
@@ -1146,73 +1283,36 @@ public class OrderController {
             return r;
         }
 
-        // 不存在未结账订单，按新单创建
-        String orderKey = generateOrderKey(order.getShop_id(), order.getTable_number());
-        java.util.concurrent.atomic.AtomicReference<Throwable> orderError = new java.util.concurrent.atomic.AtomicReference<>();
-        try {
-            // 检查是否有其他线程正在处理该桌台的订单
-            if (processingOrders.asMap().containsKey(orderKey)) {
-                return R.error("该桌台正在处理订单，请稍后再试");
-            }
-
-            // 使用Caffeine的get方法获取处理结果
-            Boolean isProcessing = processingOrders.get(orderKey, k -> {
-                try {
-                    // 执行订单处理逻辑
-                    return processOrder(order);
-                } catch (Exception e) {
-                    // 捕获processOrder中的异常并保留，供返回给前端
-                    log.error("处理订单时发生异常", e);
-                    orderError.set(e);
-                    return false; // 返回false表示处理失败
-                }
-            });
-
-            // 根据处理结果返回响应（确保这部分代码必然执行）
-            if (isProcessing != null && isProcessing) {
-                
-
-                logOrder(order.getOrder_no(), "create", "openid", order.getOpenid(), order.getShop_id(), null);
-                return R.ok().put("order_no", order.getOrder_no()).put("id", order.getId());
-            } else {
-                Throwable err = orderError.get();
-                String msg = (err != null && err.getMessage() != null && !err.getMessage().isEmpty())
-                        ? err.getMessage() : "创建订单失败，请勿多人同时下单";
-                return R.error(msg);
-            }
-        } catch (Exception e) {
-            // 捕获外层所有可能的异常，确保返回响应，并返回捕获到的错误信息
-            log.error("订单接口整体异常", e);
-            String msg = (e.getMessage() != null && !e.getMessage().isEmpty()) ? e.getMessage() : "系统繁忙，请稍后再试";
-            return R.error(msg);
-        } finally {
-            // 在响应返回后，异步清理缓存，避免阻塞
-            if (orderKey != null) {
-                String finalOrderKey = orderKey;
-                Runnable cleanup = () -> {
-                    try {
-                        // 短暂延迟，确保响应已发出
-                        Thread.sleep(100);
-                        processingOrders.invalidate(finalOrderKey);
-                        log.info("异步清理缓存成功，orderKey: {}", finalOrderKey);
-                    } catch (Exception e) {
-                        log.error("异步清理缓存失败，orderKey: {}", finalOrderKey, e);
-                    }
-                };
-                try {
-                    processingOrderCleanup.execute(cleanup);
-                } catch (java.util.concurrent.RejectedExecutionException rejected) {
-                    // Saturation must not leave this per-table guard live for its five-minute cache TTL.
-                    processingOrders.invalidate(finalOrderKey);
-                    log.warn("订单缓存清理队列已满，立即释放 orderKey: {}", finalOrderKey);
-                }
-            }
-        }
+        return createOrderAtomically(order, customerActor, generateOrderKey(order.getShop_id(), order.getTable_number()));
     }
 
-    @PreDestroy
-    public void shutdownProcessingOrderCleanup() {
-        processingOrderCleanup.shutdownNow();
+    private R createOrderAtomically(OrderDTO order, String actor, String tableKey) {
+        try {
+            R created = orderCreationTransaction.execute(tableKey, () -> {
+                if (!processOrder(order, actor)) throw new IllegalStateException("创建订单失败");
+                logOrder(order.getOrder_no(), "create", "openid", order.getOpenid(), order.getShop_id(), null);
+                R ok = R.ok().put("order_no", order.getOrder_no()).put("id", order.getId());
+                boolean requirePrepay = "堂食".equals(order.getDineInOrTakeOut())
+                        && !Boolean.TRUE.equals(order.getIs_reservation())
+                        && !"cashier".equalsIgnoreCase(order.getOrder_channel())
+                        && !hasBoundPhoneForDineInPostPay(StringUtils.hasText(actor) ? actor : order.getOpenid());
+                ok.put("requirePrepay", requirePrepay);
+                if (requirePrepay) {
+                    ok.put("prepayReason", "NO_PHONE_BOUND");
+                }
+                return ok;
+            });
+            if (isRCodeOk(created) && tableCartWebSocketHub != null
+                    && "堂食".equals(order.getDineInOrTakeOut())
+                    && StringUtils.hasText(order.getTable_number())
+                    && StringUtils.hasText(order.getOrder_no())) {
+                tableCartWebSocketHub.notifyOrderSubmitted(order.getShop_id(), order.getTable_number(), order.getOrder_no());
+            }
+            return created;
+        } catch (RuntimeException e) {
+            log.error("创建订单失败", e);
+            return R.error(StringUtils.hasText(e.getMessage()) ? e.getMessage() : "系统繁忙，请稍后再试");
+        }
     }
 
     /**
@@ -1237,11 +1337,22 @@ public class OrderController {
      * 使用最新的getuserphonenumber接口，通过code换取手机号
      */
     @PostMapping("/getOfficialPhoneNumber")
-    public R getOfficialPhoneNumber(@RequestBody Map<String, String> params) {
+    public R getOfficialPhoneNumber(@RequestBody Map<String, String> params, HttpServletRequest request) {
         try {
             // 1. 获取请求参数
             String code = params.get("code");
-            String openid = params.get("openid");
+            Object actor = request.getAttribute(UserIdentityInterceptor.ATTR_USER_OPENID);
+            if (!(actor instanceof String) || !StringUtils.hasText((String) actor)) {
+                throw new ApiException(401, "LOGIN_REQUIRED", "请重新登录");
+            }
+            String openid = (String) actor;
+            if (params.containsKey("openid") && !openid.equals(params.get("openid"))) {
+                throw new ApiException(403, "IDENTITY_MISMATCH", "用户身份与请求不一致");
+            }
+            User user = userService.getUserByOpenid(openid);
+            if (user == null || !openid.equals(user.getOpenid())) {
+                throw new ApiException(401, "LOGIN_REQUIRED", "请重新登录");
+            }
             String invite_code = params.get("invite_code");
 
             // 2. 参数校验
@@ -1249,12 +1360,12 @@ public class OrderController {
                 return R.error("code不能为空");
             }
 
+            com.lanf.security.OfficialMemberVerification.Snapshot before = officialMemberVerification.capture(openid);
+
             // 3. 获取 access_token 并调用微信获取手机号接口（42001 时清除缓存重试一次）
             Map<String, String> requestBody = new HashMap<>();
             requestBody.put("code", code);
-            if (openid != null && !openid.trim().isEmpty()) {
-                requestBody.put("openid", openid);
-            }
+
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_JSON);
 
@@ -1312,57 +1423,38 @@ public class OrderController {
             String purePhoneNumber = phoneInfo.get("purePhoneNumber").getAsString();
             String countryCode = phoneInfo.get("countryCode").getAsString();
 
-            // 6. 如果提供了openid，更新用户手机号
-            if (openid != null && !openid.trim().isEmpty()) {
-                User user = userService.getUserByOpenid(openid);
-                if (user != null) {
-                    user.setPhone(phoneNumber);
-                    userService.updateById(user);
-                    if(StringUtils.hasText(invite_code)){
-                        // 2. 查询邀请人（通过邀请码）
-                        User inviterUser = userMapper.selectByInvite_code(invite_code);
+            if (!StringUtils.hasText(phoneNumber) || !StringUtils.hasText(purePhoneNumber)
+                    || !StringUtils.hasText(countryCode)) {
+                return R.error("微信未返回有效的手机号");
+            }
 
-                        // 3. 关键：先判断inviterUser是否为null，避免空指针
-                        if (inviterUser != null) {
-                            // 4. 严谨判空：inviterUser的openid非null且非空字符串
-                            String inviterOpenid = inviterUser.getOpenid();
-                            if (StringUtils.hasText(inviterOpenid)) {
-                                // 5. 创建邀请记录（修正字段赋值逻辑，区分邀请人和被邀请人）
-                                InviteRecord inviteRecord = new InviteRecord();
-                                inviteRecord.setInviter_openid(inviterOpenid); // 邀请人openid（关键：补充赋值）
-                                inviteRecord.setInvitee_openid(openid); // 被邀请人openid（当前用户，仅赋值一次）
-                                inviteRecord.setInvite_code(invite_code); // 邀请码
-                                inviteRecord.setCreate_time(new Date()); // 创建时间
-                                inviteRecord.setStatus(0); // 初始化状态：0-未发放奖励（与giveReward方法兼容）
-
-                                try {
-                                    // 6. 保存邀请记录 + 发放奖励（建议放在同一事务中，保证数据一致性）
-                                    InviteService.save(inviteRecord);
-                                    InviteService.giveReward(invite_code, openid);
-                                    log.info("event=invite_reward_created");
-                                } catch (Exception e) {
-                                    log.error("event=invite_reward_failed");
-                                    // 可根据业务需求抛出异常或返回错误提示
-                                    throw new RuntimeException("邀请奖励处理失败", e);
-                                }
-                            } else {
-                                log.warn("event=invite_identity_missing");
-                            }
-                        }
-
-                    }
+            Map<String, Object> grantClaims = officialMemberVerification.verifyOwn(before, phoneNumber);
+            String inviteTargetOpenid = openid;
+            Object ownerUid = grantClaims != null ? grantClaims.get("uid") : null;
+            if (ownerUid instanceof Number && userService != null) {
+                User ownerUser = userService.getById(((Number) ownerUid).intValue());
+                if (ownerUser != null && StringUtils.hasText(ownerUser.getOpenid())) {
+                    inviteTargetOpenid = ownerUser.getOpenid().trim();
                 }
             }
+            InviteService.registerVerifiedInvitation(invite_code, inviteTargetOpenid);
 
             // 7. 构建返回结果
             Map<String, Object> result = new HashMap<>();
             result.put("phoneNumber", phoneNumber);
             result.put("purePhoneNumber", purePhoneNumber);
             result.put("countryCode", countryCode);
-            result.put("updateSuccess", openid != null);
+            result.put("updateSuccess", true);
 
-            return R.ok().put("data", result);
+            long ttlMillis = Math.min(userTokenTtlMillis, java.util.concurrent.TimeUnit.DAYS.toMillis(7));
+            if (ttlMillis <= 0) throw new IllegalStateException("Invalid user token lifetime");
+            String token = jwtTokenService.createToken(openid, "user", ttlMillis, grantClaims);
+            return R.ok().put("data", result).put("openid", openid).put("physicalOpenID", openid)
+                    .put("sessionMode", "GRANT").put("accountStatus", "ACTIVE").put("memberAccessRequired", false)
+                    .put("expires_in", ttlMillis / 1000).put("user_token", token);
 
+        } catch (ApiException e) {
+            throw e;
         } catch (Exception e) {
             log.error("获取用户手机号手机号失败", e);
             return R.error("获取手机号失败");
@@ -1376,6 +1468,8 @@ public class OrderController {
      */
     private void validateCoupon(OrderDTO order, boolean isAddDishes) {
         // coupon_id 语义：t_user_coupon.id（用户券记录ID）；inputCouponId 为请求原始值（推断前），用于加菜「禁止再叠新券」判断
+        HttpServletRequest customerRequest = OrderRecordOrigin.currentRequest();
+        String physical = OrderRecordOrigin.actor(customerRequest);
         Long inputCouponId = order.getCoupon_id();
         Long couponId = inputCouponId;
         log.info("用户couponId: {} (input)", couponId);
@@ -1385,12 +1479,10 @@ public class OrderController {
             String orderNoHint = order.getOrder_no();
             String uidHint = order.getOpenid();
             if (StringUtils.hasText(orderNoHint) && StringUtils.hasText(uidHint)) {
-                UserCoupon bound = UserCouponMapper.selectOne(
-                        new QueryWrapper<UserCoupon>()
-                                .eq("order_no", orderNoHint.trim())
-                                .eq("user_openid", uidHint.trim())
-                                .eq("status", 0)
-                                .last("LIMIT 1"));
+                QueryWrapper<UserCoupon> byOrder = new QueryWrapper<UserCoupon>()
+                        .eq("order_no", orderNoHint.trim()).eq("status", 0);
+                if (physical == null) byOrder.apply("BINARY user_openid=BINARY {0}", uidHint);
+                UserCoupon bound = UserCouponMapper.selectOne(byOrder.last("LIMIT 1"));
                 if (bound != null && bound.getId() != null) {
                     couponId = bound.getId();
                     order.setCoupon_id(couponId);
@@ -1404,6 +1496,9 @@ public class OrderController {
             return;
         }
 
+        HttpServletRequest payingCustomer = OrderRecordOrigin.currentRequest();
+        if (payingCustomer != null && Boolean.TRUE.equals(payingCustomer.getAttribute(UserIdentityInterceptor.ATTR_ORIGINAL_ONLY)))
+            throw new com.lanf.common.ApiException(403, "MEMBER_ACCESS_REQUIRED", "会员资产需重新验证");
         // 1.1 仅加菜时判断：一单只能用一次优惠。仅当客户端显式传了 coupon_id、且本单已绑定过用户券时拒绝（推断绑券不算「再叠券」）
         if (isAddDishes) {
             String orderNo = order.getOrder_no();
@@ -1421,8 +1516,15 @@ public class OrderController {
         if (uid == null || uid.trim().isEmpty()) {
             throw new RuntimeException("使用优惠券时 openid 不能为空");
         }
+        if (physical != null) {
+            if (!physical.equals(uid)) throw new ApiException(403, "COUPON_ORDER_ORIGIN", "仅能为本人订单使用会员优惠券");
+            if (order.getId() != null && orderService.count(OrderRecordOrigin.scoped(physical).eq("id", order.getId())
+                    .eq("order_no",order.getOrder_no())) != 1)
+                throw new ApiException(403, "COUPON_ORDER_ORIGIN", "仅能为本人订单使用会员优惠券");
+            uid = CouponService.authorizedCouponOwner(physical);
+        }
         CouponRuleValidateRequest vr = new CouponRuleValidateRequest();
-        vr.setOpenid(uid.trim());
+        vr.setOpenid(uid);
         vr.setCoupon_id(couponId);
         vr.setShop_id(order.getShop_id());
         vr.setDineInOrTakeOut(order.getDineInOrTakeOut());
@@ -1455,13 +1557,15 @@ public class OrderController {
         // 4.1 仅当 order_no 为空时写入当前订单号，保证同一张券只有一个请求能抢占成功
         int claimed = UserCouponMapper.update(null, new UpdateWrapper<UserCoupon>()
                 .set("order_no", currentOrderNo)
-                .eq("id", Usercoupon.getId())
+                .eq("id", Usercoupon.getId()).apply("BINARY user_openid=BINARY {0}", uid).eq("status", 0)
                 .and(w -> w.isNull("order_no").or().eq("order_no", "")));
         if (claimed == 0) {
             // 已被占用：查当前绑定的订单号；若绑定的是当前订单（如创建订单时已抢占），直接通过
             String boundOrderNo = Usercoupon.getOrder_no();
             UserCoupon fresh = UserCouponMapper.selectById(Usercoupon.getId());
-            if (fresh != null) boundOrderNo = fresh.getOrder_no();
+            if (fresh == null || !uid.equals(fresh.getUser_openid()) || !Integer.valueOf(0).equals(fresh.getStatus()))
+                throw new RuntimeException("优惠券状态已变化");
+            boundOrderNo = fresh.getOrder_no();
             if (boundOrderNo != null && !boundOrderNo.trim().isEmpty()) {
                 if (currentOrderNo.equals(boundOrderNo.trim())) {
                     // 已绑定当前订单（如先创建订单再调 getPrepayId），通过占用校验，继续后续校验
@@ -1471,7 +1575,10 @@ public class OrderController {
                         throw new RuntimeException("该优惠券已被其他订单占用，无法使用");
                     }
                     // 订单已取消，允许重新绑定到当前订单
-                    UserCouponMapper.update(null, new UpdateWrapper<UserCoupon>().set("order_no", currentOrderNo).eq("id", Usercoupon.getId()));
+                    int rebound = UserCouponMapper.update(null, new UpdateWrapper<UserCoupon>().set("order_no", currentOrderNo)
+                            .eq("id", fresh.getId()).eq("status", 0).eq("order_no", boundOrderNo)
+                            .apply("BINARY user_openid=BINARY {0}", uid));
+                    if (rebound != 1) throw new RuntimeException("优惠券已被其他订单占用");
                 }
             } else {
                 throw new RuntimeException("该优惠券已被其他订单占用，无法使用");
@@ -1586,7 +1693,7 @@ public class OrderController {
             throw new RuntimeException("存在数量为空或非法的明细，请检查");
         }
         Matcher m = Pattern.compile("(\\d+)").matcher(quantityRaw.trim());
-        if (!m.find()) {
+        if (!m.matches()) {
             throw new RuntimeException("数量格式非法：" + quantityRaw.trim());
         }
         int n = Integer.parseInt(m.group(1));
@@ -1835,6 +1942,8 @@ public class OrderController {
             return;
         }
         for (OrderDetail od : goodsList) {
+            if (od == null) throw new IllegalArgumentException("菜品明细不能为空");
+            if (od.getTotal_price() != null) ExactMoney.fen(od.getTotal_price());
             String rawName = od.getName();
             if (!StringUtils.hasText(rawName)) {
                 throw new RuntimeException("存在菜品名称为空的明细，请检查");
@@ -1873,6 +1982,7 @@ public class OrderController {
                 if (stockRef.soldOut != null && stockRef.soldOut == 1) {
                     throw new RuntimeException("菜品「" + dish.getName() + "」已售罄，暂时无法下单");
                 }
+                od.setTotal_price(0d);
                 continue;
             }
 
@@ -1897,6 +2007,14 @@ public class OrderController {
                     throw new RuntimeException("菜品「" + dish.getName() + "」已售罄，暂时无法下单");
                 }
                 comboMealService.assertHeaderPriceMatches(od, shopId);
+                Map<String,List<Integer>> selections = new LinkedHashMap<>();
+                if (StringUtils.hasText(od.getCombo_selection_json())) {
+                    try { selections = objectMapper.readValue(od.getCombo_selection_json(), new com.fasterxml.jackson.core.type.TypeReference<Map<String,List<Integer>>>() {}); }
+                    catch (Exception e) { throw new IllegalArgumentException("套餐选择 JSON 无效",e); }
+                }
+                double canonical=comboMealService.calcComboTotalYuan(od.getCombo_id(),shopId,qty,selections);
+                if(ExactMoney.fen(canonical)<=0) throw new IllegalArgumentException("套餐价格无效");
+                od.setTotal_price(canonical);
                 continue;
             }
 
@@ -1926,11 +2044,16 @@ public class OrderController {
             double unitPrice = stockRef.unitprice != null
                     ? stockRef.unitprice.doubleValue()
                     : (dish.getUnitprice() != null ? dish.getUnitprice() : 0d);
-            double expectedLine = Math.round(unitPrice * qty * 100) / 100.0;
+            long unitFen = stockRef.unitprice != null ? ExactMoney.fen(stockRef.unitprice)
+                    : ExactMoney.fen(new BigDecimal(Float.toString(dish.getUnitprice())));
+            long expectedFen = Math.multiplyExact(unitFen, (long) qty);
+            double expectedLine = ExactMoney.yuan(expectedFen).doubleValue();
+            ExactMoney.fen(expectedLine);
             if (Math.abs(lineTotal - expectedLine) > ORDER_LINE_PRICE_EPS) {
                 throw new RuntimeException("菜品「" + dish.getName() + "」金额与售价不符（单价×数量应为 ¥"
                         + String.format(Locale.US, "%.2f", expectedLine) + "），请按菜单价格重新下单");
             }
+            od.setTotal_price(expectedLine);
         }
         validateAggregatedStock(goodsList, shopId);
     }
@@ -2023,7 +2146,7 @@ public class OrderController {
         return insertedDetailIds;
     }
 
-    private Boolean processOrder(OrderDTO order) {
+    private Boolean processOrder(OrderDTO order, String physicalActor) {
         try {
             // 兜底生成订单号：若上游（前端/AI）未传或传空，后端自动生成
             if (order.getOrder_no() == null || order.getOrder_no().trim().isEmpty()) {
@@ -2060,25 +2183,26 @@ public class OrderController {
             order.setSett_amount(resolveSettAmountWithPackagingCheck(
                     order.getDineInOrTakeOut(), goodsSubtotal, order.getSett_amount(), order.getDelivery_fee()));
 
-            // 服务费：按配置截止日期，此前为整单(sett_amount)*5%，截止日及之后不收。前端未传时由后端计算并回填
-            if (order.getService_fee() == null) {
-                if (serviceFeeConfig.isServiceFeeCharged()) {
-                    double sett = order.getSett_amount() != null ? order.getSett_amount() : 0d;
-                    order.setService_fee(Math.round(sett * 0.05 * 100) / 100.0);
-                } else {
-                    order.setService_fee(0d);
-                }
+            // 服务费：始终由服务端按配置重算，禁止信任客户端传入的负数或伪造金额
+            if (serviceFeeConfig.isServiceFeeCharged()) {
+                double sett = order.getSett_amount() != null ? order.getSett_amount() : 0d;
+                order.setService_fee(Math.round(sett * 0.05 * 100) / 100.0);
+            } else {
+                order.setService_fee(0d);
             }
             
-            validateCoupon(order, false); // 首次下单，可用优惠券（校验时已含 sett_amount、service_fee）
+
 
             // 验证商户ID是否有效
-            if (order.getMerchantId() == null || (!order.getMerchantId().equals("1") && !order.getMerchantId().equals("2"))) {
+            if (!StringUtils.hasText(order.getMerchantId())) {
                 order.setMerchantId("1");
             }
 
+            boolean isReservation = order.isReservationOrder();
+            Date parsedReservationTime = isReservation ? validateAndParseReservation(order, new Date()) : null;
+
             Table table = null;
-            if (Objects.equals(order.getDineInOrTakeOut(), "堂食") ) {
+            if (Objects.equals(order.getDineInOrTakeOut(), "堂食") && !isReservation) {
                 Integer orderShopId = shopIdOrDefault(order.getShop_id());
                 // 检查台号是否存在（FOR UPDATE 行锁串行化同一桌台并发建单，保证并发互斥）
                 QueryWrapper<Table> tableQw = new QueryWrapper<Table>().eq("number", order.getTable_number());
@@ -2093,12 +2217,14 @@ public class OrderController {
                         .eq("table_number", order.getTable_number())
                         .eq("transac_status", "unsettled");
                 appendOrderShopScope(openTableQw, orderShopId);
-                existingOrder = orderService.getOne(openTableQw.last("LIMIT 1"));
+                existingOrder = orderService.getOne(openTableQw.last("LIMIT 1 FOR UPDATE"));
 
                 if (existingOrder != null) {
-                    throw new RuntimeException("该台号已有未完成订单，订单号：" + existingOrder.getOrder_no());
+                    throw new RuntimeException("该桌已有未完成的餐次，请使用加入码");
                 }
             }
+
+            validateCoupon(order, false);
 
             // 处理用户信息
             User user = userService.getUserByOpenid(order.getOpenid());
@@ -2111,33 +2237,44 @@ public class OrderController {
 
             // 设置订单时间
             order.setOrder_time(new Date());
-            // 新建订单默认：未结账、未接单（processOrder 仅用于首单创建，不信任客户端篡改结账/接单状态）
+            // 新建订单默认：未结账、未接单（processOrder 仅用于首单创建，禁止客户端篡改结账/接单状态）
             order.setTransac_status("unsettled");
-            if (isPackOrDeliveryType(order.getDineInOrTakeOut())) {
-                // 打包/外卖须结账后才接单，禁止客户端预置已接单
-                order.setOrder_receiving("mis_order");
-            } else if (!StringUtils.hasText(order.getOrder_receiving())) {
-                order.setOrder_receiving("mis_order");
-            }
+            order.setOrder_receiving("mis_order");
             // 下单次数：首单创建固定为 1，每次加菜在 addDishes 中基于库内值 +1
             order.setOrderNumber(1);
 
             Order orderEntity = new Order();
             BeanUtils.copyProperties(order, orderEntity);
+            if (isReservation) {
+                orderEntity.setIs_reservation(1);
+                orderEntity.setReservation_time(parsedReservationTime);
+                orderEntity.setReservation_contact_name(StringUtils.hasText(order.getReservation_contact_name())
+                        ? order.getReservation_contact_name().trim() : null);
+                orderEntity.setReservation_contact_phone(StringUtils.hasText(order.getReservation_contact_phone())
+                        ? order.getReservation_contact_phone().trim() : null);
+                orderEntity.setReservation_stock_locked(0);
+                orderEntity.setOrder_receiving("待接单");
+            } else {
+                orderEntity.setIs_reservation(0);
+                orderEntity.setReservation_stock_locked(0);
+            }
             boolean saveOrderSuccess = orderService.save(orderEntity);
             if (!saveOrderSuccess) {
                 log.error("订单主表保存失败，订单信息：{}", order);
                 throw new RuntimeException("订单创建失败"); // 自定义业务异常，友好提示
             }
+            if (physicalActor != null) orderRecordOrigin.record(orderEntity.getId(), physicalActor);
             order.setId(orderEntity.getId());
             log.info("订单主表保存成功，订单ID：{}，订单号：{}", orderEntity.getId(), orderEntity.getOrder_no());
 
             persistOrderDetailsWithComboParents(orderEntity, order.getGoods_list(), orderEntity.getOrderNumber(), true);
 
-            applyStockDeductionForGoodsList(order.getGoods_list(), orderEntity.getShop_id());
+            if (!isReservation) {
+                applyStockDeductionForGoodsList(order.getGoods_list(), orderEntity.getShop_id());
+            }
 
-            // 3. 更新桌台状态（仅当桌台存在时）；待结账金额=实付，实付=(sett_amount+service_fee)-discount_amount（与 OpenAPI 一致）；订单号写入 t_table.order_no
-            if (table != null && Objects.equals(order.getDineInOrTakeOut(), "堂食") ) {
+            // 3. 更新桌台状态（仅当桌台存在且非「未绑手机先付后吃待支付」单时）；待结账金额=实付，实付=(sett_amount+service_fee)-discount_amount（与 OpenAPI 一致）；订单号写入 t_table.order_no
+            if (table != null && Objects.equals(order.getDineInOrTakeOut(), "堂食") && !requiresDineInPrepayForNoPhone(orderEntity)) {
                 if (table.getOpen_time() == null || Integer.valueOf(0).equals(table.getStatus())) {
                     table.setOpen_time(new Date());
                 }
@@ -2155,15 +2292,16 @@ public class OrderController {
                 log.info("桌台状态更新成功，桌台ID：{}，状态：{}", table.getId(), table.getStatus());
             }
 
-            // 自动接单：非打包/外卖订单在下单成功后即接单并打印厨房小票、前台小票；打包与外卖需支付成功后再接单打印（在支付回调中处理）
-            if (shouldAutoAcceptForOrder(orderEntity) && !isPackOrDeliveryType(orderEntity.getDineInOrTakeOut())) {
-                try {
-                    doAutoAcceptAndPrint(orderEntity);
-                } catch (Exception ex) {
-                    log.warn("创建订单后自动接单打印异常，订单号：{}，{}", orderEntity.getOrder_no(), ex.getMessage());
-                }
+            if (CHANNEL_AI.equals(orderEntity.getOrder_channel())) {
+                Integer orderId = orderEntity.getId();
+                orderCreationTransaction.afterAiOrderCommit(() -> {
+                    Order committed = orderService.getById(orderId);
+                    if (committed != null && "unsettled".equals(committed.getTransac_status()))
+                        fulfillCreatedOrder(committed);
+                });
+            } else {
+                fulfillCreatedOrder(orderEntity);
             }
-            kdsOrderHook.afterOrderCommitted(orderEntity, null, com.lanf.kds.service.KdsOrderHook.Trigger.CREATE);
 
             log.info("订单及关联数据保存成功，订单ID：{}", orderEntity.getId());
             return true;
@@ -2177,6 +2315,84 @@ public class OrderController {
                 throw new RuntimeException("创建订单失败，请重试"); // 系统异常，抛通用提示
             }
         }
+    }
+
+    private void fulfillCreatedOrder(Order orderEntity) {
+        if (orderEntity != null && orderEntity.isReservationOrder()) {
+            // 堂食预定单在支付成功与到店手动接单前：不自动接单、不打印小票、不推送 KDS
+            return;
+        }
+        if (requiresDineInPrepayForNoPhone(orderEntity)) {
+            // 未授权绑定手机号的堂食顾客须先完成支付后才由支付回调触发接单、打印与 KDS 制作，防止跑单
+            log.info("未绑定手机号堂食订单需先付后吃，暂不自动接单/打印/推送KDS: order_no={}, openid={}",
+                    orderEntity.getOrder_no(), orderEntity.getOpenid());
+            return;
+        }
+        // 自动接单：非打包/外卖订单在下单成功后即接单并打印厨房小票、前台小票；打包与外卖需支付成功后再接单打印（在支付回调中处理）
+        if (shouldAutoAcceptForOrder(orderEntity) && !isPackOrDeliveryType(orderEntity.getDineInOrTakeOut())) {
+            try {
+                doAutoAcceptAndPrint(orderEntity);
+            } catch (Exception ex) {
+                log.warn("创建订单后自动接单打印异常，订单号：{}，{}", orderEntity.getOrder_no(), ex.getMessage());
+            }
+        }
+        kdsOrderHook.afterOrderCommitted(orderEntity, null, com.lanf.kds.service.KdsOrderHook.Trigger.CREATE);
+
+    }
+
+    boolean requiresDineInPrepayForNoPhone(Order orderEntity) {
+        if (orderEntity == null || !"堂食".equals(orderEntity.getDineInOrTakeOut())) {
+            return false;
+        }
+        if (orderEntity.isReservationOrder() || "cashier".equalsIgnoreCase(orderEntity.getOrder_channel())) {
+            return false;
+        }
+        return !hasBoundPhoneForDineInPostPay(orderEntity.getOpenid());
+    }
+
+    boolean hasBoundPhoneForDineInPostPay(String openid) {
+        if (userService == null) {
+            return true;
+        }
+        if (!StringUtils.hasText(openid) || "cashier_system".equalsIgnoreCase(openid.trim())) {
+            return true;
+        }
+        try {
+            List<User> rows = userService.list(new QueryWrapper<User>().eq("openid", openid.trim()));
+            if (rows == null || rows.isEmpty()) {
+                return false;
+            }
+            for (User u : rows) {
+                if (isValidBoundPhone(u)) {
+                    return true;
+                }
+                if (u != null && u.getMerged_into_user_id() != null && u.getMerged_into_user_id() > 0) {
+                    User primary = userService.getById(u.getMerged_into_user_id());
+                    if (isValidBoundPhone(primary)) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        } catch (Exception e) {
+            log.warn("检查堂食下单用户手机号绑定状态异常，按需先付后吃处理: openid={}, err={}", openid, e.getMessage());
+            return false;
+        }
+    }
+
+    static boolean isValidBoundPhone(User user) {
+        if (user == null) {
+            return false;
+        }
+        return isRealPhoneString(user.getPhone());
+    }
+
+    private static boolean isRealPhoneString(String raw) {
+        if (!StringUtils.hasText(raw)) {
+            return false;
+        }
+        String s = raw.trim();
+        return !"未绑定手机".equals(s) && s.length() >= 7;
     }
 
     static boolean shouldBlockPreopenedTable(boolean isDineIn, HttpServletRequest request) {
@@ -2287,6 +2503,9 @@ public class OrderController {
         if (order == null) {
             return R.error("订单不存在");
         }
+        if (!"success".equalsIgnoreCase(order.getTransac_status()) && requiresDineInPrepayForNoPhone(order)) {
+            return R.error(403, "未绑定手机号的堂食订单须先完成支付后才可接单出餐");
+        }
         try {
             PrintResult pr = doAutoAcceptAndPrint(order);
             if (!pr.success) {
@@ -2309,7 +2528,10 @@ public class OrderController {
     public R cancelOrder(@RequestBody Map<String, Object> requestBody, HttpServletRequest request) {
         try {
             String order_no = requestBody.get("order_no") != null ? requestBody.get("order_no").toString().trim() : null;
-            String openid = requestBody.get("openid") != null ? requestBody.get("openid").toString().trim() : null;
+            String openid = OrderRecordOrigin.actor(request);
+            if (openid == null || (requestBody.get("openid") != null && !openid.equals(requestBody.get("openid")))) {
+                return R.error(403, "用户身份无效");
+            }
             Integer bodyShop = null;
             String bodyShopCode = null;
             try {
@@ -2331,9 +2553,7 @@ public class OrderController {
             if (openid == null || openid.isEmpty()) {
                 return R.error("openid不能为空");
             }
-            Order order = orderService.getOne(new QueryWrapper<Order>()
-                    .eq("order_no", order_no)
-                    .eq("openid", openid));
+            Order order = orderService.getOne(OrderRecordOrigin.scoped(openid).eq("order_no", order_no));
             if (order == null) {
                 if (isWxRechargeMerchantNo(order_no) && memberRechargeService.cancelPendingWechat(order_no, openid)) {
                     return R.ok("取消成功");
@@ -2346,21 +2566,26 @@ public class OrderController {
             if ("success".equals(order.getTransac_status())) {
                 return R.error("已支付订单不可取消");
             }
-            try {
-                takeoutZsqIntegrationService.cancelZsqForOrder(order.getId(), "用户取消", false);
-            } catch (Exception ex) {
-                log.warn("真省钱取消（非阻断）order_no={}: {}", order_no, ex.getMessage());
+            if ("rec_order".equals(order.getOrder_receiving()) || "off_order".equals(order.getOrder_receiving())) {
+                return R.error("订单已接单制作或已完成，不可自行取消，请联系门店收银员处理");
             }
             // 取消订单：结账状态 transac_status 与接单状态 order_receiving 同时置为 cancelled
             // （order_receiving 枚举已含 cancelled；存量库需执行 docs/db_migration_order_receiving_cancelled.sql 确保枚举）
             boolean updated = orderService.update(new UpdateWrapper<Order>()
+                    .eq("id", order.getId())
                     .eq("order_no", order_no)
                     .eq("openid", openid)
                     .eq("transac_status", "unsettled")
+                    .notIn("order_receiving", Arrays.asList("rec_order", "off_order"))
                     .set("transac_status", "cancelled")
                     .set("order_receiving", "cancelled"));
             if (updated) {
-                restoreStockForCancelledOrder(order.getId(), order.getShop_id());
+                takeoutZsqIntegrationService.cancelZsqForOrder(order.getId(), "用户取消", false);
+                if (order.isReservationOrder()) {
+                    releaseReservationStockIfLocked(order);
+                } else {
+                    restoreStockForCancelledOrder(order.getId(), order.getShop_id());
+                }
                 takeoutDeliveryService.markCancelledIfPresent(order_no);
                 try {
                     kdsOrderHook.afterOrderCancelled(order);
@@ -2372,6 +2597,9 @@ public class OrderController {
             }
             return R.error("取消失败");
         } catch (Exception e) {
+            if (TransactionSynchronizationManager.isActualTransactionActive()) {
+                org.springframework.transaction.interceptor.TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
+            }
             log.error("取消订单失败", e);
             return R.error("取消订单失败");
         }
@@ -2382,13 +2610,13 @@ public class OrderController {
      * 请求体：openid 必填；page、pageSize、status 可选。status: unsettled/success/cancelled/all，默认 all（是否退款看 refund_amount）
      */
     @PostMapping("/history")
-    public R getOrderHistoryByOpenid(@RequestBody Map<String, Object> requestBody) {
+    public R getOrderHistoryByOpenid(@RequestBody Map<String, Object> requestBody, HttpServletRequest request) {
+        String openid = OrderRecordOrigin.actor(request);
+        if (openid == null) throw new ApiException(401, "LOGIN_REQUIRED", "请重新登录");
+        if (requestBody.get("openid") != null && !openid.equals(requestBody.get("openid"))) {
+            throw new ApiException(403, "IDENTITY_MISMATCH", "用户身份不一致");
+        }
         try {
-            String openid = requestBody.get("openid") != null ? requestBody.get("openid").toString().trim() : null;
-            if (openid == null || openid.isEmpty()) {
-                return R.error("openid不能为空");
-            }
-
             int page = 1;
             int pageSize = 20;
             if (requestBody.get("page") != null) {
@@ -2412,9 +2640,7 @@ public class OrderController {
             String status = requestBody.get("status") != null ? requestBody.get("status").toString().trim().toLowerCase() : "all";
             if (status.isEmpty()) status = "all";
 
-            QueryWrapper<Order> qw = new QueryWrapper<Order>()
-                    .eq("openid", openid)
-                    .orderByDesc("order_time");
+            QueryWrapper<Order> qw = OrderRecordOrigin.scoped(openid).orderByDesc("order_time");
             if (!"all".equals(status)) {
                 qw.eq("transac_status", status);
             }
@@ -2460,6 +2686,7 @@ public class OrderController {
                     .put("hasHistory", total > 0)
                     .put("orderCount", resultList.size())
                     .put("total", total)
+                    .put("coverage", OrderRecordOrigin.coverage())
                     .put("orders", resultList);
 
         } catch (Exception e) {
@@ -2513,12 +2740,14 @@ public class OrderController {
             if (status.isEmpty()) {
                 status = "success";
             }
-            IPage<MemberRecharge> pg = memberRechargeService.pageByOpenid(openid, page, pageSize, status);
+            IPage<MemberRecharge> pg = memberRechargeService.pageAuthorizedHistory(openid, page, pageSize, status);
             return R.ok()
                     .put("total", pg.getTotal())
                     .put("page", pg.getCurrent())
                     .put("pageSize", pg.getSize())
                     .put("list", pg.getRecords());
+        } catch (ApiException e) {
+            throw e;
         } catch (Exception e) {
             log.error("获取会员充值流水失败", e);
             return R.error("获取充值记录失败");
@@ -2588,8 +2817,23 @@ public class OrderController {
     @RequestMapping("/get")
     public R get(String table_number, String transac_status, HttpServletRequest request) {
         try {
-            R result = getOrderByTableWithShop(table_number, transac_status, requireResolvedCShop(request));
-            return requireOwnedOrderInResponse(result, authenticatedUserOpenid(request), "menu");
+            Integer resolvedShop = requireResolvedCShop(request);
+            String actor = OrderRecordOrigin.actor(request);
+            String fromScan = request != null ? request.getParameter("from_table_scan") : null;
+            if (("1".equals(fromScan) || "true".equalsIgnoreCase(fromScan))
+                    && "unsettled".equals(transac_status)
+                    && StringUtils.hasText(table_number)
+                    && diningAdmission != null && actor != null) {
+                diningAdmission.admitByTableScan(shopIdOrDefault(resolvedShop), table_number, actor);
+            }
+            R result = getOrderByTableWithShop(table_number, transac_status, resolvedShop);
+            Object order = result.get("menu");
+            result = requireOwnedOrderInResponse(result, actor, "menu");
+            if (isRCodeOk(result) && order instanceof Order && paymentFacadeService != null
+                    && paymentFacadeService.isBalanceOriginalPriceEnabled()) {
+                result.put("balanceQuoteFen", paymentFacadeService.balanceQuoteFen((Order) order, actor));
+            }
+            return result;
         } catch (RuntimeException e) {
             return R.error(e.getMessage());
         }
@@ -2601,30 +2845,26 @@ public class OrderController {
      */
     @RequestMapping("/getOrder")
     public R get(String order_no, HttpServletRequest request) {
-        String openid = authenticatedUserOpenid(request);
+        String openid = OrderRecordOrigin.actor(request);
+        if (openid == null) throw new ApiException(401, "LOGIN_REQUIRED", "请重新登录");
         Integer resolvedShop = requireResolvedCShop(request);
-        Order order = orderService.getOne(
-                new QueryWrapper<Order>()
-                        .eq("order_no", order_no)
-                        .orderByDesc("order_time")
-                        .last("LIMIT 1")
-        );
+        boolean originalOnly = Boolean.TRUE.equals(request.getAttribute(UserIdentityInterceptor.ATTR_ORIGINAL_ONLY));
+        QueryWrapper<Order> detailQuery = originalOnly ? OrderRecordOrigin.scoped(openid) : new QueryWrapper<>();
+        Order order = orderService.getOne(detailQuery.eq("order_no", order_no).orderByDesc("order_time").last("LIMIT 1"));
+        if (order == null && originalOnly) {
+            order = orderService.getOne(new QueryWrapper<Order>().eq("order_no",order_no).eq("shop_id",resolvedShop)
+                    .eq("transac_status","unsettled").eq("dineInOrTakeOut","堂食").last("LIMIT 1"));
+        }
         if (order == null || !orderBelongsToShop(order, resolvedShop)) {
-            return R.error("未找到相关订单");
+            throw new ApiException(404, "RESOURCE_NOT_FOUND", "未找到相关订单");
         }
-        boolean isOwner = openid.equals(order.getOpenid());
-        boolean isTableCompanion = "堂食".equals(order.getDineInOrTakeOut())
+        boolean currentDining = "堂食".equals(order.getDineInOrTakeOut())
                 && "unsettled".equals(order.getTransac_status());
-        boolean hasAddedDish = false;
-        if (!isOwner && !isTableCompanion && orderLogService != null) {
-            hasAddedDish = orderLogService.count(new QueryWrapper<OrderLog>()
-                    .eq("order_no", order_no)
-                    .eq("action", "add_dish")
-                    .eq("operator_type", "openid")
-                    .eq("operator_id", openid)) > 0;
+        if (currentDining && !diningAdmission.admitted(order.getId(), openid)) {
+            throw new ApiException(404, "RESOURCE_NOT_FOUND", "未找到相关订单");
         }
-        if (!isOwner && !isTableCompanion && !hasAddedDish) {
-            return R.error(403, "无权查看该订单");
+        if (!currentDining && orderService.count(OrderRecordOrigin.scoped(openid).eq("id", order.getId())) == 0) {
+            throw new ApiException(404, "RESOURCE_NOT_FOUND", "未找到相关订单");
         }
 
         takeoutDeliveryService.enrichOrder(order);
@@ -2635,7 +2875,10 @@ public class OrderController {
         Map<String,Object> map = new HashMap<>();
         kdsDetailStatusResolver.enrichDetails(goods_list, order.getId());
         map.put("goods_list", enrichOrderDetailsWithDishId(goods_list, order.getShop_id()));
-        map.put("menu", order);
+        map.put("menu", currentDining ? diningAdmission.menu(order,openid) : order);
+        if (paymentFacadeService != null && paymentFacadeService.isBalanceOriginalPriceEnabled()) {
+            map.put("balanceQuoteFen", paymentFacadeService.balanceQuoteFen(order, openid));
+        }
         TakeoutDelivery delivery = null;
         if (order.getId() != null && "外卖".equals(order.getDineInOrTakeOut())) {
             delivery = takeoutDeliveryService.getByOrderId(order.getId());
@@ -2736,7 +2979,6 @@ public class OrderController {
 
             orderDetailService.remove(new QueryWrapper<OrderDetail>().eq("Morder_no", order.getOrder_no()));
             orderService.removeById(id);
-            processingOrders.invalidate(order.getOrder_no());
 
             Map<String, Object> auditSnapshot = new LinkedHashMap<>();
             auditSnapshot.put("orderNo", order.getOrder_no());
@@ -2835,6 +3077,11 @@ public class OrderController {
         resultMap.put("open_time", table.getOpen_time());
         resultMap.put("out_time", table.getOut_time());
         resultMap.put("tableNumber", tableNumber);
+        String actor = openid;
+        boolean canRead = "unsettled".equals(order.getTransac_status())
+                && "堂食".equals(order.getDineInOrTakeOut()) && diningAdmission.admitted(order.getId(), actor);
+        if (!canRead && (actor == null || orderService.count(OrderRecordOrigin.scoped(actor).eq("id",order.getId())) == 0))
+            return R.ok(resultMap);
         resultMap.put("checkoutStatus", order.getTransac_status());
         resultMap.put("orderReceiving", order.getOrder_receiving());
         double orderPrice = (order.getSett_amount() != null ? order.getSett_amount() : 0d) + (order.getService_fee() != null ? order.getService_fee() : 0d);
@@ -2856,7 +3103,7 @@ public class OrderController {
     @GetMapping("/table-info/{tableNumber}")
     public R getTableInfo(@PathVariable String tableNumber, HttpServletRequest request) {
         try {
-            String openid = authenticatedUserOpenid(request);
+            String openid = OrderRecordOrigin.actor(request);
             Integer shopId = requireResolvedCShop(request);
             return getTableInfoWithShop(tableNumber, shopId, openid);
         } catch (RuntimeException e) {
@@ -2870,6 +3117,15 @@ public class OrderController {
     @Transactional(rollbackFor = Exception.class)
     @RequestMapping("/addDishes")
     public R addDishes(@RequestBody OrderDTO order, HttpServletRequest request) {
+        return addDishesInternal(order, request, false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public R addKdsDishes(OrderDTO order) {
+        return addDishesInternal(order, null, true);
+    }
+
+    private R addDishesInternal(OrderDTO order, HttpServletRequest request, boolean authorizedKds) {
         try {
             // 从请求中获取订单编号和菜品列表
             String orderNo = order.getOrder_no();
@@ -2895,13 +3151,19 @@ public class OrderController {
                 return R.error(403, "无权给该订单加菜");
             }
 
-            boolean isOwner = effectiveOpenid.equals(existingOrder.getOpenid());
-            boolean isTableCompanion = "堂食".equals(existingOrder.getDineInOrTakeOut())
-                    && "unsettled".equals(existingOrder.getTransac_status())
-                    && StringUtils.hasText(existingOrder.getTable_number())
-                    && (order.getTable_number() == null || existingOrder.getTable_number().trim().equalsIgnoreCase(order.getTable_number().trim()));
-            if (!isOwner && !isTableCompanion) {
-                return R.error(403, "无权给该订单加菜");
+            boolean staffCall = authorizedKds || (request != null &&
+                    Boolean.TRUE.equals(request.getAttribute(CASHIER_QUICK_ORDER_ATTRIBUTE)));
+            String actor = OrderRecordOrigin.actor(request != null ? request : OrderRecordOrigin.currentRequest());
+            if (!staffCall) {
+                if (actor == null) return R.error(403, "无权给该订单加菜");
+                effectiveOpenid = actor;
+                order.setOpenid(actor);
+                boolean allow = "堂食".equals(existingOrder.getDineInOrTakeOut())
+                    ? "unsettled".equals(existingOrder.getTransac_status()) && diningAdmission.admitted(existingOrder.getId(), actor)
+                    : actor != null && orderService.count(OrderRecordOrigin.scoped(actor).eq("id", existingOrder.getId())) == 1;
+                if (!allow || (StringUtils.hasText(order.getTable_number())
+                        && !order.getTable_number().equals(existingOrder.getTable_number())))
+                    return R.error(403, "无权给该订单加菜");
             }
             if (!StringUtils.hasText(order.getTable_number()) && StringUtils.hasText(existingOrder.getTable_number())) {
                 order.setTable_number(existingOrder.getTable_number());
@@ -2922,11 +3184,16 @@ public class OrderController {
             }
             Integer finalShopId = order.getShop_id() != null ? order.getShop_id() : existingOrder.getShop_id();
             Shop dishShop = shopService.getById(finalShopId);
-            boolean isCashierAdd = (request != null && Boolean.TRUE.equals(request.getAttribute(CASHIER_QUICK_ORDER_ATTRIBUTE)))
-                    || CHANNEL_CASHIER.equalsIgnoreCase(order.getOrder_channel())
-                    || "cashier_system".equalsIgnoreCase(order.getOpenid());
+            boolean isCashierAdd = staffCall;
             if (!isCashierAdd && !ShopOrderingOpenHelper.isOrderingOpen(dishShop)) {
                 return R.error(4003, "门店已打烊，暂不接单");
+            }
+            if (!isCashierAdd && miniProgramOrderControlService != null) {
+                String mpBlockMsg = miniProgramOrderControlService.checkOrderAllowed(
+                        finalShopId, existingOrder.getDineInOrTakeOut());
+                if (mpBlockMsg != null) {
+                    return R.error(4003, mpBlockMsg);
+                }
             }
             QueryWrapper<Table> tableQw = new QueryWrapper<Table>().eq("number", order.getTable_number());
             appendTableShopScope(tableQw, order.getShop_id());
@@ -2938,14 +3205,13 @@ public class OrderController {
             }
             int currentRevision = orderRevisionService.assertExpected(
                     existingOrder, order.getExpectedVersion());
-            existingOrder = wechatJsapiPaymentService.prepareForAmountMutation(existingOrder);
             if (isPackOrDeliveryType(existingOrder.getDineInOrTakeOut())) {
                 return R.error("打包或外卖订单不支持加菜，如需更多商品请重新下单");
             }
            
             // 验证商户ID是否有效
-            if (order.getMerchantId() == null || (!order.getMerchantId().equals("1") && !order.getMerchantId().equals("2"))) {
-                order.setMerchantId("1");
+            if (!StringUtils.hasText(order.getMerchantId())) {
+                order.setMerchantId(StringUtils.hasText(existingOrder.getMerchantId()) ? existingOrder.getMerchantId() : "1");
             }
             // 下单次数：每次加菜在库内原值基础上 +1（不依赖请求体中的 orderNumber，避免错传）
             int currentOrderNumber = existingOrder.getOrderNumber() != null ? existingOrder.getOrderNumber() : 0;
@@ -2953,22 +3219,22 @@ public class OrderController {
             if (order.getGoods_list() == null || order.getGoods_list().isEmpty()) {
                 return R.error("加菜明细不能为空");
             }
-            comboMealService.normalizeCartLines(order.getGoods_list(), existingOrder.getShop_id(), existingOrder.getOpenid(), existingOrder.getDineInOrTakeOut(), isCashierAdd);
-            validateComboCommercialRulesInCart(order.getGoods_list(), existingOrder.getShop_id(), existingOrder.getOpenid(), existingOrder.getDineInOrTakeOut(), isCashierAdd);
+            for(OrderDetail input:order.getGoods_list()) {
+                if(input==null) throw new IllegalArgumentException("菜品明细不能为空");
+                if(input.getTotal_price()!=null) ExactMoney.fen(input.getTotal_price());
+            }
+            comboMealService.normalizeCartLines(order.getGoods_list(), existingOrder.getShop_id(), staffCall ? existingOrder.getOpenid() : actor, existingOrder.getDineInOrTakeOut(), isCashierAdd);
+            validateComboCommercialRulesInCart(order.getGoods_list(), existingOrder.getShop_id(), staffCall ? existingOrder.getOpenid() : actor, existingOrder.getDineInOrTakeOut(), isCashierAdd);
             validateOrderDetailsOnSale(order.getGoods_list(), existingOrder.getShop_id());
 
-            // 统计加菜商品小计；优先以前端合法传参为准，未传或<=0时从标准化明细重算
-            double addedGoodsSubtotal = 0d;
-            for (OrderDetail od : order.getGoods_list()) {
-                if (od != null && od.getTotal_price() != null) {
-                    addedGoodsSubtotal += od.getTotal_price();
-                }
-            }
-            addedGoodsSubtotal = Math.round(addedGoodsSubtotal * 100) / 100.0;
-            Double newAmountRaw = (order.getSett_amount() != null && order.getSett_amount() > 0)
-                    ? order.getSett_amount()
-                    : addedGoodsSubtotal;
-            Double oldOriginalPrice = existingOrder.getSett_amount() != null ? existingOrder.getSett_amount() : 0.0;
+            // Only canonical validated lines own the increment; client amount is an assertion.
+            long addedFen=0L;
+            for(OrderDetail line:order.getGoods_list()) addedFen=ExactMoney.add(addedFen,ExactMoney.fen(line.getTotal_price()));
+            if(order.getSett_amount()!=null && ExactMoney.fen(order.getSett_amount())!=addedFen)
+                throw new IllegalArgumentException("加菜金额与服务端菜品金额不一致");
+            long oldFen=ExactMoney.fen(existingOrder.getSett_amount());
+            double canonicalTotal=ExactMoney.yuan(ExactMoney.add(oldFen,addedFen)).doubleValue();
+            existingOrder = wechatJsapiPaymentService.prepareForAmountMutation(existingOrder);
 
             // 加菜前先统计「适用菜品金额」（不再通过 cid/类目限制，统一按优惠券白名单 apply_dish_ids）
             Integer couponShopId = reqShop != null ? reqShop : existingOrder.getShop_id();
@@ -3035,7 +3301,7 @@ public class OrderController {
             applyStockDeductionForGoodsList(order.getGoods_list(), existingOrder.getShop_id());
 
             // 加菜后按订单号查用户优惠券是否关联此单，有则按「适用菜品金额」重算优惠；sett_amount 仅存 商品+打包费；服务费按配置截止日期
-            double totalRaw = oldOriginalPrice + newAmountRaw; // 整单 商品+打包费 = 原订单 sett_amount + 本次加菜金额
+            double totalRaw = canonicalTotal; // 整单 商品+打包费 = 原订单 sett_amount + 本次加菜金额
             double totalServiceFee = serviceFeeConfig.isServiceFeeCharged()
                 ? Math.round(totalRaw * 0.05 * 100) / 100.0
                 : 0d;
@@ -3173,7 +3439,7 @@ public class OrderController {
             Map<String, Object> requestBody = new HashMap<>();
             requestBody.put("touser", openid);
             requestBody.put("template_id", templateId);
-            requestBody.put("page", "pages/order-details/details?order_no=" + order_no );
+            requestBody.put("page", "packageOther/order-details/details?order_no=" + order_no);
             requestBody.put("data", data);
             requestBody.put("miniprogram_state", "formal");
             requestBody.put("lang", "zh_CN");
@@ -3217,16 +3483,27 @@ public class OrderController {
         // 稳定版接口调用凭据接口地址
         String url = "https://api.weixin.qq.com/cgi-bin/stable_token";
 
+        String effectiveAppId = appid;
+        String effectiveSecret = appsecret;
+        if (miniProgramCredentialResolver != null) {
+            com.lanf.saas.miniprogram.service.WechatMiniProgramCredentialResolver.ResolvedCredentials resolved =
+                    miniProgramCredentialResolver.resolveForCurrentContext();
+            if (!resolved.isUsable()) {
+                throw new RuntimeException(resolved.getReason());
+            }
+            effectiveAppId = resolved.getAppId();
+            effectiveSecret = resolved.getAppSecret();
+        }
         // 检查appid和secret是否配置
-        if (appid == null || appid.trim().isEmpty() || appsecret == null || appsecret.trim().isEmpty()) {
+        if (effectiveAppId == null || effectiveAppId.trim().isEmpty() || effectiveSecret == null || effectiveSecret.trim().isEmpty()) {
             throw new RuntimeException("appid或secret未配置或配置为空");
         }
 
         // 构建请求体
         Map<String, Object> requestBody = new HashMap<>();
         requestBody.put("grant_type", "client_credential");
-        requestBody.put("appid", appid);
-        requestBody.put("secret", appsecret);
+        requestBody.put("appid", effectiveAppId);
+        requestBody.put("secret", effectiveSecret);
         requestBody.put("force_refresh", false);
 
         HttpHeaders headers = new HttpHeaders();
@@ -3302,12 +3579,27 @@ public class OrderController {
             return R.error("code不能为空");
         }
         try {
-            String openid = wechatMiniProgramAuthService.exchangeCodeForOpenid(code.trim());
+            String openid = wechatMiniProgramAuthService.exchangeCodeForLogin(code.trim());
+            Long anchorEpoch = userMapper.activeIdentityEpoch(openid);
+            if (anchorEpoch == null || anchorEpoch <= 0) throw new IllegalStateException("Login identity changed");
             String userToken = jwtTokenService.createToken(openid, "user", userTokenTtlMillis,
-                    Collections.emptyMap());
+                    Collections.singletonMap("aep", anchorEpoch));
             return R.ok()
                     .put("openid", openid)
+                    .put("physicalOpenID", openid)
+                    .put("sessionMode", "RAW")
                     .put("user_token", userToken)
+                    .put("expires_in", userTokenTtlMillis / 1000);
+        } catch (com.lanf.service.WechatMiniProgramAuthService.RestrictedLogin restricted) {
+            String physical = restricted.getPhysicalOpenid();
+            Long epoch = restricted.isProvenOriginal() ? userMapper.originalIdentityEpoch(physical) : null;
+            boolean proven = epoch != null && epoch > 0;
+            String token = jwtTokenService.createToken(physical, proven ? "user_original" : "user_public", userTokenTtlMillis,
+                    proven ? Collections.singletonMap("aep", epoch) : Collections.emptyMap());
+            return R.ok().put("openid", physical).put("physicalOpenID", physical)
+                    .put("sessionMode", proven ? "ORIGINAL_ONLY" : "PUBLIC_ONLY")
+                    .put("accountStatus", proven ? "MERGED" : "ACCOUNT_QUARANTINED")
+                    .put("memberAccessRequired", true).put("user_token", token)
                     .put("expires_in", userTokenTtlMillis / 1000);
         } catch (IllegalArgumentException | IllegalStateException e) {
             return R.error("获取openid失败");
@@ -4110,7 +4402,7 @@ public class OrderController {
             String pubSerial;
 
             // 根据商户ID获取对应的配置
-            if ("2".equals(merchantId)) {
+            if ("2".equals(merchantId) || "small_amount".equals(merchantId)) {
                 mchid = mchid2;
                 privateKey = privateKey2;
                 serialNo = serialNo2;
@@ -4180,83 +4472,6 @@ public class OrderController {
             log.error("查询订单异常", e);
             return R.error("查询订单异常");
         }
-    }
-
-    /**
-     * 微信会员充值：仅依赖 {@code t_member_recharge}（与点餐 {@code t_order} 无关）。
-     */
-    private void handleWechatMemberRechargePaymentNotify(PrintWriter out, String notifyId,
-                                                         String rechargeNo, String outTradeNo,
-                                                         Map<String, Object> paymentResult) throws IOException {
-        Boolean alreadyProcessed = processedNotifications.getIfPresent(notifyId);
-        if (Boolean.TRUE.equals(alreadyProcessed)) {
-            out.write("{\"code\":\"SUCCESS\",\"message\":\"OK\"}");
-            return;
-        }
-        String tradeStatus = (String) paymentResult.get("trade_state");
-        if (!"SUCCESS".equals(tradeStatus)) {
-            processedNotifications.put(notifyId, true);
-            out.write("{\"code\":\"SUCCESS\",\"message\":\"OK\"}");
-            return;
-        }
-        Object lock = paymentOrderLocks.get(rechargeNo, k -> new Object());
-        synchronized (lock) {
-            MemberRecharge latest = memberRechargeService.getOne(
-                    new QueryWrapper<MemberRecharge>().eq("order_no", rechargeNo).eq("channel", "wechat").last("LIMIT 1"));
-            if (latest == null) {
-                log.error("微信充值流水不存在: {}", rechargeNo);
-                out.write("{\"code\":\"FAIL\",\"message\":\"记录不存在\"}");
-                return;
-            }
-            if ("success".equals(latest.getStatus())) {
-                log.info("微信充值已入账，跳过重复回调: {}", rechargeNo);
-                processedNotifications.put(notifyId, true);
-                out.write("{\"code\":\"SUCCESS\",\"message\":\"OK\"}");
-                return;
-            }
-            if (!"pending".equals(latest.getStatus())) {
-                log.error("微信充值流水状态异常: {} status={}", rechargeNo, latest.getStatus());
-                out.write("{\"code\":\"FAIL\",\"message\":\"状态异常\"}");
-                return;
-            }
-            String transactionId = (String) paymentResult.get("transaction_id");
-            String successTime = (String) paymentResult.get("success_time");
-            Map<String, Object> amount = (Map<String, Object>) paymentResult.get("amount");
-            Integer total = amount != null ? (Integer) amount.get("total") : 0;
-
-            double expectYuan = latest.getRecharge_amount() != null ? latest.getRecharge_amount().doubleValue() : 0d;
-            if (expectYuan > 0 && total != null) {
-                int expectFen = (int) Math.round(expectYuan * 100);
-                if (total <= 0 || total > expectFen) {
-                    log.error("微信充值金额异常(分): 期望<={}, 实付={}", expectFen, total);
-                    out.write("{\"code\":\"FAIL\",\"message\":\"金额不匹配\"}");
-                    return;
-                }
-            }
-            double paidYuan = (total != null ? total : 0) / 100.0;
-            Date payTime = parseDate(successTime);
-            User u = userService.getUserByOpenid(latest.getOpenid());
-            if (u == null || u.getId() == null) {
-                log.error("event=recharge_user_missing");
-                out.write("{\"code\":\"FAIL\",\"message\":\"用户不存在\"}");
-                return;
-            }
-            BigDecimal paidBd = BigDecimal.valueOf(paidYuan).setScale(2, RoundingMode.HALF_UP);
-            BigDecimal giftBd = latest.getGift_amount() != null
-                    ? latest.getGift_amount().setScale(2, RoundingMode.HALF_UP)
-                    : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
-            if (!userService.addBalanceAndGift(u.getId(), paidBd, giftBd)) {
-                BigDecimal totalTry = paidBd.add(giftBd).setScale(2, RoundingMode.HALF_UP);
-                log.error("微信充值回调入账失败: userId={}, principal={}, gift={}, total={}", u.getId(), paidBd, giftBd, totalTry);
-                out.write("{\"code\":\"FAIL\",\"message\":\"入账失败\"}");
-                return;
-            }
-            log.info("微信充值入账: rechargeNo={} out_trade_no={} paidYuan={} giftYuan={} totalCredit={}",
-                    rechargeNo, outTradeNo, paidYuan, giftBd, paidBd.add(giftBd).setScale(2, RoundingMode.HALF_UP));
-            memberRechargeService.markSuccessWechat(rechargeNo, transactionId, payTime);
-        }
-        processedNotifications.put(notifyId, true);
-        out.write("{\"code\":\"SUCCESS\",\"message\":\"OK\"}");
     }
 
     /**
@@ -4380,7 +4595,9 @@ public class OrderController {
             String orderNo = parseOrderNoFromOutTradeNo(outTradeNo);
 
             if (isWxRechargeMerchantNo(orderNo)) {
-                handleWechatMemberRechargePaymentNotify(out, notifyId, orderNo, outTradeNo, paymentResult);
+                log.error("Legacy paymentHandlePaymentNotify does not settle recharge orders; use WechatPaymentNotifyHandler: {}", orderNo);
+                response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+                out.write("{\"code\":\"FAIL\",\"message\":\"请使用权威支付回调入口处理充值通知\"}");
                 return;
             }
 
@@ -4667,8 +4884,62 @@ public class OrderController {
         return refund(params, null);
     }
 
-    public R refund(Map<String, Object> params, Integer shopId) {
-        try {
+    public static final class PreparedRefund {
+        private final Map<String, Object> parameters;
+        private final int amountFen;
+        private final Integer orderId;
+        private final String transactionId;
+        private PreparedRefund(Map<String, Object> parameters, int amountFen, Order order) {
+            this.parameters = java.util.Collections.unmodifiableMap(new java.util.LinkedHashMap<>(parameters));
+            this.amountFen = amountFen;
+            this.orderId = order.getId();
+            this.transactionId = order.getTransaction_id();
+        }
+        public java.math.BigDecimal getAmount() { return java.math.BigDecimal.valueOf(amountFen, 2); }
+        public String getResourceId() {
+            Object id = parameters.get("orderNo");
+            return id != null ? id.toString() : String.valueOf(parameters.get("transaction_id"));
+        }
+    }
+
+    /** Creates trusted execution context before approval; raw client body is never modified. */
+    public PreparedRefund prepareRefund(Map<String, Object> body, Integer shopId) {
+        Map<String, Object> canonical = com.lanf.payment.support.RefundRequestInput.canonical(body);
+        Order order = resolveRefundOrder(canonical, shopId);
+        boolean wallet = isBalancePaymentTransactionId(order.getTransaction_id());
+        Integer previous = !wallet && wechatJsapiChannel != null
+                && StringUtils.hasText((String) canonical.get("idempotency_key"))
+                ? wechatJsapiChannel.recordedRefundAmountFen(order, (String) canonical.get("idempotency_key")) : null;
+        if (previous == null) {
+            if (!"success".equals(order.getTransac_status())) throw new com.lanf.common.ApiException(500, "REFUND_ORDER_INVALID", "仅已支付订单可退款");
+            if (com.lanf.receivable.service.ReceivableService.PAYMENT_METHOD_RECEIVABLE.equals(order.getPayment_method()))
+                throw new com.lanf.common.ApiException(409, "REFUND_ORDER_INVALID", "挂账订单未发生支付，不能走支付退款；请在应收模块执行未回款撤销或按财务流程处理已回款订单");
+            String blocked = takeoutDeliveryService.getRefundBlockReason(order);
+            if (blocked != null) throw new com.lanf.common.ApiException(500, "REFUND_ORDER_INVALID", blocked);
+            if (com.lanf.payment.support.PaymentChannelCatalog.NAME_COMBINED_PAY.equals(order.getPayment_method())
+                    || (order.getTransaction_id() != null && order.getTransaction_id().startsWith("CASHIER_COMBINED_")))
+                throw new com.lanf.common.ApiException(500, "REFUND_ORDER_INVALID", "组合支付剩余现金或线下扫码部分需人工退款并完成账务核对，禁止发起自动微信退款");
+        }
+        java.math.BigDecimal explicit = (java.math.BigDecimal) canonical.get("refundAmount");
+        int amount;
+        if (explicit != null) amount = explicit.movePointRight(2).intValueExact();
+        else if (isBalancePaymentTransactionId(order.getTransaction_id())) {
+            if (walletRefundAuthority == null) throw new IllegalStateException("余额原支付来源核实服务不可用");
+            int[] remaining = walletRefundAuthority.remaining(order);
+            amount = Math.addExact(remaining[0], remaining[1]);
+        } else {
+            amount = previous != null ? previous : Math.toIntExact(Math.round(100d * (
+                    (order.getSett_amount() == null ? 0d : order.getSett_amount())
+                    + (order.getService_fee() == null ? 0d : order.getService_fee())
+                    - (order.getDiscount_amount() == null ? 0d : order.getDiscount_amount())
+                    - (order.getRefund_amount() == null ? 0d : order.getRefund_amount()))));
+            if (amount <= 0) throw new IllegalArgumentException("无可退金额");
+        }
+        if (amount > 0) canonical.put("refundAmount", java.math.BigDecimal.valueOf(amount, 2));
+        return new PreparedRefund(canonical, amount, order);
+    }
+
+    private Order resolveRefundOrder(Map<String, Object> params, Integer shopId) {
             String orderNoParam = params != null && params.get("orderNo") != null ? params.get("orderNo").toString().trim() : null;
             String wxTxnParam = null;
             if (params != null) {
@@ -4681,7 +4952,7 @@ public class OrderController {
                 }
             }
             if (!StringUtils.hasText(orderNoParam) && !StringUtils.hasText(wxTxnParam)) {
-                return R.error("请提供 orderNo（业务订单号）或 transaction_id（微信支付单号）至少一项");
+                throw new com.lanf.common.ApiException(500, "REFUND_ORDER_INVALID", "请提供 orderNo（业务订单号）或 transaction_id（微信支付单号）至少一项");
             }
 
             Order order = null;
@@ -4694,7 +4965,7 @@ public class OrderController {
                 if (order != null && StringUtils.hasText(wxTxnParam)) {
                     String dbTid = order.getTransaction_id() != null ? order.getTransaction_id().trim() : "";
                     if (!wxTxnParam.equals(dbTid)) {
-                        return R.error("订单号与微信支付单号不匹配");
+                        throw new com.lanf.common.ApiException(500, "REFUND_ORDER_INVALID", "订单号与微信支付单号不匹配");
                     }
                 }
             }
@@ -4706,7 +4977,32 @@ public class OrderController {
                 order = orderService.getOne(qw);
             }
             if (order == null) {
-                return R.error("订单不存在");
+                throw new com.lanf.common.ApiException(500, "REFUND_ORDER_INVALID", "订单不存在");
+            }
+        return order;
+    }
+
+    public R refund(Map<String, Object> params, Integer shopId) {
+        try { return refundPrepared(prepareRefund(params, shopId), shopId); }
+        catch (IllegalArgumentException invalid) { return R.error(400, invalid.getMessage()); }
+        catch (com.lanf.common.ApiException invalid) { return R.error(invalid.getHttpStatus(), invalid.getMessage()); }
+        catch (Exception failure) { log.error("退款异常", failure); return R.error("退款异常"); }
+    }
+
+    /** Java-only trusted context; callers cannot supply this through internal-looking body fields. */
+    public R refundPrepared(PreparedRefund prepared, Integer shopId) {
+        try {
+            Map<String, Object> params = prepared.parameters;
+            String idempotencyKey = (String) params.get("idempotency_key");
+            Order order = resolveRefundOrder(params, shopId);
+            if (!java.util.Objects.equals(order.getId(), prepared.orderId)
+                    || !java.util.Objects.equals(order.getTransaction_id(), prepared.transactionId)) {
+                return R.error(409, "退款授权后原支付身份已变化");
+            }
+            if (!isBalancePaymentTransactionId(order.getTransaction_id()) && wechatJsapiChannel != null) {
+                R replay = wechatJsapiChannel.replayRecordedRefund(order, prepared.amountFen,
+                        params.get("reason") == null ? "" : params.get("reason").toString(), idempotencyKey);
+                if (replay != null) return replay;
             }
             String orderNo = order.getOrder_no();
 
@@ -4722,7 +5018,18 @@ public class OrderController {
                 return R.error(takeoutRefundBlock);
             }
             if (isBalancePaymentTransactionId(order.getTransaction_id())) {
-                return refundBalancePaidOrderLocal(order, params);
+                if (prepared.amountFen == 0) {
+                    int[] remaining = walletRefundAuthority.remaining(order);
+                    if (remaining[0] != 0 || remaining[1] != 0) return R.error(409, "退款授权后余额支付金额已变化");
+                    return R.ok().put("alreadyRefunded", true).put("refund_amount", 0d);
+                }
+                R balRes = refundBalancePaidOrderLocal(order, params);
+                if (balRes != null && Integer.valueOf(0).equals(balRes.get("code"))
+                        && order.isReservationOrder()
+                        && !"已接单".equals(order.getOrder_receiving())) {
+                    releaseReservationStockIfLocked(order);
+                }
+                return balRes;
             }
             if (com.lanf.payment.support.PaymentChannelCatalog.NAME_COMBINED_PAY.equals(order.getPayment_method())
                     || (order.getTransaction_id() != null && order.getTransaction_id().startsWith("CASHIER_COMBINED_"))) {
@@ -4744,17 +5051,9 @@ public class OrderController {
             if (remainingFen <= 0) {
                 return R.error("无可退金额");
             }
-            int refundFen = remainingFen;
-            if (params != null && params.get("refundAmount") != null && StringUtils.hasText(params.get("refundAmount").toString())) {
-                try {
-                    double refundYuan = Double.parseDouble(params.get("refundAmount").toString().trim());
-                    refundFen = (int) Math.round(refundYuan * 100d);
-                } catch (NumberFormatException ex) {
-                    return R.error("退款金额格式错误");
-                }
-            }
+            int refundFen = prepared.amountFen;
             if (refundFen <= 0 || refundFen > remainingFen) {
-                return R.error("退款金额不合法（需大于0且不超过剩余可退金额）");
+                return R.error(400, "退款金额不合法（需大于0且不超过剩余可退金额）");
             }
             final int driftToleranceFen = 100;
             int channelFen = OrderPayChannelAmounts.totalPayChannelAmountFen(order);
@@ -4762,22 +5061,19 @@ public class OrderController {
                 log.warn("订单剩余可退(分)与渠道列合计差异>1元: order_no={} remainingFen={} channelSumFen={}",
                         orderNo, remainingFen, channelFen);
             }
-            int cappedFen = OrderPayChannelAmounts.capRefundFenWithChannelTotal(refundFen, remainingFen, channelFen);
-            if (cappedFen < refundFen) {
-                log.warn("退款申请已按渠道列合计截断: order_no={} requestedFen={} cappedFen={} channelSumFen={}",
-                        orderNo, refundFen, cappedFen, channelFen);
-                refundFen = cappedFen;
-            }
-            if (refundFen <= 0) {
-                return R.error("订单渠道可退金额为0，请核对 pay_amount_* 或账务数据");
-            }
+            if(channelFen>0&&refundFen>channelFen)return R.error("退款金额超过订单渠道剩余额度，请核实");
             String reason = params != null && params.get("reason") != null ? params.get("reason").toString().trim() : "";
-            String idempotencyKey = params != null && params.get("idempotency_key") != null
-                    ? params.get("idempotency_key").toString().trim()
-                    : (params != null && params.get("out_refund_no") != null
-                    ? params.get("out_refund_no").toString().trim()
-                    : "RFD_" + System.currentTimeMillis());
-            return wechatJsapiChannel.domesticRefund(order, refundFen, totalFen, reason, idempotencyKey);
+            if (!StringUtils.hasText(idempotencyKey)) {
+                idempotencyKey = com.lanf.payment.support.PaymentOrderNoUtil.buildOutRefundNo(
+                        orderNo, "ADMIN_" + order.getTransaction_id() + "_" + alreadyRefundedFen + "_" + refundFen);
+            }
+            R wxRes = wechatJsapiChannel.domesticRefund(order, refundFen, totalFen, reason, idempotencyKey);
+            if (wxRes != null && Integer.valueOf(0).equals(wxRes.get("code"))
+                    && order.isReservationOrder()
+                    && !"已接单".equals(order.getOrder_receiving())) {
+                releaseReservationStockIfLocked(order);
+            }
+            return wxRes;
         } catch (Exception e) {
             log.error("退款异常", e);
             return R.error("退款异常");
@@ -4800,6 +5096,7 @@ public class OrderController {
             WechatMerchantKeyStore.NotifyContext ctx = merchantKeyStore.resolveNotifyContext(request, body);
             if (ctx == null || !ctx.signatureValid) {
                 log.error("退款回调签名验证失败 serial={}", request.getHeader("Wechatpay-Serial"));
+                response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
                 out.write("{\"code\":\"FAIL\",\"message\":\"签名验证失败\"}");
                 return;
             }
@@ -4817,16 +5114,19 @@ public class OrderController {
 
             if (!"encrypt-resource".equals(resourceType)) {
                 log.error("退款回调不支持的资源类型: {}", resourceType);
+                response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
                 out.write("{\"code\":\"FAIL\",\"message\":\"不支持的资源类型\"}");
                 return;
             }
 
             Map<String, Object> resource = (Map<String, Object>) notifyData.get("resource");
             if (resource == null) {
+                response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
                 out.write("{\"code\":\"FAIL\",\"message\":\"资源信息缺失\"}");
                 return;
             }
             if (!"AEAD_AES_256_GCM".equals(resource.get("algorithm"))) {
+                response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
                 out.write("{\"code\":\"FAIL\",\"message\":\"不支持的加密算法\"}");
                 return;
             }
@@ -4836,6 +5136,7 @@ public class OrderController {
             String associatedData = adObj != null ? adObj.toString() : null;
             String nonce = (String) resource.get("nonce");
             if (ciphertext == null || nonce == null) {
+                response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
                 out.write("{\"code\":\"FAIL\",\"message\":\"密文参数缺失\"}");
                 return;
             }
@@ -4843,6 +5144,7 @@ public class OrderController {
             String plain = decryptRefundResource(ciphertext, associatedData, nonce, ctx.apiV3KeyCandidates);
             if (plain == null) {
                 log.error("退款回调解密失败（APIv3 密钥候选均不匹配）");
+                response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
                 out.write("{\"code\":\"FAIL\",\"message\":\"解密失败\"}");
                 return;
             }
@@ -4863,7 +5165,7 @@ public class OrderController {
             }
 
             Map<String, Object> amountMap = (Map<String, Object>) dec.get("amount");
-            int refundFen = jsonNumberToInt(amountMap != null ? amountMap.get("refund") : null);
+            int refundFen = com.lanf.payment.service.PaymentRefundLedger.exactFen(amountMap != null ? amountMap.get("refund") : null);
             if (refundFen <= 0) {
                 log.warn("退款成功回调金额为0 payloadSummary={}", SafeLogValue.summarize(plain));
                 out.write("{\"code\":\"SUCCESS\",\"message\":\"OK\"}");
@@ -4876,6 +5178,7 @@ public class OrderController {
             String outRefundNo = dec.get("out_refund_no") != null ? dec.get("out_refund_no").toString() : "";
             if (!StringUtils.hasText(transactionId) || !StringUtils.hasText(mchId)
                     || !StringUtils.hasText(outTradeNo) || !StringUtils.hasText(outRefundNo)) {
+                response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
                 out.write("{\"code\":\"FAIL\",\"message\":\"退款身份字段缺失\"}");
                 return;
             }
@@ -4885,11 +5188,11 @@ public class OrderController {
                     log.info("退款回调已处理（幂等）: notifyId={}", notifyId);
                 } else {
                     try {
-                        wechatRefundSettlementService.settleNotification(
-                                outRefundNo, refundFen, transactionId, mchId);
+                        wechatRefundSettlementService.settleNotification(dec);
                     } catch (Exception ex) {
                         log.error("退款回调入账失败（返回 FAIL 触发微信重试）: outRefundNo={} err={}",
                                 outRefundNo, ex.getMessage(), ex);
+                        response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
                         out.write("{\"code\":\"FAIL\",\"message\":\"入账失败\"}");
                         return;
                     }
@@ -4902,6 +5205,7 @@ public class OrderController {
             out.write("{\"code\":\"SUCCESS\",\"message\":\"OK\"}");
         } catch (Exception e) {
             log.error("退款回调处理异常", e);
+            response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
             out.write("{\"code\":\"FAIL\",\"message\":\"处理失败\"}");
         }
     }
@@ -4942,7 +5246,7 @@ public class OrderController {
             String pubSerial;
             PrivateKey privateKey;
             PrivateKeySigner signer;
-            if ("2".equals(merchantId)) {
+            if ("2".equals(merchantId) || "small_amount".equals(merchantId)) {
                 mchid = mchid2;
                 privateKey = privateKey2;
                 signer = signer2;
@@ -4962,7 +5266,7 @@ public class OrderController {
             Map<String, Object> requestData = new HashMap<>();
             requestData.put("appid", appid);
             requestData.put("mchid", mchid);
-            requestData.put("description", wxDescription != null ? wxDescription : "老肥油边王");
+            requestData.put("description", wxDescription != null ? wxDescription : "OpenDine 餐饮点单");
             requestData.put("out_trade_no", outTradeNo);
             SimpleDateFormat sdf = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX");
             Calendar calendar = Calendar.getInstance();
@@ -5091,11 +5395,14 @@ public class OrderController {
         } catch (NumberFormatException ex) {
             return R.error("金额格式错误：" + amtStr);
         }
-        if (amountYuan < WxRechargeGiftTierValidator.MIN_YUAN || amountYuan > WxRechargeGiftTierValidator.MAX_YUAN) {
-            return R.error(String.format("会员充值单笔不得低于%.0f元，且不超过%.0f元",
-                    WxRechargeGiftTierValidator.MIN_YUAN, WxRechargeGiftTierValidator.MAX_YUAN));
+        if (!Double.isFinite(amountYuan)) {
+            return R.error("金额格式错误：" + amtStr);
         }
-        double rounded = Math.round(amountYuan * 100) / 100.0;
+        if (amountYuan < WxRechargeGiftTierValidator.minYuan() || amountYuan > WxRechargeGiftTierValidator.maxYuan()) {
+            return R.error(String.format("会员充值单笔不得低于%.0f元，且不超过%.0f元",
+                    WxRechargeGiftTierValidator.minYuan(), WxRechargeGiftTierValidator.maxYuan()));
+        }
+        double rounded = BigDecimal.valueOf(amountYuan).setScale(2, RoundingMode.HALF_UP).doubleValue();
         String giftStr = null;
         if (params != null) {
             giftStr = params.get("gift_amount");
@@ -5113,11 +5420,14 @@ public class OrderController {
             } catch (NumberFormatException ex) {
                 return R.error("赠送金额格式错误：" + giftStr);
             }
+            if (!Double.isFinite(giftYuan)) {
+                return R.error("赠送金额格式错误：" + giftStr);
+            }
             if (giftYuan < 0d || giftYuan > 9999.99d) {
                 return R.error("赠送金额须在 0～9999.99 元之间");
             }
         }
-        double giftRounded = Math.round(giftYuan * 100) / 100.0;
+        double giftRounded = BigDecimal.valueOf(giftYuan).setScale(2, RoundingMode.HALF_UP).doubleValue();
         String takeOut = params != null ? params.get("takeOut") : null;
         Integer shopId = resolveChainShop(request,
                 ShopChainSupport.parseBodyShopId(params != null ? params.get("shop_id") : null),
@@ -5133,7 +5443,7 @@ public class OrderController {
         if (giftRuleErr != null) {
             return giftRuleErr;
         }
-        Long rechargeLogId = memberRechargeService.createPendingWechat(user.getId(), openid, rechargeNo, shopId, rechargeBd, giftBd);
+        Long rechargeLogId = memberRechargeService.createAuthorizedPendingWechat(openid, rechargeNo, shopId, rechargeBd, giftBd);
         try {
             R prepay = executeWxJsapiPrepay(null, rechargeNo, openid, takeOut, rounded, "1", "会员账户充值");
             boolean ok = prepay.get("code") != null && Integer.valueOf(0).equals(prepay.get("code"));
@@ -5161,6 +5471,16 @@ public class OrderController {
      */
     @PostMapping("/getPrepayId")
     public R getPrepayId(@RequestBody Map<String, String> params, HttpServletRequest request) {
+        if (request != null && Boolean.TRUE.equals(request.getAttribute(UserIdentityInterceptor.ATTR_ORIGINAL_ONLY))) {
+            String no = params == null ? null : params.get("orderNo");
+            String actor = OrderRecordOrigin.actor(request);
+            if (!StringUtils.hasText(no) || actor == null || isWxRechargeMerchantNo(no.trim())
+                    || (StringUtils.hasText(params.get("coupon_id")) && !"0".equals(params.get("coupon_id").trim())))
+                return R.error(403, "仅支持本人普通餐单的微信支付");
+            if (orderService.count(OrderRecordOrigin.scoped(actor).eq("order_no",no.trim())
+                    .eq("shop_id",requireResolvedCShop(request)).eq("transac_status","unsettled")) != 1)
+                return R.error(404, "未找到相关订单");
+        }
         return getPrepayIdForIdentity(params, authenticatedUserOpenid(request));
     }
 
@@ -5243,7 +5563,7 @@ public class OrderController {
             return R.error("折后实付金额异常，无法支付");
         }
         String merchantId = settled.get("merchantId") != null ? settled.get("merchantId").toString() : "";
-        String wxDescription = "老肥油边王";
+        String wxDescription = "OpenDine 餐饮点单";
         return executeWxJsapiPrepay(order, orderNo, openid, takeOut, paidYuan, merchantId, wxDescription);
     }
 
@@ -5255,6 +5575,13 @@ public class OrderController {
     @PostMapping("/payByBalance")
     @Transactional(rollbackFor = Exception.class)
     public R payByBalance(@RequestBody Map<String, String> params, HttpServletRequest request) {
+        if (paymentFacadeService != null && paymentFacadeService.isBalanceOriginalPriceEnabled()) {
+            Object tokenActorAttr = request == null ? null : request.getAttribute(UserIdentityInterceptor.ATTR_TOKEN_USER_OPENID);
+            String actor = tokenActorAttr instanceof String && StringUtils.hasText((String) tokenActorAttr)
+                    ? ((String) tokenActorAttr).trim() : null;
+            if (actor == null) return R.error(MiniProgramAuthCodes.LOGIN_EXPIRED, "登录已过期，请重新登录");
+            return paymentFacadeService.payByBalance(bindAuthenticatedOpenid(params, actor), resolveChainShop(request, null, null));
+        }
         params = bindAuthenticatedOpenid(params, authenticatedUserOpenid(request));
         // 余额支付属于资金权威路径，不允许通过灰度开关回退到先改订单、后补流水的旧实现。
         if (paymentFacadeService != null) {
@@ -5280,7 +5607,7 @@ public class OrderController {
         openid = openid.trim();
         Object orderLock = paymentOrderLocks.get(orderNo, k -> new Object());
         synchronized (orderLock) {
-            Order order = orderService.getOne(new QueryWrapper<Order>().eq("order_no", orderNo));
+            Order order = orderService.getOne(new QueryWrapper<Order>().eq("order_no", orderNo).last("LIMIT 1 FOR UPDATE"));
             if (order == null) {
                 return R.error("订单不存在");
             }
@@ -5331,7 +5658,7 @@ public class OrderController {
             if (paidYuan <= 0d) {
                 return R.error("折后实付金额异常，无法支付");
             }
-            User payer = userService.getUserByOpenid(openid);
+            User payer = userService.getById(memberAssets.requireOwner(openid));
             if (payer == null || payer.getId() == null) {
                 return R.error("用户不存在");
             }
@@ -5361,17 +5688,19 @@ public class OrderController {
             }
             BigDecimal deductPrincipal = UserWalletSplitUtil.fenToYuanBd(splitFen[0]);
             BigDecimal deductGift = UserWalletSplitUtil.fenToYuanBd(splitFen[1]);
-            if (!userService.subtractBalanceSplitIfEnough(payer.getId(), deductPrincipal, deductGift)) {
-                return R.error("余额不足");
-            }
-            Order latest = orderService.getOne(new QueryWrapper<Order>().eq("order_no", orderNo));
+            Order latest = orderService.getOne(new QueryWrapper<Order>().eq("order_no", orderNo).last("LIMIT 1 FOR UPDATE"));
             if (latest == null) {
-                userService.addBalanceAndGift(payer.getId(), deductPrincipal, deductGift);
                 return R.error("订单不存在");
             }
             if ("success".equals(latest.getTransac_status())) {
-                userService.addBalanceAndGift(payer.getId(), deductPrincipal, deductGift);
                 return R.error("订单状态已变更，请重试");
+            }
+            if (!userService.subtractBalanceSplitIfEnough(payer.getId(), deductPrincipal, deductGift)) {
+                return R.error("余额不足");
+            }
+            if (shopMemberWalletService == null || !shopMemberWalletService.deductAndClearBalance(
+                    payer.getId(), orderShopId, deductPrincipal, deductGift, orderNo)) {
+                throw new com.lanf.common.ApiException(409, "WALLET_DEDUCT_FAILED", "门店会员钱包余额不足或扣减失败");
             }
             latest.setTransac_status("success");
             logOrder(orderNo, "pay", "openid", openid, latest.getShop_id(), null);
@@ -5392,11 +5721,11 @@ public class OrderController {
             if (!StringUtils.hasText(latest.getMerchantId())) {
                 latest.setMerchantId("1");
             }
-            orderService.updateById(latest);
-            if (shopMemberWalletService != null) {
-                shopMemberWalletService.deductAndClearBalance(
-                        payer.getId(), orderShopId, deductPrincipal, deductGift, orderNo);
-            }
+            java.util.List<com.lanf.entity.PaymentLedger> walletPayments = paymentSettlementLedgerHelper.recordAuthoritativePayment(
+                    latest, null, null, "WSET_" + java.util.UUID.randomUUID());
+            walletRefundAuthority.sealPayments(latest, walletPayments);
+            if (!orderService.updateById(latest)) throw new IllegalStateException("余额支付订单状态更新失败");
+
             log.info("event=balance_payment_succeeded");
             runPostPaymentSuccessSideEffects(latest, paidYuan);
             return R.ok().put("paidYuan", paidYuan).put("payment_method", PAYMENT_METHOD_BALANCE);
@@ -5404,7 +5733,7 @@ public class OrderController {
     }
 
     /**
-     * 余额支付订单的本地退款：按剩余可退金额退回用户钱包（按原单 {@code balance_pay_principal}/{@code balance_pay_gift_wallet} 比例拆分；旧单无记录则全部退回本金），累加 {@code refund_amount}，不调用微信。
+     * 余额支付订单的本地退款：按剩余可退金额退回用户钱包（依据持久化原支付代次和来源分配退回本金/赠送金；缺失凭证须人工核实），累加 {@code refund_amount}，不调用微信。
      */
     private R refundBalancePaidOrderLocal(Order order, Map<String, Object> params) {
         String orderNo = order.getOrder_no();
@@ -5424,104 +5753,17 @@ public class OrderController {
             if (!isBalancePaymentTransactionId(latest.getTransaction_id())) {
                 return R.error("非余额支付订单");
             }
-            double paidYuan = (latest.getSett_amount() != null ? latest.getSett_amount() : 0d)
-                    + (latest.getService_fee() != null ? latest.getService_fee() : 0d)
-                    - (latest.getDiscount_amount() != null ? latest.getDiscount_amount() : 0d);
-            if (paidYuan <= 0d) {
-                return R.error("订单实付金额异常，无法退款");
-            }
-            int totalFen = (int) Math.round(paidYuan * 100d);
-            int alreadyRefundedFen = (int) Math.round((latest.getRefund_amount() != null ? latest.getRefund_amount() : 0d) * 100d);
-            int remainingFen = totalFen - alreadyRefundedFen;
-            if (remainingFen <= 0) {
-                return R.error("无可退金额");
-            }
-            int refundFen = remainingFen;
-            if (params != null && params.get("refundAmount") != null && StringUtils.hasText(params.get("refundAmount").toString())) {
-                try {
-                    double refundYuan = Double.parseDouble(params.get("refundAmount").toString().trim());
-                    refundFen = (int) Math.round(refundYuan * 100d);
-                } catch (NumberFormatException ex) {
-                    return R.error("退款金额格式错误");
-                }
-            }
-            if (refundFen <= 0 || refundFen > remainingFen) {
-                return R.error("退款金额不合法（需大于0且不超过剩余可退金额）");
-            }
-            int payBFen = (int) Math.round((latest.getPay_amount_balance() != null ? latest.getPay_amount_balance() : 0d) * 100d);
-            int payGFen = (int) Math.round((latest.getPay_amount_gift() != null ? latest.getPay_amount_gift() : 0d) * 100d);
-            int paySum = payBFen + payGFen;
-            int channelTotalFen = OrderPayChannelAmounts.totalPayChannelAmountFen(latest);
-            if (channelTotalFen > 0 && Math.abs(channelTotalFen - remainingFen) > 100) {
-                log.warn("余额订单渠道列合计与理论剩余可退差异>1元: order_no={} channelSumFen={} remainingFen={}",
-                        orderNo, channelTotalFen, remainingFen);
-            }
-            if (paySum > 0 && channelTotalFen != paySum) {
-                log.warn("余额订单 balance+gift 列与五渠道合计不一致: order_no={} paySumFen={} channelTotalFen={}",
-                        orderNo, paySum, channelTotalFen);
-            }
-            if (channelTotalFen > 0 && refundFen > channelTotalFen) {
-                log.warn("余额退款超过五渠道列合计，已截断: order_no={} reqFen={} channelSumFen={}", orderNo, refundFen, channelTotalFen);
-                refundFen = channelTotalFen;
-            }
-            if (refundFen <= 0) {
-                return R.error("订单渠道金额不足，无法退款");
-            }
-            double deltaYuan = Math.round((refundFen / 100.0) * 100d) / 100d;
-            String payerOpenid = StringUtils.hasText(latest.getPay_openid())
-                    ? latest.getPay_openid().trim()
-                    : (latest.getOpenid() != null ? latest.getOpenid().trim() : "");
-            if (!StringUtils.hasText(payerOpenid)) {
-                return R.error("订单缺少付款用户标识，无法退回余额");
-            }
-            User u = userService.getUserByOpenid(payerOpenid);
-            if (u == null || u.getId() == null) {
-                return R.error("用户不存在，无法退回余额");
-            }
-            BigDecimal refundBd = BigDecimal.valueOf(deltaYuan).setScale(2, RoundingMode.HALF_UP);
-            double origPY = latest.getBalance_pay_principal() != null ? latest.getBalance_pay_principal() : 0d;
-            double origGY = latest.getBalance_pay_gift_wallet() != null ? latest.getBalance_pay_gift_wallet() : 0d;
-            int origPFen = (int) Math.round(origPY * 100d);
-            int origGFen = (int) Math.round(origGY * 100d);
-            int splitPFen = paySum > 0 ? payBFen : origPFen;
-            int splitGFen = paySum > 0 ? payGFen : origGFen;
-            boolean credited;
-            int[] rf;
-            if (splitPFen + splitGFen <= 0) {
-                rf = new int[]{refundFen, 0};
-                credited = userService.addBalance(u.getId(), refundBd);
-            } else {
-                rf = UserWalletSplitUtil.splitRefundFen(refundFen, splitPFen, splitGFen);
-                credited = userService.addBalanceAndGift(u.getId(),
-                        UserWalletSplitUtil.fenToYuanBd(rf[0]),
-                        UserWalletSplitUtil.fenToYuanBd(rf[1]));
-            }
-            if (!credited) {
-                return R.error("退回余额失败");
-            }
-            double prevRefunded = latest.getRefund_amount() != null ? latest.getRefund_amount() : 0d;
-            double newRefundTotalYuan = Math.round((prevRefunded + deltaYuan) * 100d) / 100d;
-            latest.setRefund_amount(newRefundTotalYuan);
-            OrderPayChannelAmounts.applyBalanceRefundFromSplitFen(latest, rf);
-            boolean fullRefund = alreadyRefundedFen + refundFen >= totalFen;
-            String oldRemark = latest.getRemark() != null ? latest.getRemark() : "";
-            String refundTag = (fullRefund ? "【余额退款·全额】" : "【余额退款·部分】")
-                    + "本次" + deltaYuan + "元，累计退款" + newRefundTotalYuan + "元";
-            if (!oldRemark.contains(refundTag)) {
-                latest.setRemark(oldRemark + (StringUtils.hasText(oldRemark) ? "；" : "") + refundTag);
-            }
-            orderService.updateById(latest);
-            log.info("余额支付订单已本地退款: order_no={} refund_yuan={} refund_total_yuan={}", orderNo, deltaYuan, newRefundTotalYuan);
+            if (cashierCheckoutService == null) return R.error(409, "余额退款权威服务不可用，须核实原支付来源");
+            R refundResult = cashierCheckoutService.refundWalletComponent(orderNo, params, latest.getShop_id());
+            if (!Integer.valueOf(0).equals(refundResult.get("code"))) return refundResult;
+            latest = orderService.getOne(new QueryWrapper<Order>().eq("order_no", orderNo));
             try {
                 InviteService.reconcileFirstOrderInviteRewardOnRefund(latest);
             } catch (Exception ex) {
                 log.warn("邀请首单返现退款冲正异常（订单退款已入账）: order_no={}, err={}",
                         orderNo, ex.getMessage(), ex);
             }
-            return R.ok()
-                    .put("order_no", orderNo)
-                    .put("refund_amount", deltaYuan)
-                    .put("message", "已退回用户余额");
+            return refundResult;
         }
     }
 
@@ -5826,241 +6068,6 @@ public class OrderController {
         return sb.toString();
     }
 
-    /**
-     * 对用户可见的助手正文脱敏：去掉 openid/unionid 等技术词；若正文出现本会话 openid 明文也一并抹掉。
-     */
-    private String sanitizeAiUserFacingExplanation(String text, String sessionOpenid) {
-        if (text == null || text.isEmpty()) {
-            return text;
-        }
-        String s = text.replaceAll("(?i)unionid", "账号");
-        s = s.replaceAll("(?i)session_key", "会话信息");
-        s = s.replaceAll("(?i)openid", "账号");
-        if (sessionOpenid != null && sessionOpenid.length() >= 8 && s.contains(sessionOpenid)) {
-            s = s.replace(sessionOpenid, "（已关联）");
-        }
-        return s;
-    }
-
-    /**
-     * 解析并移除正文中的 ACTION 协议行，避免编码串直接展示给用户。
-     * 协议行示例：
-     * - <<<ACTION:add_ai_cart|%7B...%7D>>>
-     * - <<<ACTION:scan_table_bind>>>
-     */
-    private ParsedAiActionResult parseAndStripInlineActions(String text) {
-        ParsedAiActionResult result = new ParsedAiActionResult();
-        result.explanation = text;
-        result.actions = new ArrayList<>();
-        if (text == null || text.isEmpty()) {
-            return result;
-        }
-        String[] lines = text.split("\\r?\\n");
-        List<String> kept = new ArrayList<>();
-        Pattern actionPattern = Pattern.compile("^<<<ACTION:([a-zA-Z0-9_\\-]+)(?:\\|(.+?))?>>>$");
-        for (String rawLine : lines) {
-            String line = rawLine == null ? "" : rawLine.trim();
-            Matcher m = actionPattern.matcher(line);
-            if (!m.matches()) {
-                kept.add(rawLine);
-                continue;
-            }
-            Map<String, Object> one = new HashMap<>();
-            String action = m.group(1);
-            String payload = m.group(2);
-            one.put("action", action);
-            one.put("rawPayload", payload);
-            if (payload != null && !payload.trim().isEmpty()) {
-                try {
-                    String decoded = java.net.URLDecoder.decode(payload, StandardCharsets.UTF_8.name());
-                    one.put("decodedPayload", decoded);
-                    try {
-                        one.put("payload", objectMapper.readValue(decoded, Object.class));
-                    } catch (Exception ignoreJson) {
-                        one.put("payload", decoded);
-                    }
-                } catch (Exception decodeErr) {
-                    one.put("decodeError", decodeErr.getMessage());
-                }
-            }
-            result.actions.add(one);
-        }
-        String cleaned = String.join("\n", kept).trim();
-        result.explanation = cleaned.isEmpty() ? text : cleaned;
-        return result;
-    }
-
-    private static class ParsedAiActionResult {
-        private String explanation;
-        private List<Map<String, Object>> actions;
-    }
-
-    /**
-     * 自然语言点餐：多轮工具调用 + 正文内 Markdown/伪协议 JSON 解析执行 + 会话 openid/桌号补全，
-     * 在递归深度上限内自动纠错直至下单成功或模型输出最终说明（参数仍不全时由模型追问用户）。
-     */
-    @PostMapping("/ai/chatSuggest")
-    public R aiChatSuggest(@RequestBody Map<String, Object> body, HttpServletRequest request) {
-        try {
-            if (body == null) {
-                return R.error("请求体不能为空");
-            }
-            String openid = body.get("openid") != null ? body.get("openid").toString().trim() : null;
-            if (openid == null || openid.isEmpty()) {
-                return R.error("openid 不能为空（用于隔离多轮会话）");
-            }
-            Integer chatShop = null;
-            try {
-                chatShop = resolveChainShop(request,
-                        ShopChainSupport.parseBodyShopId(body.get("shop_id")),
-                        ShopChainSupport.parseBodyShopCode(body.get("shop_code")));
-            } catch (RuntimeException e) {
-                return R.error(e.getMessage());
-            }
-            if (chatShop != null) {
-                try {
-                    validateShopOpen(chatShop);
-                } catch (RuntimeException e) {
-                    return R.error(e.getMessage());
-                }
-            }
-            String table_number = body.get("table_number") != null ? body.get("table_number").toString().trim() : null;
-            Object promptObj = body.get("prompt");
-            String prompt = promptObj != null ? promptObj.toString().trim() : null;
-            if (prompt == null || prompt.isEmpty()) {
-                return R.error("prompt 不能为空");
-            }
-            boolean reset = body.get("reset") instanceof Boolean && (Boolean) body.get("reset");
-            if (reset) {
-                aiChatMemoryCache.invalidate(openid);
-            }
-
-            List<Map<String, Object>> history = aiChatMemoryCache.getIfPresent(openid);
-            if (history == null) {
-                history = new ArrayList<>();
-            } else {
-                history = new ArrayList<>(history);
-            }
-
-            List<Map<String, Object>> messages = new ArrayList<>();
-            Map<String, Object> sys = new HashMap<>();
-            sys.put("role", "system");
-            sys.put("content", getAiAgentSystemContent());
-            messages.add(sys);
-            appendAiContextMessage(messages, openid, true);
-            messages.addAll(history);
-
-            Map<String, Object> userMsg = new HashMap<>();
-            userMsg.put("role", "user");
-            String userContent = prompt;
-            if (table_number != null && !table_number.isEmpty()) {
-                userContent = "当前桌号：" + table_number + "，openid：" + openid + "\n" + prompt;
-            }
-            // 多轮：避免「推荐完再下单」时模型无视上文、重复索要全套信息
-            if (!history.isEmpty()) {
-                userContent = appendChatSuggestMultiTurnBridge(userContent, table_number);
-            }
-            userMsg.put("content", userContent);
-            messages.add(userMsg);
-
-            String aiText;
-            try {
-                AiSuggestSession sess = new AiSuggestSession();
-                sess.openid = openid;
-                sess.tableNumber = table_number;
-                sess.shopId = chatShop;
-                AI_SUGGEST_SESSION.set(sess);
-                aiText = callAiModelWithMessages(messages, true);
-            } finally {
-                AI_SUGGEST_SESSION.remove();
-            }
-            if (aiText == null || aiText.trim().isEmpty()) {
-                aiText = "暂时无法生成建议，请稍后重试。";
-            }
-            aiText = sanitizeAiUserFacingExplanation(aiText, openid);
-           
-
-            // 仅保留 user/assistant 文本消息作为多轮上下文，避免工具中间消息导致上下文膨胀
-            history.add(userMsg);
-            Map<String, Object> assistantMsg = new HashMap<>();
-            assistantMsg.put("role", "assistant");
-            assistantMsg.put("content", aiText);
-            history.add(assistantMsg);
-            history = trimAiChatHistory(history, 12); // 最多保留 12 轮（24 条）
-            aiChatMemoryCache.put(openid, history);
-
-            Map<String, Object> plan = new HashMap<>();
-            plan.put("items", Collections.emptyList());
-            plan.put("totalPrice", 0);
-            plan.put("perCapitaPrice", 0);
-            plan.put("explanation", aiText);
-            plan.put("sessionOpenid", openid);
-            plan.put("tableNumber", table_number);
-            plan.put("shopId", chatShop);
-            plan.put("historyRounds", history.size() / 2);
-           
-            return R.ok().put("plan", plan);
-        } catch (Exception e) {
-            log.error("AI 自然语言点餐建议异常", e);
-            return R.error("智能点餐服务暂不可用，请稍后重试");
-        }
-    }
-
-    
-    /**
-     * 通用大模型调用封装。调用前注入统一上下文（用户信息/画像/在售菜单/智能体配置/tools）。
-     */
-    private String callAiModel(String prompt, boolean enableTools, String openid) {
-        if (aiApiUrl == null || aiApiUrl.trim().isEmpty()) {
-            return "AI 接口未配置（缺少 ai.api.url），请联系管理员。原始提示：" + prompt;
-        }
-        try {
-            long startTs = System.currentTimeMillis();
-            log.info("[AI_CALL] begin enableTools={}, model={}, promptLength={}",
-                    enableTools, aiModel, prompt != null ? prompt.length() : 0);
-            List<Map<String, Object>> messages = new ArrayList<>();
-            Map<String, Object> sys = new HashMap<>();
-            sys.put("role", "system");
-            sys.put("content", getAiAgentSystemContent());
-            messages.add(sys);
-            appendAiContextMessage(messages, openid, enableTools);
-            Map<String, Object> userMsg = new HashMap<>();
-            userMsg.put("role", "user");
-            userMsg.put("content", prompt);
-            messages.add(userMsg);
-            String result = callAiModelWithMessages(messages, enableTools);
-            log.info("[AI_CALL] resultSummary={}", SafeLogValue.summarize(result));
-            if (result != null) {
-                log.info("[AI_CALL] success elapsedMs={}, resultLength={}",
-                        System.currentTimeMillis() - startTs, result.length());
-                return result;
-            }
-            log.warn("[AI_CALL] empty-result elapsedMs={}", System.currentTimeMillis() - startTs);
-            return "AI 接口返回格式不符合预期";
-        } catch (Exception e) {
-            log.error("调用 AI 模型失败", e);
-            return "调用 AI 模型失败：" + e.getMessage();
-        }
-    }
-
-    /**
-     * 带 messages 和 tools 的请求，若返回 tool_calls 则执行后再请求一轮。
-     * @return 最终助手文本内容，若无则 null
-     */
-    @SuppressWarnings("unchecked")
-    private String callAiModelWithMessages(List<Map<String, Object>> messages, boolean enableTools) throws Exception {
-        if (enableTools) {
-            AI_TOOL_TURN.set(new AiToolTurnTracker());
-            try {
-                String out = callAiModelWithMessages(messages, enableTools, 0);
-                return guardAgainstFakeOrderNarration(out);
-            } finally {
-                AI_TOOL_TURN.remove();
-            }
-        }
-        return callAiModelWithMessages(messages, false, 0);
-    }
-
     private static boolean isRCodeOk(Object r) {
         if (!(r instanceof R)) {
             return false;
@@ -6074,548 +6081,10 @@ public class OrderController {
     }
 
     /**
-     * 任一工具失败即停止后续工具调用：
-     * - R 且 code != 0 视为失败
-     * - Map 且包含 error 视为失败
-     */
-    private static boolean isToolExecFailed(Object execResult) {
-        if (execResult == null) {
-            return true;
-        }
-        if (execResult instanceof R) {
-            return !isRCodeOk(execResult);
-        }
-        if (execResult instanceof Map) {
-            Object err = ((Map<?, ?>) execResult).get("error");
-            return err != null && !err.toString().trim().isEmpty();
-        }
-        return false;
-    }
-
-    /** 记录本轮查询类工具成功返回的订单号，供防捏造逻辑信任 */
-    private void recordTrustedQueryOrderNo(String orderNo) {
-        if (orderNo == null) {
-            return;
-        }
-        String n = orderNo.trim();
-        if (n.isEmpty()) {
-            return;
-        }
-        AiToolTurnTracker tr = AI_TOOL_TURN.get();
-        if (tr == null) {
-            return;
-        }
-        if (tr.trustedOrderNosFromQuery == null) {
-            tr.trustedOrderNosFromQuery = new HashSet<>();
-        }
-        tr.trustedOrderNosFromQuery.add(n);
-    }
-
-    private static boolean isOrderNoFromTrustedQuery(AiToolTurnTracker tr, String mentionedNo) {
-        if (mentionedNo == null || tr == null || tr.trustedOrderNosFromQuery == null) {
-            return false;
-        }
-        String m = mentionedNo.trim();
-        for (String t : tr.trustedOrderNosFromQuery) {
-            if (t != null && t.equalsIgnoreCase(m)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /**
-     * 若正文声称下单成功/给出订单号，但本轮未成功执行 create_order 或 add_dishes，或订单号与接口不一致，则拦截捏造。
-     * 若订单号为本轮 query_order / get_order_by_table / order_history 等查询成功返回的，视为合法引用。
-     */
-    private String guardAgainstFakeOrderNarration(String text) {
-        if (text == null || text.trim().isEmpty()) {
-            return text;
-        }
-        AiToolTurnTracker tr = AI_TOOL_TURN.get();
-        if (tr == null) {
-            return text;
-        }
-        boolean claimsPaidOrCreated = text.contains("下单成功") || text.contains("已下单成功") || text.contains("订单已生成");
-        Matcher m = ORDER_NO_MENTION_PATTERN.matcher(text);
-        String mentionedNo = m.find() ? m.group(1).trim() : null;
-
-        if (!claimsPaidOrCreated && mentionedNo == null) {
-            return text;
-        }
-
-        boolean realWriteOk = tr.createOrderOk || tr.addDishesOk;
-        boolean orderNoFromQuery = mentionedNo != null && isOrderNoFromTrustedQuery(tr, mentionedNo);
-
-        if (!realWriteOk) {
-            // 仅复述本轮查询得到的订单号，无「下单成功」类捏造 → 放行
-            if (!claimsPaidOrCreated && orderNoFromQuery) {
-                return text;
-            }
-            if (claimsPaidOrCreated) {
-                log.warn("[AI_GUARD] blocked fake order claim: createOrderOk={}, addDishesOk={}, createInvoked={}",
-                        tr.createOrderOk, tr.addDishesOk, tr.createOrderInvoked);
-                return "【安全提示】智能助手不会在对话里直接下单。请使用文末「加入购物车」按钮，到点餐页确认规格后再结算；不要轻信本段中的下单成功描述。";
-            }
-            if (mentionedNo != null && !orderNoFromQuery) {
-                log.warn("[AI_GUARD] blocked order_no not from write nor query: mentioned={}, createOrderOk={}, addDishesOk={}",
-                        mentionedNo, tr.createOrderOk, tr.addDishesOk);
-                return "【安全提示】智能助手不会在对话里直接下单。请使用文末「加入购物车」按钮，到点餐页确认规格后再结算；不要轻信本段中的订单号。";
-            }
-            return text;
-        }
-
-        if (mentionedNo != null && tr.serverOrderNo != null && !mentionedNo.equalsIgnoreCase(tr.serverOrderNo.trim())) {
-            // 写单成功但文中单号与接口不一致：若与本轮查询结果一致（如先查后写核对），仍放行
-            if (isOrderNoFromTrustedQuery(tr, mentionedNo)) {
-                return text;
-            }
-            log.warn("[AI_GUARD] order_no mismatch: text={}, server={}", mentionedNo, tr.serverOrderNo);
-            return "【安全提示】回复中的订单号与系统本次下单结果不一致。请以系统为准——订单号：" + tr.serverOrderNo
-                    + "。请勿使用文中其它订单号进行支付。";
-        }
-        return text;
-    }
-
-    /**
-     * 火山方舟（豆包）等 OpenAI 兼容 Chat Completions，与阿里云 DashScope 的 input/parameters 结构不同。
-     */
-    private boolean useOpenAiCompatibleChatApi() {
-        if (aiApiUrl == null || aiApiUrl.isEmpty()) {
-            return false;
-        }
-        String u = aiApiUrl.toLowerCase(Locale.ROOT);
-        return u.contains("volces.com") || u.contains("/v3/chat/completions") || u.contains("/chat/completions");
-    }
-
-    /** 解析方舟等返回的 JSON 错误体中的 message，便于直接展示给运维/前端 */
-    @SuppressWarnings("unchecked")
-    private String extractVolcengineOrGenericApiErrorMessage(String body) {
-        if (body == null || body.trim().isEmpty()) {
-            return null;
-        }
-        try {
-            Map<String, Object> root = objectMapper.readValue(body, Map.class);
-            Object err = root.get("error");
-            if (err instanceof Map) {
-                Object msg = ((Map<?, ?>) err).get("message");
-                if (msg != null) {
-                    return msg.toString();
-                }
-            }
-            Object msg2 = root.get("message");
-            if (msg2 != null) {
-                return msg2.toString();
-            }
-        } catch (Exception ignored) {
-            // 非 JSON
-        }
-        return body.length() > 500 ? body.substring(0, 500) + "…" : body;
-    }
-
-    /**
-     * 将方舟/大模型 HTTP 4xx 错误转成面向运维或用户的说明（区分欠费、接入点错误等）。
-     */
-    private String buildUserFacingAiHttpClientError(boolean ark, String apiMsg) {
-        String msg = apiMsg != null ? apiMsg : "";
-        String lower = msg.toLowerCase(Locale.ROOT);
-        if (lower.contains("overdue balance") || lower.contains("insufficient balance")
-                || lower.contains("payment required") || msg.contains("欠费") || msg.contains("余额不足")) {
-            return "【火山引擎账号欠费或余额不足】大模型接口已拒绝请求，请到火山引擎控制台「费用中心」充值或结清欠费后再试。"
-                    + (msg.isEmpty() ? "" : " 接口说明：" + msg);
-        }
-        if (ark && (lower.contains("does not exist") || lower.contains("invalidendpoint")
-                || lower.contains("not have access"))) {
-            return "【方舟配置】请确认：1）ai.model 为推理接入点 ID（ep- 开头），非模型展示名；2）API Key 与接入点同属一账号、同地域。"
-                    + (msg.isEmpty() ? "" : " 接口说明：" + msg);
-        }
-        if (ark) {
-            return "【方舟请求失败】"
-                    + (msg.isEmpty() ? "请检查接入点、API Key、账号权限及网络。" : "接口说明：" + msg);
-        }
-        return "【大模型请求失败】" + (msg.isEmpty() ? "请检查 ai.api 配置。" : msg);
-    }
-
-    private String callAiModelWithMessages(List<Map<String, Object>> messages, boolean enableTools, int recursionDepth) throws Exception {
-        if (recursionDepth > maxAiToolRecursionDepth()) {
-            log.warn("[AI_CALL_DETAIL] recursion depth exceeded: {}", recursionDepth);
-            return "智能点餐处理中断：工具调用轮次过多，请重试。";
-        }
-        boolean ark = useOpenAiCompatibleChatApi();
-        String model = aiModel != null ? aiModel.trim() : "";
-        if (model.isEmpty() && !ark) {
-            model = "qwen-plus";
-        }
-        if (ark && model.isEmpty()) {
-            return "【配置错误】使用火山方舟时，请在 application.yml 配置 ai.model，或设置环境变量 ARK_MODEL，"
-                    + "值为控制台「推理接入点」的完整 ID（一般以 ep- 开头）。不能使用展示名称如 Doubao-pro-4K。";
-        }
-        Map<String, Object> payload = new HashMap<>();
-        if (ark) {
-            payload.put("model", model);
-            payload.put("messages", messages);
-            if (enableTools) {
-                List<Map<String, Object>> tools = filterAiToolsForRecommendAgent(getAiToolDefinitions());
-                payload.put("tools", tools);
-                payload.put("tool_choice", "auto");
-                log.info("[AI_CALL_DETAIL] openAiCompatible=true, toolsCount={}", tools != null ? tools.size() : 0);
-            }
-        } else {
-            payload.put("model", model);
-            Map<String, Object> input = new HashMap<>();
-            input.put("messages", messages);
-            payload.put("input", input);
-            Map<String, Object> parameters = new HashMap<>();
-            // 显式要求按 message 格式返回，避免不同模型默认返回 text 导致解析失败
-            parameters.put("result_format", "message");
-            payload.put("parameters", parameters);
-            if (enableTools) {
-                List<Map<String, Object>> tools = filterAiToolsForRecommendAgent(getAiToolDefinitions());
-                payload.put("tools", tools);
-                payload.put("tool_choice", "auto");
-                log.info("[AI_CALL_DETAIL] toolsEnabled=true, toolsCount={}", tools != null ? tools.size() : 0);
-            }
-        }
-
-        log.info("[AI_CALL_DETAIL] payload model={}, ark={}, enableTools={}, messageCount={}, depth={}",
-                model, ark, enableTools, messages != null ? messages.size() : 0, recursionDepth);
-
-        String json = objectMapper.writeValueAsString(payload);
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.APPLICATION_JSON);
-        if (aiApiKey != null && !aiApiKey.trim().isEmpty()) {
-            headers.set("Authorization", "Bearer " + aiApiKey.trim());
-        }
-        HttpEntity<String> entity = new HttpEntity<>(json, headers);
-        String resp;
-        try {
-            resp = restTemplate.postForObject(aiApiUrl, entity, String.class);
-        } catch (HttpClientErrorException e) {
-            String body = e.getResponseBodyAsString();
-            log.error("[AI_CALL_DETAIL] HTTP {} responseSummary={}",
-                    e.getStatusCode(), SafeLogValue.summarize(body));
-            String apiMsg = extractVolcengineOrGenericApiErrorMessage(body);
-            return buildUserFacingAiHttpClientError(ark, apiMsg != null ? apiMsg : ("HTTP " + e.getStatusCode()));
-        }
-        if (resp == null || resp.trim().isEmpty()) {
-            log.warn("[AI_CALL_DETAIL] empty response");
-            return null;
-        }
-        log.info("[AI_CALL_DETAIL] rawResponseLength={}", resp.length());
-        Map<String, Object> respMap = objectMapper.readValue(resp, Map.class);
-        if (respMap.get("request_id") != null) {
-            log.info("[AI_CALL_DETAIL] request_id={}", respMap.get("request_id"));
-        }
-        if (respMap.get("id") != null) {
-            log.info("[AI_CALL_DETAIL] response id={}", respMap.get("id"));
-        }
-        if (respMap.get("error") != null) {
-            log.warn("event=ai_provider_error");
-        }
-        Object outputObj = respMap.get("output");
-        // 火山方舟 / OpenAI 兼容：choices 在根上，无 output 包裹
-        if (!(outputObj instanceof Map) && respMap.get("choices") instanceof List) {
-            outputObj = respMap;
-        }
-        if (!(outputObj instanceof Map)) {
-            log.warn("[AI_CALL_DETAIL] output is not map, keys={}", respMap.keySet());
-            return null;
-        }
-        Map<?, ?> output = (Map<?, ?>) outputObj;
-        // 兼容 text-generation 默认返回 output.text 的情况
-        Object outputText = output.get("text");
-        if (outputText instanceof String && !((String) outputText).trim().isEmpty()) {
-            log.info("[AI_CALL_DETAIL] hit output.text branch");
-            String text = (String) outputText;
-            String handled = tryHandleToolCallsInText(text, messages, enableTools, recursionDepth);
-            String result = handled != null ? handled : text;
-            return interceptPseudoToolTextBeforeReturn(result, messages, enableTools, recursionDepth, "output.text");
-        }
-        Object choicesObj = output.get("choices");
-        if (!(choicesObj instanceof List) || ((List<?>) choicesObj).isEmpty()) {
-            log.warn("[AI_CALL_DETAIL] choices empty, outputKeys={}", output.keySet());
-            return null;
-        }
-        Object firstChoice = ((List<?>) choicesObj).get(0);
-        if (!(firstChoice instanceof Map)) {
-            return null;
-        }
-        // 兼容 choices[0].text
-        Object choiceText = ((Map<?, ?>) firstChoice).get("text");
-        if (choiceText instanceof String && !((String) choiceText).trim().isEmpty()) {
-            log.info("[AI_CALL_DETAIL] hit choices[0].text branch");
-            String text = (String) choiceText;
-            String handled = tryHandleToolCallsInText(text, messages, enableTools, recursionDepth);
-            String result = handled != null ? handled : text;
-            return interceptPseudoToolTextBeforeReturn(result, messages, enableTools, recursionDepth, "choices[0].text");
-        }
-        Object msgObj = ((Map<?, ?>) firstChoice).get("message");
-        if (!(msgObj instanceof Map)) {
-            log.warn("[AI_CALL_DETAIL] choices[0].message missing");
-            return null;
-        }
-        Map<?, ?> message = (Map<?, ?>) msgObj;
-        Object content = message.get("content");
-        Object toolCallsObj = message.get("tool_calls");
-
-        // 优先使用 message 中的标准 tool_calls 字段
-        List<Map<String, Object>> toolCallsToRun = null;
-        if (toolCallsObj instanceof List && !((List<?>) toolCallsObj).isEmpty()) {
-            toolCallsToRun = (List<Map<String, Object>>) toolCallsObj;
-        } else {
-            // 多模态/部分模型把 tool_calls 写在 content 里（文本或数组），尝试解析后执行并递归，避免把工具调用当正文返回
-            String contentText = aiToolResponseParser.extractTextFromContent(content);
-            toolCallsToRun = aiToolResponseParser.parseToolCallsFromText(contentText);
-            // 兼容 content 为数组且元素为 {text: "{\"tool_calls\": [...]}"}
-            if (toolCallsToRun == null && content instanceof List) {
-                for (Object item : (List<?>) content) {
-                    if (item instanceof Map) {
-                        Object t = ((Map<?, ?>) item).get("text");
-                        if (t != null) {
-                            List<Map<String, Object>> tcParsed = aiToolResponseParser.parseToolCallsFromText(t.toString());
-                            if (tcParsed != null && !tcParsed.isEmpty()) {
-                                toolCallsToRun = tcParsed;
-                                break;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        if (toolCallsToRun != null && !toolCallsToRun.isEmpty()) {
-            // 确保每条 tool_call 都含 function 对象（API 要求），模型有时把 name/arguments 写在顶层
-            List<Map<String, Object>> normalizedToolCalls = aiToolResponseParser.normalizeToolCalls(toolCallsToRun);
-            log.info("[AI_CALL_DETAIL] toolCallsDetected raw={}, normalized={}",
-                    toolCallsToRun.size(), normalizedToolCalls.size());
-
-            List<Map<String, Object>> newMessages = new ArrayList<>(messages);
-            // 必须用带齐 id 的 normalizedToolCalls 回传；部分模型返回的 message 缺 id，方舟会报 missing messages.tool_calls.id
-            Map<String, Object> assistantReplay = new HashMap<>();
-            assistantReplay.put("role", "assistant");
-            assistantReplay.put("content", message.get("content"));
-            assistantReplay.put("tool_calls", normalizedToolCalls);
-            newMessages.add(assistantReplay);
-
-            for (Map<String, Object> tc : normalizedToolCalls) {
-                String id = tc.get("id") != null ? tc.get("id").toString() : null;
-                Object fnObj = tc.get("function");
-                String name = null;
-                Map<String, Object> args = new HashMap<>();
-                if (fnObj instanceof Map) {
-                    Map<?, ?> fn = (Map<?, ?>) fnObj;
-                    if (fn.get("name") != null) {
-                        name = fn.get("name").toString();
-                    }
-                    Object argsObj = fn.get("arguments");
-                    if (argsObj instanceof Map) {
-                        ((Map<?, ?>) argsObj).forEach((k, v) -> args.put(String.valueOf(k), v));
-                    } else if (argsObj instanceof String && !((String) argsObj).trim().isEmpty()) {
-                        try {
-                            Map<?, ?> parsed = objectMapper.readValue((String) argsObj, Map.class);
-                            parsed.forEach((k, v) -> args.put(String.valueOf(k), v));
-                        } catch (Exception ignored) { }
-                    }
-                }
-                log.info("[AI_TOOL] exec name={}, toolCallId={}, argsKeys={}", name, id, args.keySet());
-                Map<String, Object> normalizedArgs = normalizeToolArgs(name, args);
-                Object execResult = executeOneToolCall(name, normalizedArgs);
-                log.info("[AI_TOOL] done name={}, success={}", name, execResult != null);
-                String contentStr = execResult != null ? objectMapper.writeValueAsString(execResult) : "{}";
-                Map<String, Object> toolMsg = new HashMap<>();
-                toolMsg.put("role", "tool");
-                toolMsg.put("content", contentStr);
-                toolMsg.put("tool_call_id", id != null ? id : "");
-                newMessages.add(toolMsg);
-                if (isToolExecFailed(execResult)) {
-                    log.warn("[AI_TOOL] stop-after-failure name={}, toolCallId={}", name, id);
-                    break;
-                }
-            }
-            log.info("event=ai_followup_prepared");
-            return callAiModelWithMessages(newMessages, enableTools, recursionDepth + 1);
-        }
-
-        String finalText = aiToolResponseParser.extractTextFromContent(content);
-        if (finalText != null && !finalText.isEmpty()) {
-            log.info("[AI_CALL_DETAIL] hit final content branch length={}", finalText.length());
-            return interceptPseudoToolTextBeforeReturn(finalText, messages, enableTools, recursionDepth, "message.content");
-        }
-        log.warn("[AI_CALL_DETAIL] no valid content branch matched");
-        return null;
-    }
-
-    /**
-     * 若模型把「正在调用…」「tool_calls: …」等伪工具描述写进正文，则不应原样返回前端：
-     * 先尝试从文本解析 tool_calls 并走执行链；解析失败则注入纠正 system 消息再请求一轮。
-     */
-    private String interceptPseudoToolTextBeforeReturn(String text, List<Map<String, Object>> messages,
-                                                       boolean enableTools, int recursionDepth, String resultSource) throws Exception {
-        if (text == null || text.trim().isEmpty()) {
-            return text;
-        }
-        // 优先：正文或 ```json``` 代码块内嵌的 {"name":"create_order","arguments":{...}} 也走真实工具链
-        if (enableTools && textMayContainEmbeddedToolJson(text)) {
-            String handledEarly = tryHandleToolCallsInText(text, messages, enableTools, recursionDepth);
-            if (handledEarly != null) {
-                return handledEarly;
-            }
-        }
-        if (!enableTools || !looksLikePseudoToolInvocationText(text)) {
-            log.info("event=ai_response_ready");
-            return text;
-        }
-        log.warn("event=ai_pseudo_tool_intercepted");
-        String handled = tryHandleToolCallsInText(text, messages, enableTools, recursionDepth);
-        if (handled != null) {
-            return handled;
-        }
-        if (recursionDepth >= maxAiToolRecursionDepth()) {
-            String fallback = "智能助手输出格式异常（含工具调用描述但未正确执行），请简化需求后重试。";
-            log.warn("[AI_CALL_INTERCEPT] depth limit, returning fallback");
-            log.info("event=ai_fallback_response");
-            return fallback;
-        }
-        List<Map<String, Object>> repairMessages = new ArrayList<>(messages);
-        Map<String, Object> repair = new HashMap<>();
-        repair.put("role", "system");
-        repair.put("content", "【输出纠正】上一条助手回复不符合规范：禁止在用户可见正文中写「正在调用/正在为你生成订单/已调用接口/等待系统返回」等伪进度话术，"
-                + "也不得写「tool_calls: …」或仅描述将调用某接口。若需下单或查数据，请只使用协议层标准 tool_calls；"
-                + "工具执行完成后，用自然语言直接说明真实结果（成功则给相关返回参数，失败则给错误原因）。");
-        repairMessages.add(repair);
-        log.info("[AI_CALL_INTERCEPT] injecting repair system message, nextDepth={}", recursionDepth + 1);
-        return callAiModelWithMessages(repairMessages, enableTools, recursionDepth + 1);
-    }
-
-    private boolean looksLikePseudoToolInvocationText(String text) {
-        if (text == null || text.isEmpty()) {
-            return false;
-        }
-        if (text.contains("正在调用")) {
-            return true;
-        }
-        // 伪进度：未真正走 tool_calls 却描写「正在生成订单 / 等待返回 / 已调接口」
-        if (text.contains("等待系统返回") || text.contains("等待接口返回")) {
-            return true;
-        }
-        if (text.contains("已调用") && (text.contains("接口") || text.contains("下单") || text.contains("支付"))) {
-            return true;
-        }
-        if (text.contains("正在为你") && (text.contains("生成订单") || text.contains("提交订单") || text.contains("处理中")
-                || text.contains("校验") || text.contains("刷新"))) {
-            return true;
-        }
-        if (text.contains("调用下单") || text.contains("调用支付") || text.contains("调用接口")) {
-            return true;
-        }
-        String lower = text.toLowerCase();
-        if (lower.contains("tool_calls")) {
-            return true;
-        }
-        // 自然语言里写「调用 get_table_status 工具」类描述
-        if (text.contains("调用") && text.contains("工具")
-                && (text.contains("get_") || text.contains("list_dishes") || text.contains("create_order")
-                || text.contains("table_scan") || text.contains("generateOrderNo"))) {
-            return true;
-        }
-        return false;
-    }
-
-    /** 正文中是否可能含有可执行的「单工具 JSON」（含 Markdown 代码块） */
-    private boolean textMayContainEmbeddedToolJson(String text) {
-        if (text == null || text.isEmpty()) {
-            return false;
-        }
-        if (text.contains("```")) {
-            return true;
-        }
-        String t = text.trim();
-        // 模型常把 tool 列表整段输出为 JSON 数组，如 [{"name":"get_order_by_table","arguments":{...}}]
-        if (t.startsWith("[") && t.contains("\"name\"") && t.contains("\"arguments\"")) {
-            return true;
-        }
-        if (t.startsWith("{") && t.contains("\"name\"") && t.contains("\"arguments\"")) {
-            return true;
-        }
-        if (text.contains("\"create_order\"") && text.contains("\"arguments\"")) {
-            return true;
-        }
-        if (text.contains("\"add_dishes\"") && text.contains("\"arguments\"")) {
-            return true;
-        }
-        if (text.contains("\"get_order_by_table\"") && text.contains("\"arguments\"")) {
-            return true;
-        }
-        return looksLikePseudoToolInvocationText(text);
-    }
-
-    @SuppressWarnings("unchecked")
-    private String tryHandleToolCallsInText(String text, List<Map<String, Object>> messages,
-                                            boolean enableTools, int recursionDepth) throws Exception {
-        if (!enableTools || text == null || text.trim().isEmpty()) {
-            return null;
-        }
-        List<Map<String, Object>> parsed = aiToolResponseParser.parseToolCallsFromText(text);
-        if (parsed == null || parsed.isEmpty()) {
-            return null;
-        }
-        List<Map<String, Object>> normalizedToolCalls = aiToolResponseParser.normalizeToolCalls(parsed);
-        if (normalizedToolCalls.isEmpty()) {
-            return null;
-        }
-        log.info("[AI_CALL_DETAIL] toolCallsDetectedFromText raw={}, normalized={}",
-                parsed.size(), normalizedToolCalls.size());
-        List<Map<String, Object>> newMessages = new ArrayList<>(messages);
-        Map<String, Object> assistantMsg = new HashMap<>();
-        assistantMsg.put("role", "assistant");
-        assistantMsg.put("tool_calls", normalizedToolCalls);
-        newMessages.add(assistantMsg);
-        for (Map<String, Object> tc : normalizedToolCalls) {
-            String id = tc.get("id") != null ? tc.get("id").toString() : null;
-            Object fnObj = tc.get("function");
-            String name = null;
-            Map<String, Object> args = new HashMap<>();
-            if (fnObj instanceof Map) {
-                Map<?, ?> fn = (Map<?, ?>) fnObj;
-                if (fn.get("name") != null) {
-                    name = fn.get("name").toString();
-                }
-                Object argsObj = fn.get("arguments");
-                if (argsObj instanceof Map) {
-                    ((Map<?, ?>) argsObj).forEach((k, v) -> args.put(String.valueOf(k), v));
-                } else if (argsObj instanceof String && !((String) argsObj).trim().isEmpty()) {
-                    try {
-                        Map<?, ?> parsedArgs = objectMapper.readValue((String) argsObj, Map.class);
-                        parsedArgs.forEach((k, v) -> args.put(String.valueOf(k), v));
-                    } catch (Exception ignored) { }
-                }
-            }
-            log.info("[AI_TOOL] exec(fromText) name={}, toolCallId={}, argsKeys={}", name, id, args.keySet());
-            Map<String, Object> normalizedArgs = normalizeToolArgs(name, args);
-            Object execResult = executeOneToolCall(name, normalizedArgs);
-            String contentStr = execResult != null ? objectMapper.writeValueAsString(execResult) : "{}";
-            Map<String, Object> toolMsg = new HashMap<>();
-            toolMsg.put("role", "tool");
-            toolMsg.put("content", contentStr);
-            toolMsg.put("tool_call_id", id != null ? id : "");
-            newMessages.add(toolMsg);
-            if (isToolExecFailed(execResult)) {
-                log.warn("[AI_TOOL] stop-after-failure(fromText) name={}, toolCallId={}", name, id);
-                break;
-            }
-        }
-        return callAiModelWithMessages(newMessages, true, recursionDepth + 1);
-    }
-
-    /**
      * 工具参数归一化：兼容模型输出的别名字段，统一为后端标准字段名。
      */
     private Map<String, Object> normalizeToolArgs(String toolName, Map<String, Object> args) {
         Map<String, Object> out = args == null ? new HashMap<>() : new HashMap<>(args);
-        AiSuggestSession session = AI_SUGGEST_SESSION.get();
-        if (session != null && StringUtils.hasText(session.openid) && out.get("openid") == null) {
-            out.put("openid", session.openid);
-        }
         if (toolName == null) {
             return out;
         }
@@ -6650,35 +6119,7 @@ public class OrderController {
         if ("create_order".equals(toolName) || "add_dishes".equals(toolName)) {
             normalizeCreateOrderAddDishesArgs(out);
         }
-        if ("create_order".equals(toolName)) {
-            mergeAiSuggestSessionDefaults(out);
-        }
         return out;
-    }
-
-    /** 自然语言点餐请求体中的 openid、桌号写入 create_order，避免模型漏传 */
-    private void mergeAiSuggestSessionDefaults(Map<String, Object> out) {
-        AiSuggestSession s = AI_SUGGEST_SESSION.get();
-        if (s == null) {
-            return;
-        }
-        Object openidObj = out.get("openid");
-        if (openidObj == null || !StringUtils.hasText(openidObj.toString().trim())) {
-            if (StringUtils.hasText(s.openid)) {
-                out.put("openid", s.openid.trim());
-            }
-        }
-        Object tn = out.get("table_number");
-        String tns = tn == null ? "" : tn.toString().trim();
-        if (!StringUtils.hasText(tns) && StringUtils.hasText(s.tableNumber)) {
-            out.put("table_number", s.tableNumber.trim());
-        }
-        Object sid = out.get("shop_id");
-        boolean sidEmpty = sid == null
-                || (sid instanceof String && !StringUtils.hasText(((String) sid).trim()));
-        if (sidEmpty && s.shopId != null) {
-            out.put("shop_id", s.shopId);
-        }
     }
 
     /**
@@ -6867,20 +6308,6 @@ public class OrderController {
                     }
                     return customerProfileService.updateUser(u);
                 }
-                case "get_official_phone_number": {
-                    Map<String, String> p = new HashMap<>();
-                    if (args.get("code") == null || args.get("code").toString().trim().isEmpty()) {
-                        return R.error("code不能为空");
-                    }
-                    p.put("code", args.get("code").toString().trim());
-                    if (args.get("openid") != null) {
-                        p.put("openid", args.get("openid").toString());
-                    }
-                    if (args.get("invite_code") != null) {
-                        p.put("invite_code", args.get("invite_code").toString());
-                    }
-                    return getOfficialPhoneNumber(p);
-                }
                 case "table_verify": {
                     String num = args.get("number") != null ? args.get("number").toString().trim() : null;
                     if (num == null || num.isEmpty()) {
@@ -6926,52 +6353,18 @@ public class OrderController {
                     map.put("allDish", categoryList);
                     return R.ok(map);
                 }
-                case "create_order": {
-                    R co = executeCreateOrder(args);
-                    AiToolTurnTracker tr = AI_TOOL_TURN.get();
-                    if (tr != null) {
-                        tr.createOrderInvoked = true;
-                        if (isRCodeOk(co)) {
-                            tr.createOrderOk = true;
-                            Object ono = co.get("order_no");
-                            if (ono != null) {
-                                tr.serverOrderNo = ono.toString().trim();
-                            }
-                        }
-                    }
-                    return co;
-                }
+                case "create_order":
+                    return executeCreateOrder(args);
                 case "cancel_order":
                     return executeCancelOrder(args);
-                case "query_order": {
-                    R qr = executeQueryOrder(args);
-                    if (AI_TOOL_TURN.get() != null && isRCodeOk(qr)) {
-                        Object ord = qr.get("order");
-                        if (ord instanceof Order) {
-                            String ono = ((Order) ord).getOrder_no();
-                            if (StringUtils.hasText(ono)) {
-                                recordTrustedQueryOrderNo(ono);
-                            }
-                        }
-                    }
-                    return qr;
-                }
-                
+                case "query_order":
+                    return executeQueryOrder(args);
                 case "add_dishes": {
                     OrderDTO dto = objectMapper.convertValue(args, OrderDTO.class);
                     if (dto == null) {
                         return R.error("add_dishes 参数解析失败");
                     }
-                    R ad = addDishes(dto, null);
-                    AiToolTurnTracker trAd = AI_TOOL_TURN.get();
-                    if (trAd != null && isRCodeOk(ad)) {
-                        trAd.addDishesOk = true;
-                        Object ono = args != null ? args.get("order_no") : null;
-                        if (ono != null && StringUtils.hasText(ono.toString().trim())) {
-                            trAd.serverOrderNo = ono.toString().trim();
-                        }
-                    }
-                    return ad;
+                    return addDishes(dto, null);
                 }
                 case "get_order_by_table": {
                     String tableNumber = args.get("table_number") != null ? args.get("table_number").toString().trim() : null;
@@ -6985,38 +6378,13 @@ public class OrderController {
                     try {
                         Integer aiShop = aiToolShopIdOrDefault(args);
                         R gt = getOrderByTableWithShop(tableNumber, transacStatus, aiShop);
-                        gt = requireOwnedOrderInResponse(gt, requiredToolOpenid(args), "menu");
-                        if (AI_TOOL_TURN.get() != null && isRCodeOk(gt)) {
-                            Object menu = gt.get("menu");
-                            if (menu instanceof Order) {
-                                String ono = ((Order) menu).getOrder_no();
-                                if (StringUtils.hasText(ono)) {
-                                    recordTrustedQueryOrderNo(ono);
-                                }
-                            }
-                        }
-                        return gt;
+                        return requireOwnedOrderInResponse(gt, OrderRecordOrigin.actor(OrderRecordOrigin.currentRequest()), "menu");
                     } catch (RuntimeException e) {
                         return R.error(e.getMessage());
                     }
                 }
-                case "order_history": {
-                    R oh = getOrderHistoryByOpenid(args != null ? args : new HashMap<>());
-                    if (AI_TOOL_TURN.get() != null && isRCodeOk(oh)) {
-                        Object orders = oh.get("orders");
-                        if (orders instanceof List) {
-                            for (Object item : (List<?>) orders) {
-                                if (item instanceof Map) {
-                                    Object ono = ((Map<?, ?>) item).get("order_no");
-                                    if (ono != null && StringUtils.hasText(ono.toString().trim())) {
-                                        recordTrustedQueryOrderNo(ono.toString());
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    return oh;
-                }
+                case "order_history":
+                    return getOrderHistoryByOpenid(args != null ? args : new HashMap<>(), OrderRecordOrigin.currentRequest());
                 case "get_table_info": {
                     String tableNumber = args.get("tableNumber") != null ? args.get("tableNumber").toString().trim() : null;
                     if (tableNumber == null || tableNumber.isEmpty()) {
@@ -7024,7 +6392,7 @@ public class OrderController {
                     }
                     try {
                         String openid = requiredToolOpenid(args);
-                        return getTableInfoWithShop(tableNumber, aiToolShopIdOrDefault(args), openid);
+                        return getTableInfoWithShop(tableNumber, aiToolShopIdOrDefault(args), OrderRecordOrigin.actor(OrderRecordOrigin.currentRequest()));
                     } catch (RuntimeException e) {
                         return R.error(e.getMessage());
                     }
@@ -7395,7 +6763,7 @@ public class OrderController {
         } catch (Exception e) {
             log.warn("读取 ai-agent-config.json 失败", e);
         }
-        return "你是「老肥油边王」智能点餐助手。仅处理点餐相关问题，优先使用系统提供的工具，不得编造数据。";
+        return "你是「OpenDine」智能点餐助手。仅处理点餐相关问题，优先使用系统提供的工具，不得编造数据。";
     }
 
     /**
@@ -7404,26 +6772,9 @@ public class OrderController {
     private Map<String, Object> buildAiContextBundle(String openid, boolean includeTools) {
         Map<String, Object> bundle = new HashMap<>();
         bundle.put("ts", System.currentTimeMillis());
-        if (openid != null && !openid.trim().isEmpty()) {
-            String oid = openid.trim();
-            bundle.put("openid", oid);
-            try {
-                User user = userService.getUserByOpenid(oid);
-                if (user != null) {
-                    Map<String, Object> userInfo = new HashMap<>();
-                    userInfo.put("id", user.getId());
-                    userInfo.put("name", user.getName());
-                    userInfo.put("phone", user.getPhone());
-                    userInfo.put("points", user.getPoints());
-                    userInfo.put("user_type", user.getUser_type());
-                    userInfo.put("birthday", user.getBirthday());
-                    userInfo.put("openid", user.getOpenid());
-                    bundle.put("user_info", userInfo);
-                }
-            } catch (Exception e) {
-                log.warn("event=ai_user_context_failed");
-            }
-            bundle.put("user_profile", buildUserProfileForAi(oid));
+        String actor = OrderRecordOrigin.actor(OrderRecordOrigin.currentRequest());
+        if (actor != null && actor.equals(openid)) {
+            bundle.put("user_profile", buildUserProfileForAi(actor));
         }
         List<Map<String, Object>> dishBriefList = new ArrayList<>();
         List<Category> onSaleMenu = getOnSaleMenuForAi();
@@ -7476,34 +6827,6 @@ public class OrderController {
     }
 
     /**
-     * 多轮点餐：提示模型必须承接上文已讨论的菜品/数量/口味等，仅追问真正缺失项。
-     */
-    private static String appendChatSuggestMultiTurnBridge(String userContent, String tableNumber) {
-        if (userContent == null) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder(userContent);
-        sb.append("\n\n【多轮衔接】请结合本对话中此前的用户与助手消息：");
-        sb.append("助手仅做推荐，不代下单；承接上文已讨论的菜名、数量、口味等，用于更新推荐表与文末加入购物车的结构化数据；");
-        sb.append("仅对仍不明确的项追问，不要无视上文、从头索要一整套信息。");
-        if (tableNumber != null && !tableNumber.trim().isEmpty()) {
-            sb.append(" 本条已含桌号，堂食场景下勿再索要桌号。");
-        }
-        return sb.toString();
-    }
-
-    /**
-     * 裁剪多轮对话历史，保留最近 N 轮（一轮=1条user+1条assistant）。
-     */
-    private List<Map<String, Object>> trimAiChatHistory(List<Map<String, Object>> history, int maxRounds) {
-        int maxMessages = Math.max(2, maxRounds * 2);
-        if (history == null || history.size() <= maxMessages) {
-            return history;
-        }
-        return new ArrayList<>(history.subList(history.size() - maxMessages, history.size()));
-    }
-
-    /**
      * AI 工具调用统一执行入口：接收大模型返回的 tool_calls，分发到具体业务。
      */
     @PostMapping("/ai/tools/execute")
@@ -7526,7 +6849,7 @@ public class OrderController {
             }
             Object authenticatedOpenid = request.getAttribute(UserIdentityInterceptor.ATTR_USER_OPENID);
             if (authenticatedOpenid != null) {
-                args.putIfAbsent("openid", authenticatedOpenid.toString());
+                args.put("openid", authenticatedOpenid.toString());
             }
 
             if (name == null || name.isEmpty()) continue;
@@ -7620,8 +6943,9 @@ public class OrderController {
         if (orderNo == null || orderNo.isEmpty()) {
             return R.error("查单需要 order_no");
         }
-        Order order = orderService.getOne(new QueryWrapper<Order>()
-                .eq("order_no", orderNo).eq("openid", requiredToolOpenid(args)));
+        String physical = OrderRecordOrigin.actor(OrderRecordOrigin.currentRequest());
+        if (physical == null || !physical.equals(requiredToolOpenid(args))) return R.error(403, "用户身份无效");
+        Order order = orderService.getOne(OrderRecordOrigin.scoped(physical).eq("order_no", orderNo));
         if (order == null) {
             return R.error("订单不存在");
         }
@@ -7634,17 +6958,160 @@ public class OrderController {
         return R.ok(result);
     }
 
+    /**
+     * 获取当前登录用户在当前门店历史点过的常点菜品列表（供小程序点餐侧栏「推荐」入口使用）。
+     * 严格基于 UserIdentityInterceptor 鉴权后的 openid，仅返回用户本人非取消/非退菜订单中的菜品频次。
+     */
+    @GetMapping("/frequentDishes")
+    public R getFrequentDishes(@RequestParam(name = "shop_id", required = false) Integer shopId,
+                               @RequestParam(name = "shop_code", required = false) String shopCode,
+                               @RequestParam(name = "limit", required = false, defaultValue = "6") Integer limit,
+                               HttpServletRequest request) {
+        String switchVal = com.lanf.config.EnvFileLoader.get("APP_FREQUENT_DISHES_ENABLED");
+        if (!StringUtils.hasText(switchVal)) {
+            switchVal = System.getenv("APP_FREQUENT_DISHES_ENABLED");
+        }
+        if ("false".equalsIgnoreCase(switchVal != null ? switchVal.trim() : "")) {
+            Map<String, Object> disabled = new HashMap<>();
+            disabled.put("list", Collections.emptyList());
+            return R.ok(disabled);
+        }
+        Object actorAttr = request == null ? null : request.getAttribute(UserIdentityInterceptor.ATTR_USER_OPENID);
+        String physical = actorAttr == null ? "" : actorAttr.toString().trim();
+        if (!StringUtils.hasText(physical)) {
+            return R.error(401, "请先登录");
+        }
+        Integer resolvedShopId;
+        try {
+            resolvedShopId = ShopChainSupport.resolveShopChain(request, shopId,
+                    shopCode != null ? shopCode.trim() : null,
+                    shopService::requireActiveShopIdByCode);
+        } catch (RuntimeException e) {
+            return R.error(e.getMessage());
+        }
+        if (resolvedShopId == null) {
+            resolvedShopId = 1;
+        }
+        int safeLimit = limit == null ? 6 : Math.max(1, Math.min(12, limit));
+        List<Order> recentOrders = orderService.list(OrderRecordOrigin.scoped(physical)
+                .eq("shop_id", resolvedShopId)
+                .and(w -> w.isNull("transac_status").or().ne("transac_status", "cancelled"))
+                .orderByDesc("order_time")
+                .last("LIMIT 40"));
+        if (recentOrders == null || recentOrders.isEmpty()) {
+            Map<String, Object> empty = new HashMap<>();
+            empty.put("list", Collections.emptyList());
+            return R.ok(empty);
+        }
+        Map<Integer, Date> orderTimeById = new HashMap<>();
+        List<Integer> orderIds = new ArrayList<>();
+        for (Order o : recentOrders) {
+            if (o != null && o.getId() != null) {
+                orderIds.add(o.getId());
+                orderTimeById.put(o.getId(), o.getOrder_time());
+            }
+        }
+        if (orderIds.isEmpty()) {
+            Map<String, Object> empty = new HashMap<>();
+            empty.put("list", Collections.emptyList());
+            return R.ok(empty);
+        }
+        List<OrderDetail> details = orderDetailService.list(
+                new QueryWrapper<OrderDetail>().in("mId", orderIds));
+        Map<String, Map<String, Object>> aggByKey = new LinkedHashMap<>();
+        Map<String, Set<Integer>> orderSetByKey = new HashMap<>();
+        if (details != null) {
+            for (OrderDetail od : details) {
+                if (od == null || od.getMId() == null) {
+                    continue;
+                }
+                if ("refunded".equalsIgnoreCase(od.getLine_status())) {
+                    continue;
+                }
+                if ("combo_component".equalsIgnoreCase(od.getLine_type())) {
+                    continue;
+                }
+                Integer dishId = od.getDish_id();
+                String dishName = od.getName() != null ? od.getName().trim() : "";
+                if (dishId == null && dishName.isEmpty()) {
+                    continue;
+                }
+                String key = dishId != null ? ("id:" + dishId) : ("name:" + dishName);
+                Set<Integer> seenOrders = orderSetByKey.computeIfAbsent(key, k -> new HashSet<>());
+                seenOrders.add(od.getMId());
+                Date orderTime = orderTimeById.get(od.getMId());
+                Map<String, Object> row = aggByKey.get(key);
+                if (row == null) {
+                    row = new HashMap<>();
+                    row.put("dish_id", dishId);
+                    row.put("dish_name", dishName);
+                    row.put("order_count", seenOrders.size());
+                    row.put("last_order_time", orderTime);
+                    aggByKey.put(key, row);
+                } else {
+                    row.put("order_count", seenOrders.size());
+                    if (dishId != null && row.get("dish_id") == null) {
+                        row.put("dish_id", dishId);
+                    }
+                    if (!dishName.isEmpty() && (!StringUtils.hasText(String.valueOf(row.get("dish_name"))))) {
+                        row.put("dish_name", dishName);
+                    }
+                    Date prev = (Date) row.get("last_order_time");
+                    if (orderTime != null && (prev == null || orderTime.after(prev))) {
+                        row.put("last_order_time", orderTime);
+                    }
+                }
+            }
+        }
+        List<Map<String, Object>> ranked = new ArrayList<>(aggByKey.values());
+        ranked.sort((a, b) -> {
+            int ca = ((Number) a.getOrDefault("order_count", 0)).intValue();
+            int cb = ((Number) b.getOrDefault("order_count", 0)).intValue();
+            if (cb != ca) {
+                return Integer.compare(cb, ca);
+            }
+            Date ta = (Date) a.get("last_order_time");
+            Date tb = (Date) b.get("last_order_time");
+            long la = ta != null ? ta.getTime() : 0L;
+            long lb = tb != null ? tb.getTime() : 0L;
+            return Long.compare(lb, la);
+        });
+        if (ranked.size() > safeLimit) {
+            ranked = ranked.subList(0, safeLimit);
+        }
+        Map<String, Object> res = new HashMap<>();
+        res.put("list", ranked);
+        return R.ok(res);
+    }
+
     private String authenticatedUserOpenid(HttpServletRequest request) {
         Object identity = request == null ? null : request.getAttribute(UserIdentityInterceptor.ATTR_USER_OPENID);
-        if (identity == null || !StringUtils.hasText(identity.toString())) {
-            throw new IllegalStateException("用户身份缺失");
+        if (identity != null && StringUtils.hasText(identity.toString())) {
+            return identity.toString().trim();
         }
-        return identity.toString().trim();
+        if (request != null) {
+            String fallback = request.getParameter("openid");
+            if (!StringUtils.hasText(fallback)) {
+                fallback = request.getParameter("openId");
+            }
+            if (!StringUtils.hasText(fallback)) {
+                fallback = request.getHeader("X-Openid");
+            }
+            if (!StringUtils.hasText(fallback)) {
+                fallback = request.getHeader("openid");
+            }
+            if (StringUtils.hasText(fallback)) {
+                return fallback.trim();
+            }
+        }
+        return "";
     }
 
     private Map<String, String> bindAuthenticatedOpenid(Map<String, String> params, String authenticatedOpenid) {
         Map<String, String> bound = params == null ? new HashMap<>() : new HashMap<>(params);
-        bound.put("openid", authenticatedOpenid);
+        if (StringUtils.hasText(authenticatedOpenid)) {
+            bound.put("openid", authenticatedOpenid);
+        }
         bound.remove("code");
         bound.remove("wx_code");
         bound.remove("wxCode");
@@ -7666,11 +7133,14 @@ public class OrderController {
         Object value = result.get(orderField);
         if (value instanceof Order) {
             Order o = (Order) value;
-            boolean isOwner = openid != null && openid.equals(o.getOpenid());
-            boolean isTableCompanion = "堂食".equals(o.getDineInOrTakeOut())
-                    && "unsettled".equals(o.getTransac_status());
-            if (!isOwner && !isTableCompanion) {
-                return R.error(403, "无权查看该订单");
+            String physical = openid;
+            boolean currentDining = "堂食".equals(o.getDineInOrTakeOut()) && "unsettled".equals(o.getTransac_status());
+            if (currentDining) {
+                if (!diningAdmission.admitted(o.getId(),physical)) return R.error(403, "请使用本餐次加入码");
+                result.put(orderField,diningAdmission.menu(o,physical));
+            }
+            if (!currentDining && (physical == null || orderService.count(OrderRecordOrigin.scoped(physical).eq("id",o.getId())) == 0)) {
+                return R.error(404, "未找到相关订单");
             }
             return result;
         }
@@ -7681,12 +7151,9 @@ public class OrderController {
 
     /**
      * 获取 AI 推荐使用的已上架菜单（onsale=true），带短期缓存降低查库压力。
-     * 优先使用 AI 会话上下文中的门店；无会话上下文时回退总部菜单。
      */
     private List<Category> getOnSaleMenuForAi() {
-        AiSuggestSession sess = AI_SUGGEST_SESSION.get();
-        Integer sid = sess != null ? sess.shopId : null;
-        return getOnSaleMenuForAi(sid);
+        return getOnSaleMenuForAi(null);
     }
 
     /**
@@ -7756,30 +7223,21 @@ public class OrderController {
      */
     private Map<String, Object> buildUserProfileForAi(String openid) {
         Map<String, Object> profile = new HashMap<>();
-        profile.put("openid", openid);
         try {
-            User user = userService.getUserByOpenid(openid);
-            if (user != null) {
-                profile.put("nickname", user.getName() != null ? user.getName() : "");
-                profile.put("points", user.getPoints());
-                profile.put("user_type", user.getUser_type());
-                profile.put("birthday", user.getBirthday());
+            int owner = memberAssets.requireOwner(openid);
+            User member = userService.getById(owner);
+            if (member != null) {
+                profile.put("points", member.getPoints());
+                profile.put("availableCouponCount", CouponService.getAvailableCouponCount(member.getOpenid()));
             }
-        } catch (Exception e) {
-            log.warn("event=ai_profile_failed");
-        }
-        try {
-            int couponCount = CouponService.getAvailableCouponCount(openid);
-            profile.put("availableCouponCount", couponCount);
-        } catch (Exception e) {
-            log.warn("event=ai_coupon_context_failed");
+        } catch (com.lanf.common.ApiException denied) {
+            // Personal food preferences remain available without a membership grant.
         }
         try {
             Calendar cal = Calendar.getInstance();
             cal.add(Calendar.DAY_OF_YEAR, -90);
             Date since90Days = cal.getTime();
-            List<Order> orders = orderService.list(new QueryWrapper<Order>()
-                    .eq("openid", openid)
+            List<Order> orders = orderService.list(OrderRecordOrigin.scoped(openid)
                     .eq("transac_status", "success")
                     .ge("order_time", since90Days)
                     .orderByDesc("order_time")

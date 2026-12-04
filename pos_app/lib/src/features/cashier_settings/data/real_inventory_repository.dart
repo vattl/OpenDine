@@ -30,6 +30,7 @@ class RealInventoryRepository implements InventoryRepository {
 
   @override
   Future<InventoryPurchase> createPurchase({
+    String? commandKey,
     required int supplierId,
     required int warehouseId,
     required List<Map<String, Object?>> items,
@@ -40,6 +41,7 @@ class RealInventoryRepository implements InventoryRepository {
     final response = await client.post(
       settingsInventoryPurchaseSaveEndpoint,
       body: {
+        if (commandKey != null) 'commandKey': commandKey,
         'supplierId': supplierId,
         'warehouseId': warehouseId,
         'items': items,

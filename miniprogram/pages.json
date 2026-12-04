@@ -4,8 +4,9 @@
 			"path": "pages/index/index",
 			"style": {
 				"navigationBarTitleText": "首页",
-				"navigationBarBackgroundColor": "#fefefe",
-				"navigationBarTextStyle": "black",
+				"navigationBarBackgroundColor": "#f6f6f6",
+				"navigationBarTextStyle": "white",
+				"navigationStyle": "custom",
 				"enablePullDownRefresh": true
 			}
 		},
@@ -13,8 +14,9 @@
 			"path": "pages/home-page/page",
 			"style": {
 				"navigationBarTitleText": "",
-				"navigationBarBackgroundColor": "#fff",
+				"navigationBarBackgroundColor": "#ffffff",
 				"navigationBarTextStyle": "black",
+				"navigationStyle": "custom",
 				"enablePullDownRefresh": true
 			}
 		},
@@ -31,8 +33,9 @@
 			"path": "pages/my/my",
 			"style": {
 				"navigationBarTitleText": "我的",
-				"navigationBarBackgroundColor": "#fefefe",
+				"navigationBarBackgroundColor": "#e9eaee",
 				"navigationBarTextStyle": "black",
+				"navigationStyle": "custom",
 				"enablePullDownRefresh": true
 			}
 		}
@@ -146,6 +149,15 @@
 					"style": {
 						"navigationBarTitleText": "领券中心",
 						"navigationBarBackgroundColor": "#fefefe",
+						"enablePullDownRefresh": true,
+						"backgroundTextStyle": "dark"
+					}
+				},
+				{
+					"path": "legal-doc/legal-doc",
+					"style": {
+						"navigationBarTitleText": "用户服务协议",
+						"navigationBarBackgroundColor": "#ffffff",
 						"enablePullDownRefresh": false
 					}
 				},
@@ -204,10 +216,10 @@
 		"backgroundTextStyle": "dark"
 	},
 	"tabBar": {
-		"color": "#999",
-		"selectedColor": "#e10606",
-		"backgroundColor": "#fff",
-		"borderStyle": "black",
+		"color": "#999999",
+		"selectedColor": "#1a1a1a",
+		"backgroundColor": "#ffffff",
+		"borderStyle": "white",
 		"list": [
 			{
 				"pagePath": "pages/index/index",

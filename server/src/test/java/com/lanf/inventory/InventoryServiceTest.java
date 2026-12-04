@@ -37,6 +37,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -72,7 +75,15 @@ class InventoryServiceTest {
         batchMapper = mock(InventoryBatchMapper.class);
         materialMapper = mock(MaterialMapper.class);
         objectMapper = new ObjectMapper();
+        when(batchMapper.deductAvailable(anyLong(), anyInt(), anyLong(), anyInt(), any())).thenReturn(1);
+        when(transferMapper.insert(any(InventoryTransfer.class))).thenReturn(1);
+        when(transferMapper.updateById(any(InventoryTransfer.class))).thenReturn(1);
+        when(batchMapper.insert(any(InventoryBatch.class))).thenReturn(1);
 
+        when(purchaseMapper.insert(any())).thenReturn(1);
+        when(purchaseMapper.updateById(any())).thenReturn(1);
+        when(purchaseMapper.credit(anyInt(),anyLong(),anyInt(),any(),any(),anyLong(),anyInt())).thenReturn(1);
+        when(materialMapper.selectById(5)).thenReturn(material(5));
         service = new InventoryService();
         ReflectionTestUtils.setField(service, "supplierMapper", supplierMapper);
         ReflectionTestUtils.setField(service, "warehouseMapper", warehouseMapper);
@@ -136,7 +147,7 @@ class InventoryServiceTest {
         p.setSupplier_id(3L);
         p.setWarehouse_id(4L);
         p.setStatus(status);
-        p.setItems_json("[{\"materialId\":5,\"qty\":10}]");
+        p.setItems_json("[{\"materialId\":5,\"qty\":10,\"unit\":\"kg\"}]");
         // 真实流程：create 时已写入一条 create 审计记录
         p.setAudit_json("[{\"action\":\"create\",\"fromStatus\":null,\"toStatus\":\"PENDING_REVIEW\",\"adminId\":7}]");
         return p;
@@ -147,6 +158,7 @@ class InventoryServiceTest {
         m.setId(id);
         m.setShop_id(SHOP);
         m.setName("原料" + id);
+        m.setUnit("kg");
         return m;
     }
 
@@ -212,8 +224,8 @@ class InventoryServiceTest {
 
     @Test
     void transferAcrossLegalEntityFails409() {
-        when(warehouseMapper.selectById(1L)).thenReturn(warehouse(1L, "总部经营主体"));
-        when(warehouseMapper.selectById(2L)).thenReturn(warehouse(2L, "分店经营主体"));
+        when(warehouseMapper.lockById(1L)).thenReturn(warehouse(1L, "总部经营主体"));
+        when(warehouseMapper.lockById(2L)).thenReturn(warehouse(2L, "分店经营主体"));
 
         Map<String, Object> body = map(
                 "fromWarehouseId", 1L,
@@ -232,8 +244,8 @@ class InventoryServiceTest {
 
     @Test
     void transferSkippingFefoRequiresOverrideReason400_thenPassesWithReason() {
-        when(warehouseMapper.selectById(1L)).thenReturn(warehouse(1L, "同一经营主体"));
-        when(warehouseMapper.selectById(2L)).thenReturn(warehouse(2L, "同一经营主体"));
+        when(warehouseMapper.lockById(1L)).thenReturn(warehouse(1L, "同一经营主体"));
+        when(warehouseMapper.lockById(2L)).thenReturn(warehouse(2L, "同一经营主体"));
         InventoryBatch earliest = batch(11L, 1L, 5, "10", "2026-01-10");
         InventoryBatch selected = batch(12L, 1L, 5, "10", "2026-06-01");
         when(batchMapper.selectList(any())).thenReturn(Arrays.asList(earliest, selected));
@@ -266,16 +278,14 @@ class InventoryServiceTest {
         assertTrue(transferCaptor.getValue().getItems_json().contains("早批次包装破损无法领用"),
                 "覆盖原因应写入调拨明细留痕");
 
-        ArgumentCaptor<InventoryBatch> batchCaptor = ArgumentCaptor.forClass(InventoryBatch.class);
-        verify(batchMapper).updateById(batchCaptor.capture());
-        assertEquals(12L, batchCaptor.getValue().getId().longValue());
-        assertEquals(0, batchCaptor.getValue().getQty().compareTo(new BigDecimal("8")), "源批次应扣减 10-2=8");
+        verify(batchMapper).deductAvailable(eq(12L), eq(SHOP), eq(1L), eq(5), eq(new BigDecimal(2)));
+        assertEquals(0, selected.getQty().compareTo(new BigDecimal("10")), "不得用过期快照覆盖库存");
     }
 
     @Test
     void transferEarliestFefoBatchNeedsNoReason() {
-        when(warehouseMapper.selectById(1L)).thenReturn(warehouse(1L, "同一经营主体"));
-        when(warehouseMapper.selectById(2L)).thenReturn(warehouse(2L, "同一经营主体"));
+        when(warehouseMapper.lockById(1L)).thenReturn(warehouse(1L, "同一经营主体"));
+        when(warehouseMapper.lockById(2L)).thenReturn(warehouse(2L, "同一经营主体"));
         InventoryBatch earliest = batch(11L, 1L, 5, "10", "2026-01-10");
         InventoryBatch later = batch(12L, 1L, 5, "10", "2026-06-01");
         when(batchMapper.selectList(any())).thenReturn(Arrays.asList(later, earliest));
@@ -289,15 +299,15 @@ class InventoryServiceTest {
         Map<String, Object> result = service.createTransfer(SHOP, body, 7);
 
         assertEquals("IN_TRANSIT", result.get("status"));
-        ArgumentCaptor<InventoryBatch> captor = ArgumentCaptor.forClass(InventoryBatch.class);
-        verify(batchMapper).updateById(captor.capture());
-        assertEquals(0, captor.getValue().getQty().compareTo(new BigDecimal("7")));
+        verify(batchMapper).deductAvailable(eq(11L), eq(SHOP), eq(1L), eq(5), eq(new BigDecimal(3)));
     }
 
     // ---------------- 调拨收货 ----------------
 
     @Test
     void receiveTransferCreatesTargetBatchesInheritingExpiry() throws Exception {
+        when(warehouseMapper.lockById(1L)).thenReturn(warehouse(1L, "same"));
+        when(warehouseMapper.lockById(2L)).thenReturn(warehouse(2L, "same"));
         InventoryTransfer transfer = new InventoryTransfer();
         transfer.setId(7L);
         transfer.setShop_id(SHOP);
@@ -305,7 +315,7 @@ class InventoryServiceTest {
         transfer.setTo_warehouse_id(2L);
         transfer.setStatus("IN_TRANSIT");
         transfer.setItems_json("[{\"batchId\":11,\"materialId\":5,\"qty\":2,\"fefoOverrideReason\":null}]");
-        when(transferMapper.selectById(7L)).thenReturn(transfer);
+        when(transferMapper.lockForReceipt(7L, SHOP)).thenReturn(transfer);
 
         InventoryBatch source = batch(11L, 1L, 5, "8", "2026-01-10");
         when(batchMapper.selectById(11L)).thenReturn(source);
@@ -372,7 +382,7 @@ class InventoryServiceTest {
 
         // PENDING_REVIEW -approve→ APPROVED，audit_json 追加审核记录
         InventoryPurchase pending = purchase("PENDING_REVIEW");
-        when(purchaseMapper.selectById(10L)).thenReturn(pending);
+        when(purchaseMapper.lock(SHOP, 10L)).thenReturn(pending);
         Map<String, Object> approved = service.updatePurchase(SHOP, 10L, map("action", "approve"), 7);
         assertEquals("APPROVED", approved.get("status"));
 
@@ -389,20 +399,20 @@ class InventoryServiceTest {
     @Test
     void purchaseInvalidTransitionsRejected400() {
         // PENDING_REVIEW 不允许 receive
-        when(purchaseMapper.selectById(10L)).thenReturn(purchase("PENDING_REVIEW"));
+        when(purchaseMapper.lock(SHOP, 10L)).thenReturn(purchase("PENDING_REVIEW"));
         ApiException receiveOnPending = assertThrows(ApiException.class,
                 () -> service.updatePurchase(SHOP, 10L, map("action", "receive"), 7));
         assertEquals(400, receiveOnPending.getHttpStatus());
         assertEquals("PURCHASE_INVALID_STATUS_TRANSITION", receiveOnPending.getErrorCode());
 
         // APPROVED 不允许重复 approve
-        when(purchaseMapper.selectById(10L)).thenReturn(purchase("APPROVED"));
+        when(purchaseMapper.lock(SHOP, 10L)).thenReturn(purchase("APPROVED"));
         ApiException approveOnApproved = assertThrows(ApiException.class,
                 () -> service.updatePurchase(SHOP, 10L, map("action", "approve"), 7));
         assertEquals("PURCHASE_INVALID_STATUS_TRANSITION", approveOnApproved.getErrorCode());
 
         // RECEIVED 不允许 reject
-        when(purchaseMapper.selectById(10L)).thenReturn(purchase("RECEIVED"));
+        when(purchaseMapper.lock(SHOP, 10L)).thenReturn(purchase("RECEIVED"));
         ApiException rejectOnReceived = assertThrows(ApiException.class,
                 () -> service.updatePurchase(SHOP, 10L, map("action", "reject"), 7));
         assertEquals("PURCHASE_INVALID_STATUS_TRANSITION", rejectOnReceived.getErrorCode());
@@ -414,14 +424,16 @@ class InventoryServiceTest {
     void purchaseRejectAndReceiveLegalPaths() {
         // PENDING_REVIEW -reject→ REJECTED
         InventoryPurchase pending = purchase("PENDING_REVIEW");
-        when(purchaseMapper.selectById(10L)).thenReturn(pending);
+        when(purchaseMapper.lock(SHOP, 10L)).thenReturn(pending);
         Map<String, Object> rejected = service.updatePurchase(SHOP, 10L,
                 map("action", "reject", "reason", "价格异常"), 7);
         assertEquals("REJECTED", rejected.get("status"));
 
         // APPROVED -receive→ RECEIVED
+        when(warehouseMapper.selectById(4L)).thenReturn(warehouse(4L, "主体"));
+        when(supplierMapper.selectById(3L)).thenReturn(supplier("月结"));
         InventoryPurchase approved = purchase("APPROVED");
-        when(purchaseMapper.selectById(11L)).thenReturn(approved);
+        when(purchaseMapper.lock(SHOP, 11L)).thenReturn(approved);
         Map<String, Object> received = service.updatePurchase(SHOP, 11L, map("action", "receive"), 7);
         assertEquals("RECEIVED", received.get("status"));
     }

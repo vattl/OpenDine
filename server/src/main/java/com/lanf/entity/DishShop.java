@@ -35,5 +35,7 @@ public class DishShop {
     private Integer sorting_override;
     /** 门店出餐时长(分钟)；NULL 回退 t_dish.serving_duration_minutes */
     private Integer serving_duration_override;
+    /** 门店推荐标签；NULL 回退 t_dish.recommend_tag，空串表示该门店取消推荐 */
+    private String recommend_tag_override;
     private Date updated_at;
 }

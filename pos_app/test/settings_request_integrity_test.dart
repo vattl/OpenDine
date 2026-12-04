@@ -1,12 +1,12 @@
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/core/api_contract.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/domain/coupon_models.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/domain/cashier_settings.dart';
-import 'package:admin_panel_flutter/src/features/receivable_management/data/receivable_management_repository.dart';
-import 'package:admin_panel_flutter/src/core/http_transport.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/data/real_cashier_settings_repository.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/core/api_contract.dart';
+import 'package:pos_app/src/features/cashier_settings/domain/coupon_models.dart';
+import 'package:pos_app/src/features/cashier_settings/domain/cashier_settings.dart';
+import 'package:pos_app/src/features/receivable_management/data/receivable_management_repository.dart';
+import 'package:pos_app/src/core/http_transport.dart';
+import 'package:pos_app/src/features/cashier_settings/data/real_cashier_settings_repository.dart';
 import 'fake_http_transport.dart';
 
 void main() {

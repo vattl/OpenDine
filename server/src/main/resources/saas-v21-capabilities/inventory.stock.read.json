@@ -1,0 +1,31 @@
+{
+  "actionId": "inventory.stock.read",
+  "version": 1,
+  "description": "查询当前门店原料库存、低库存预警以及可用的供应商ID与仓库ID列表",
+  "risk": "READ",
+  "permission": "inventory:manage",
+  "entitlement": "ai.chat.use",
+  "roles": [
+    "OWNER",
+    "MANAGER"
+  ],
+  "preconditions": [
+    "POS_MAPPED_STORE"
+  ],
+  "executorKey": "merchantReadQueryService",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "keyword": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "lowStockOnly": {
+        "type": "boolean"
+      }
+    },
+    "required": []
+  }
+}

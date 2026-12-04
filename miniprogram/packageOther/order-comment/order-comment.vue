@@ -51,6 +51,11 @@
         <text>没有更多了</text>
       </view>
     </scroll-view>
+    <inline-auth-sheet
+      ref="authSheet"
+      @login-success="loadOrders(true)"
+      @success="loadOrders(true)"
+    />
   </view>
 </template>
 
@@ -128,9 +133,14 @@ export default {
       }
       if (!this.hasMore && !refresh) return;
 
+      const isLogged = app && typeof app.isExplicitlyLoggedIn === "function"
+        ? app.isExplicitlyLoggedIn()
+        : Boolean(app.globalData.isLogin && app.globalData.openid);
       const openid = app.globalData.openid;
-      if (!openid) {
-        wx.showToast({ title: "请先登录", icon: "none" });
+      if (!isLogged || !openid) {
+        this.orders = [];
+        this.commentableOrders = [];
+        this.hasMore = false;
         return;
       }
 

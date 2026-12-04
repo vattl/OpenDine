@@ -133,17 +133,22 @@ public class WebSocketOutboundDispatcher {
 
     /** Returns false when the session is unavailable or has been closed as a slow consumer. */
     public boolean dispatch(WebSocketSession session, TextMessage message) {
-        return dispatchInternal(session, message, null);
+        return dispatchInternal(session, message, null, null);
     }
 
     public boolean dispatchAcknowledged(WebSocketSession session, TextMessage message, String acknowledgementKey) {
         if (acknowledgementKey == null || acknowledgementKey.trim().isEmpty()) {
             return false;
         }
-        return dispatchInternal(session, message, acknowledgementKey);
+        return dispatchInternal(session, message, acknowledgementKey, null);
     }
 
-    private boolean dispatchInternal(WebSocketSession session, TextMessage message, String acknowledgementKey) {
+    public boolean dispatchPrivate(WebSocketSession session, TextMessage message, java.util.function.BooleanSupplier allowed) {
+        return dispatchInternal(session, message, null, java.util.Objects.requireNonNull(allowed));
+    }
+
+    private boolean dispatchInternal(WebSocketSession session, TextMessage message, String acknowledgementKey,
+                                     java.util.function.BooleanSupplier allowed) {
         if (session == null || message == null) {
             return false;
         }
@@ -176,7 +181,7 @@ public class WebSocketOutboundDispatcher {
                     acknowledgement.timeout = watchdog.schedule(
                             () -> removeAndClose(queue, ACK_TIMEOUT), ackTimeoutMs, TimeUnit.MILLISECONDS);
                 }
-                queue.pending.addLast(message);
+                queue.pending.addLast(new QueuedFrame(message, allowed));
                 queue.pendingBytes += bytes;
                 if (metricsService != null) {
                     metricsService.recordWsDispatched(1);
@@ -245,24 +250,29 @@ public class WebSocketOutboundDispatcher {
     }
 
     private void drain(SessionQueue queue) {
-        TextMessage message;
+        QueuedFrame frame;
         synchronized (queue) {
             if (queue.closed || !queue.session.isOpen()) {
                 queue.writerScheduled = false;
                 return;
             }
-            message = queue.pending.pollFirst();
-            if (message == null) {
+            frame = queue.pending.pollFirst();
+            if (frame == null) {
                 queue.writerScheduled = false;
                 return;
             }
-            queue.pendingBytes -= message.getPayloadLength();
+            queue.pendingBytes -= frame.message.getPayloadLength();
         }
         ScheduledFuture<?> timeout = watchdog.schedule(
                 () -> removeAndClose(queue, SEND_TIMEOUT), sendTimeoutMs, TimeUnit.MILLISECONDS);
         CompletionStage<Void> completion;
         try {
-            completion = frameSender.send(queue.session, message);
+            if (frame.allowed != null && !frame.allowed.getAsBoolean()) {
+                timeout.cancel(false);
+                scheduleDrain(queue);
+                return;
+            }
+            completion = frameSender.send(queue.session, frame.message);
         } catch (IOException | RuntimeException ex) {
             timeout.cancel(false);
             log.debug("event=ws_outbound_send_failed session_id={} error_type={}",
@@ -414,9 +424,18 @@ public class WebSocketOutboundDispatcher {
         }
     }
 
+    private static final class QueuedFrame {
+        final TextMessage message;
+        final java.util.function.BooleanSupplier allowed;
+        QueuedFrame(TextMessage message, java.util.function.BooleanSupplier allowed) {
+            this.message = message;
+            this.allowed = allowed;
+        }
+    }
+
     private static final class SessionQueue {
         private final WebSocketSession session;
-        private final ArrayDeque<TextMessage> pending = new ArrayDeque<>();
+        private final ArrayDeque<QueuedFrame> pending = new ArrayDeque<>();
         private final Map<String, PendingAcknowledgement> acknowledgements = new LinkedHashMap<>();
         private int pendingBytes;
         private int acknowledgedBytes;

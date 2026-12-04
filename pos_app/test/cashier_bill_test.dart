@@ -1,16 +1,17 @@
+import 'package:pos_app/src/features/cashier_bills/domain/bill_void_models.dart';
 import 'dart:convert';
 
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/features/auth/data/access_approval_repository.dart';
-import 'package:admin_panel_flutter/src/features/auth/domain/access_approval_models.dart';
-import 'package:admin_panel_flutter/src/features/cashier_bills/data/cashier_bill_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_bills/data/real_cashier_bill_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_bills/domain/cashier_bill.dart';
-import 'package:admin_panel_flutter/src/features/cashier_bills/presentation/cashier_bill_page.dart';
-import 'package:admin_panel_flutter/src/features/cashier_member/data/cashier_member_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_member/domain/cashier_member.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/domain/cashier_settings.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/domain/receipt_preview_models.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/features/auth/data/access_approval_repository.dart';
+import 'package:pos_app/src/features/auth/domain/access_approval_models.dart';
+import 'package:pos_app/src/features/cashier_bills/data/cashier_bill_repository.dart';
+import 'package:pos_app/src/features/cashier_bills/data/real_cashier_bill_repository.dart';
+import 'package:pos_app/src/features/cashier_bills/domain/cashier_bill.dart';
+import 'package:pos_app/src/features/cashier_bills/presentation/cashier_bill_page.dart';
+import 'package:pos_app/src/features/cashier_member/data/cashier_member_repository.dart';
+import 'package:pos_app/src/features/cashier_member/domain/cashier_member.dart';
+import 'package:pos_app/src/features/cashier_settings/domain/cashier_settings.dart';
+import 'package:pos_app/src/features/cashier_settings/domain/receipt_preview_models.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -369,6 +370,35 @@ void main() {
   });
 
   group('RealCashierBillRepository', () {
+    test('uses the selected shop and preserves a valid zero business summary', () async {
+      final transport = FakeHttpTransport({
+        'GET /cashier/report/daily-dashboard': jsonEncode({
+          'code': 0,
+          'data': {
+            'shopId': 7,
+            'businessDay': {
+              'todayRevenue': 0,
+              'todayPaidOrderCount': 0,
+              'totalDiscountAmount': 0,
+            },
+          },
+        }),
+      });
+      final repository = RealCashierBillRepository(AdminApiClient(
+        baseUrl: 'http://api.test',
+        transport: transport,
+        token: 'token',
+        shopId: 7,
+      ));
+
+      final result = await repository.loadSummary();
+
+      expect(result.todayRevenue, 0);
+      expect(result.orderCount, 0);
+      expect(transport.requests.single.headers['X-Shop-Id'], '7');
+      expect(transport.requests.single.uri.queryParameters['scope'], 'shop');
+    });
+
     test(
       'loads today with shop and status through the cashier contract',
       () async {
@@ -590,9 +620,9 @@ void main() {
       });
     });
 
-    test('verifyPassword posts to adminLoginEndpoint', () async {
+    test('verifyPassword posts to the V2 cashier login route', () async {
       final transport = FakeHttpTransport({
-        'POST /adminLogin': jsonEncode({'code': 200, 'msg': 'success'}),
+        'POST /cashier/auth/login': jsonEncode({'code': 200, 'msg': 'success'}),
       });
       final repository = RealCashierBillRepository(
         AdminApiClient(baseUrl: 'http://api.test', transport: transport),
@@ -601,7 +631,7 @@ void main() {
       await repository.verifyPassword(username: 'EMP1001', password: 'pw');
       final request = transport.requests.single;
       expect(request.method, 'POST');
-      expect(request.uri.path, '/adminLogin');
+      expect(request.uri.path, '/cashier/auth/login');
       final body = jsonDecode(request.body!) as Map<String, dynamic>;
       expect(body['workNo'], 'EMP1001');
       expect(body['password'], 'pw');
@@ -795,6 +825,90 @@ void main() {
       expect(find.text('打印厨房票'), findsNothing);
       expect(find.text('删除订单'), findsNothing);
     });
+
+    testWidgets(
+      'PRD-SEC-BILL-01: high-risk buttons (void, toggle test, delete) are strictly hidden without admin:super permission',
+      (tester) async {
+        tester.view.physicalSize = const Size(1920, 1080);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final bill = CashierBill.fromJson({
+          'id': 40,
+          'order_no': 'ORD202607260004',
+          'table_number': '8',
+          'transac_status': 'settled',
+          'sett_amount': 92.0,
+          'member_name': '张三',
+        });
+        final repository = _FakeBillRepository([bill]);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: CashierBillPage(
+              repository: repository,
+              approvalRepository: _FakeAccessApprovalRepository(),
+              permissions: const {
+                'cashier:operate',
+                'order:operate',
+                'order:void',
+                'bill:refund',
+                'order:reopen',
+              },
+              isSuperAdmin: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('详情'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('账单详情'), findsOneWidget);
+        expect(find.byKey(const Key('bill-detail-print-receipt-button')), findsOneWidget);
+        expect(find.byKey(const Key('bill-detail-invoice-button')), findsOneWidget);
+        expect(find.byKey(const Key('bill-detail-void-button')), findsNothing);
+        expect(find.byKey(const Key('bill-detail-toggle-test-button')), findsNothing);
+        expect(find.text('删除订单'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'PRD-SEC-BILL-01: high-risk buttons (void, toggle test, delete) are displayed when admin:super permission is granted',
+      (tester) async {
+        tester.view.physicalSize = const Size(1920, 1080);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final bill = CashierBill.fromJson({
+          'id': 40,
+          'order_no': 'ORD202607260004',
+          'table_number': '8',
+          'transac_status': 'settled',
+          'sett_amount': 92.0,
+          'member_name': '张三',
+        });
+        final repository = _FakeBillRepository([bill]);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: CashierBillPage(
+              repository: repository,
+              approvalRepository: _FakeAccessApprovalRepository(),
+              permissions: const {'admin:super'},
+              isSuperAdmin: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('详情'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('账单详情'), findsOneWidget);
+        expect(find.byKey(const Key('bill-detail-void-button')), findsOneWidget);
+        expect(find.byKey(const Key('bill-detail-toggle-test-button')), findsOneWidget);
+        expect(find.text('删除订单'), findsOneWidget);
+      },
+    );
 
     testWidgets(
       'shows 3-column detail view matching 1:1 design and performs actions',
@@ -1918,11 +2032,104 @@ permissions: kBillActionPerms,
       },
     );
 
+    testWidgets(
+      'CashierBillPage wechat sync: invokes syncWechatPayment and shows notice when clicking sync button in bill detail',
+      (tester) async {
+        tester.view.physicalSize = const Size(1920, 1080);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final bill = CashierBill.fromJson({
+          'id': 103,
+          'order_no': 'ORD_SYNC_001',
+          'table_number': 'B01',
+          'transac_status': 'settled',
+          'sett_amount': 99.0,
+          'number_of_diners': 3,
+          'list': [],
+        });
+        final repository = _FakeBillRepository([bill]);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: CashierBillPage(
+              repository: repository,
+              approvalRepository: _FakeAccessApprovalRepository(),
+              permissions: kBillActionPerms,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('详情'));
+        await tester.pumpAndSettle();
+
+        final syncBtn = find.byKey(const Key('bill-detail-sync-wechat-button'));
+        expect(syncBtn, findsOneWidget);
+        await tester.tap(syncBtn);
+        await tester.pumpAndSettle();
+
+        expect(repository.syncedOrders, contains('ORD_SYNC_001'));
+      },
+    );
+
   });
+
+  group('WI-094: Cashier bill test mark and toggle', () {
+    test('CashierBill.copyWith supports isTest toggle', () {
+      final bill = CashierBill.fromJson({
+        'id': 101,
+        'order_no': 'ORD-101',
+        'is_test': 0,
+      });
+
+      expect(bill.isTest, isFalse);
+      final marked = bill.copyWith(isTest: true);
+      expect(marked.isTest, isTrue);
+      expect(marked.id, 101);
+
+      final restored = marked.copyWith(isTest: false);
+      expect(restored.isTest, isFalse);
+    });
+
+    test('RealCashierBillRepository.toggleTestMark calls /admin/test-data/mark-single', () async {
+      final transport = FakeHttpTransport({
+        'POST /admin/test-data/mark-single': jsonEncode({
+          'code': 0,
+          'msg': 'ok',
+          'data': {'isolatedOrderCount': 1},
+        }),
+      });
+
+      final client = AdminApiClient(baseUrl: 'http://test', transport: transport, token: 'token', shopId: 1);
+      final repo = RealCashierBillRepository(client);
+
+      await repo.toggleTestMark(orderId: 999, targetIsTest: true, rollbackMemberAssets: true, remark: '测试备注');
+      expect(transport.requests.length, 1);
+      final req1 = transport.requests.first;
+      expect(req1.method, 'POST');
+      expect(req1.uri.path, '/admin/test-data/mark-single');
+      final body1 = jsonDecode(req1.body!) as Map<String, dynamic>;
+      expect(body1['orderId'], 999);
+      expect(body1['targetIsTest'], 1);
+      expect(body1['rollbackMemberAssets'], isTrue);
+      expect(body1['remark'], '测试备注');
+
+      await repo.toggleTestMark(orderId: 999, targetIsTest: false);
+      expect(transport.requests.length, 2);
+      final req2 = transport.requests[1];
+      final body2 = jsonDecode(req2.body!) as Map<String, dynamic>;
+      expect(body2['targetIsTest'], 0);
+    });
+  });
+
 }
 
 class _FakeBillRepository implements CashierBillRepository {
   _FakeBillRepository(this.bills);
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 
   final List<CashierBill> bills;
   final List<CashierBill> deletedBills = [];
@@ -2016,6 +2223,7 @@ class _FakeBillRepository implements CashierBillRepository {
   Future<void> unCheckout({
     required String orderNo,
     required String reason,
+    bool offlineRefundConfirmed = false,
     String? approvalToken,
   }) async {
     unCheckedOutOrders.add(orderNo);
@@ -2151,6 +2359,32 @@ class _FakeBillRepository implements CashierBillRepository {
       events: const [],
     );
   }
+
+  final List<String> syncedOrders = [];
+
+  @override
+  Future<Map<String, dynamic>> syncWechatPayment(String orderNo) async {
+    syncedOrders.add(orderNo);
+    return const {'code': 0, 'msg': '微信对账核验成功'};
+  @override
+  Future<BillVoidPreviewResult> previewVoidOrder({required String orderNo}) async =>
+      BillVoidPreviewResult(orderNo: orderNo);
+
+  @override
+  Future<BillVoidSubmitResult> submitVoidOrder({
+    required String orderNo,
+    required String reason,
+    String? stockAction,
+    bool offlineRefundConfirmed = false,
+    String? approvalToken,
+  }) async =>
+      BillVoidSubmitResult(voidNo: 'VOID-TEST', orderNo: orderNo, status: 'COMPLETED', message: '作废成功');
+
+  @override
+  Future<BillVoidDetailResult> getVoidDetail({required String voidNo}) async =>
+      BillVoidDetailResult(voidNo: voidNo, orderNo: '', status: 'COMPLETED');
+  }
+
 }
 
 class _FakeMemberRepository implements CashierMemberRepository {
@@ -2158,6 +2392,9 @@ class _FakeMemberRepository implements CashierMemberRepository {
     this.profiles = const {},
     this.consumption = const {},
   });
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 
   final Map<String, CashierMemberProfile> profiles;
   final Map<String, List<MemberConsumptionRecord>> consumption;
@@ -2192,6 +2429,10 @@ class _FakeMemberRepository implements CashierMemberRepository {
     required String phone,
     required double amount,
     required double giftAmount,
+    String paymentMethod = 'CASH',
+    String? idempotencyKey,
+    String? remark,
+    String? approvalToken,
   }) async {
     return const MemberRechargeResult(newBalance: 0);
   }

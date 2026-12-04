@@ -28,19 +28,68 @@ import java.util.Map;
 @RequestMapping("/coupon")
 @RequiredArgsConstructor
 public class CouponController {
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.lanf.security.MemberAssetAccess memberAssets;
     private final ICouponService couponService;
     private final IUserService userService;
     private static final Logger log = LoggerFactory.getLogger(CouponController.class);
 
-    // 获取可领取优惠券列表
+    private String couponOwner(String physical) {
+        int ownerId = memberAssets.requireOwner(physical);
+        User owner = userService.getById(ownerId);
+        if (owner == null || !StringUtils.hasText(owner.getOpenid()))
+            throw new com.lanf.common.ApiException(409, "IDENTITY_STATE_CHANGED", "会员身份已变更");
+        return owner.getOpenid();
+    }
+
+    /**
+     * 公开领券中心只读浏览解析：匿名未传 openid 返回 null；受限原号或未核验手机号时降级为物理 openid 预览，避免公开列表 403。
+     */
+    private String resolvePublicBrowseOwner(String openid, HttpServletRequest request) {
+        if (!StringUtils.hasText(openid)) {
+            return null;
+        }
+        String trimmed = openid.trim();
+        if (request != null && Boolean.TRUE.equals(request.getAttribute(UserIdentityInterceptor.ATTR_ORIGINAL_ONLY))) {
+            return trimmed;
+        }
+        if (memberAssets == null) {
+            return trimmed;
+        }
+        try {
+            return couponOwner(trimmed);
+        } catch (com.lanf.common.ApiException ex) {
+            if (ex.getHttpStatus() == 403 && "MEMBER_ACCESS_REQUIRED".equals(ex.getErrorCode())) {
+                return trimmed;
+            }
+            throw ex;
+        }
+    }
+
+    // 获取领券中心公开可领取优惠券列表（按 center_visible=1、未过期及可选当前门店 X-Shop-Id 过滤；支持未登录匿名浏览）
     @NoAuth
     @PostMapping("/getAvailable")
-    public R<List<CouponDTO>> getAvailableCoupons(@RequestBody Map<String, String> params) {
-        String openid = params.get("openid");
-        if(openid == null || openid.isEmpty() ) {
-            return R.fail("参数不完整");
+    public R<List<CouponDTO>> getAvailableCoupons(@RequestBody(required = false) Map<String, Object> params, HttpServletRequest request) {
+        String openid = params != null && params.get("openid") != null ? params.get("openid").toString().trim() : null;
+        Integer shopId = null;
+        Object bodyShopId = params != null ? params.get("shop_id") : null;
+        if (bodyShopId instanceof Number && ((Number) bodyShopId).intValue() > 0) {
+            shopId = ((Number) bodyShopId).intValue();
+        } else if (bodyShopId != null && StringUtils.hasText(bodyShopId.toString())) {
+            try {
+                int parsed = Integer.parseInt(bodyShopId.toString().trim());
+                if (parsed > 0) shopId = parsed;
+            } catch (NumberFormatException ignored) {
+            }
         }
-        return couponService.getAvailableCoupons(openid);
+        if (shopId == null) {
+            try {
+                shopId = ShopChainSupport.parseHeaderShopId(request);
+            } catch (Exception ignored) {
+                shopId = null;
+            }
+        }
+        return couponService.getAvailableCoupons(resolvePublicBrowseOwner(openid, request), shopId);
     }
 
     /**
@@ -58,8 +107,10 @@ public class CouponController {
             if (shopId == null) {
                 return com.lanf.entity.R.error(2, "请求头X-Shop-Id不能为空");
             }
-            int count = couponService.getAvailableCouponCount(openid.trim(), shopId);
+            int count = couponService.getAvailableCouponCount(couponOwner(openid), shopId);
             return com.lanf.entity.R.ok().put("count", count);
+        } catch (com.lanf.common.ApiException denied) {
+            throw denied;
         } catch (Exception e) {
             return com.lanf.entity.R.error(2, e.getMessage() != null ? e.getMessage() : "门店信息异常");
         }
@@ -67,18 +118,20 @@ public class CouponController {
 
     // 领取优惠券
     @NoAuth
+    @org.springframework.transaction.annotation.Transactional
     @PostMapping("/receive")
     public R<Void> receiveCoupon(
             @Valid @RequestBody ReceiveCouponDTO params
     ) {
 
-        return couponService.receiveCoupon(params.getOpenid(), params.getCoupon_id());
+        return couponService.receiveForCustomer(params.getOpenid(), params.getCoupon_id());
     }
 
     /**
      * 通过兑换码领取优惠券（GET）
      */
     @NoAuth
+    @org.springframework.transaction.annotation.Transactional
     @GetMapping("/redeem")
     public R<Map<String, Object>> redeemByCode(@RequestParam(required = false) String openid,
                                                @RequestParam(required = false) String phone,
@@ -89,7 +142,9 @@ public class CouponController {
                 return R.fail("redeem_code不能为空");
             }
             String resolvedOpenid = authenticatedOpenid(request);
-            return couponService.receiveCouponByRedeemCode(resolvedOpenid, redeemCode.trim());
+            return couponService.redeemForCustomer(resolvedOpenid, redeemCode.trim());
+        } catch (com.lanf.common.ApiException denied) {
+            throw denied;
         } catch (Exception e) {
             log.error("兑换码领取失败", e);
             return R.fail("兑换失败：" + (e.getMessage() != null ? e.getMessage() : "系统异常"));
@@ -106,7 +161,7 @@ public class CouponController {
         if(openid == null || openid.isEmpty() || status == null || status.isEmpty()) {
             return R.fail("参数不完整");
         }
-        return couponService.getUserCoupons(openid, status);
+        return couponService.getUserCoupons(couponOwner(openid), status);
     }
 
     // 获取用户当前门店可用优惠券列表（按门店过滤）
@@ -122,7 +177,9 @@ public class CouponController {
             if (shopId == null) {
                 return R.fail("请求头X-Shop-Id不能为空");
             }
-            return couponService.getUserAvailableCoupons(openid.trim(), shopId);
+            return couponService.getUserAvailableCoupons(couponOwner(openid), shopId);
+        } catch (com.lanf.common.ApiException denied) {
+            throw denied;
         } catch (Exception e) {
             return R.fail(e.getMessage() != null ? e.getMessage() : "门店信息异常");
         }
@@ -134,10 +191,11 @@ public class CouponController {
     @NoAuth
     @PostMapping("/validateRule")
     public R<CouponRuleValidateResult> validateRule(@RequestBody CouponRuleValidateRequest req) {
-        return couponService.validateCouponRule(req);
+        return couponService.quoteForCustomer(req);
     }
 
     // 订单使用优惠券
+    @org.springframework.transaction.annotation.Transactional
     @PostMapping("/useCoupon")
     public R<Void> useCoupon(
             @RequestParam String openid,
@@ -182,7 +240,7 @@ public class CouponController {
             }
         }
         return couponService.getCouponTemplateDetail(
-                org.springframework.util.StringUtils.hasText(openid) ? openid.trim() : null,
+                org.springframework.util.StringUtils.hasText(openid) ? couponOwner(openid) : null,
                 templateId,
                 shopId);
     }
@@ -213,13 +271,14 @@ public class CouponController {
         if (userCouponRecordId == null || userCouponRecordId <= 0) {
             return R.paramError("user_coupon_id不能为空");
         }
-        return couponService.getUserCouponDetail(openid.trim(), userCouponRecordId);
+        return couponService.getUserCouponDetail(couponOwner(openid), userCouponRecordId);
     }
 
     /**
      * 兑换码领取（POST，语义同 {@link #redeemByCode}）。
      */
     @NoAuth
+    @org.springframework.transaction.annotation.Transactional
     @PostMapping("/redeemByCode")
     public R<Map<String, Object>> redeemByCodePost(@Valid @RequestBody CouponRedeemPostDTO dto,
                                                     HttpServletRequest request) {
@@ -228,7 +287,9 @@ public class CouponController {
                 return R.fail("redeem_code不能为空");
             }
             String resolvedOpenid = authenticatedOpenid(request);
-            return couponService.receiveCouponByRedeemCode(resolvedOpenid, dto.getRedeem_code().trim());
+            return couponService.redeemForCustomer(resolvedOpenid, dto.getRedeem_code().trim());
+        } catch (com.lanf.common.ApiException denied) {
+            throw denied;
         } catch (Exception e) {
             log.error("兑换码领取失败", e);
             return R.fail("兑换失败：" + (e.getMessage() != null ? e.getMessage() : "系统异常"));
@@ -236,11 +297,11 @@ public class CouponController {
     }
 
     private String authenticatedOpenid(HttpServletRequest request) {
-        Object value = request.getAttribute(UserIdentityInterceptor.ATTR_USER_OPENID);
-        if (value == null || !StringUtils.hasText(value.toString())) {
-            throw new IllegalStateException("用户身份缺失");
+        Object value = request == null ? null : request.getAttribute(UserIdentityInterceptor.ATTR_USER_OPENID);
+        if (value != null && StringUtils.hasText(value.toString())) {
+            return value.toString().trim();
         }
-        return value.toString().trim();
+        throw new IllegalStateException("用户身份尚未验证，请重新登录");
     }
 
     /**
@@ -269,7 +330,7 @@ public class CouponController {
                 shopId = null;
             }
         }
-        return couponService.getUserCouponsPage(openid.trim(), status, shopId, page, pageSize);
+        return couponService.getUserCouponsPage(couponOwner(openid), status, shopId, page, pageSize);
     }
 
     /**
@@ -303,7 +364,7 @@ public class CouponController {
             }
         }
         return couponService.getAvailableCouponsPage(
-                StringUtils.hasText(openid) ? openid.trim() : null,
+                resolvePublicBrowseOwner(openid, request),
                 shopId,
                 page,
                 pageSize);
@@ -313,6 +374,7 @@ public class CouponController {
      * 解除未支付/非成功订单对用户券的占用（清空 {@code t_user_coupon.order_no}）。
      */
     @NoAuth
+    @org.springframework.transaction.annotation.Transactional
     @PostMapping("/unbindFromOrder")
     public R<Void> unbindFromOrder(@RequestBody Map<String, String> body) {
         if (body == null) {

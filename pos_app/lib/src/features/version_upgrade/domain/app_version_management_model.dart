@@ -146,6 +146,8 @@ class AppVersionUploadResult {
     required this.packageType,
     this.platform,
     this.channel,
+    this.relativePath,
+    this.absoluteDownloadUrl,
   });
 
   final String fileName;
@@ -156,6 +158,8 @@ class AppVersionUploadResult {
   final String packageType;
   final String? platform;
   final String? channel;
+  final String? relativePath;
+  final String? absoluteDownloadUrl;
 
   factory AppVersionUploadResult.fromJson(Map<String, dynamic> json) {
     return AppVersionUploadResult(
@@ -167,6 +171,8 @@ class AppVersionUploadResult {
       packageType: json['packageType']?.toString() ?? json['package_type']?.toString() ?? 'full',
       platform: json['platform']?.toString(),
       channel: json['channel']?.toString(),
+      relativePath: json['relativePath']?.toString() ?? json['relative_path']?.toString(),
+      absoluteDownloadUrl: json['absoluteDownloadUrl']?.toString() ?? json['absolute_download_url']?.toString(),
     );
   }
 
@@ -179,5 +185,7 @@ class AppVersionUploadResult {
     'packageType': packageType,
     if (platform != null) 'platform': platform,
     if (channel != null) 'channel': channel,
+    if (relativePath != null) 'relativePath': relativePath,
+    if (absoluteDownloadUrl != null) 'absoluteDownloadUrl': absoluteDownloadUrl,
   };
 }

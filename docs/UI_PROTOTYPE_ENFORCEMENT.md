@@ -1,16 +1,20 @@
 # UI Prototype Enforcement — v4.3
 
+## Complexity-based UI routing
+
+Follow `WORKFLOW_ROUTER_RULES.md`: MINOR + REFINE uses `UI Gate: MINOR` and `UI_MINOR_VERIFICATION.md` with real visual/functional/profile evidence and preserved backend/permissions/business invariants; no prototype-specific artifacts or prototype approval. STRUCTURAL, REFACTOR, REDESIGN or an explicit prototype request requires the complete HTML approval/lock/fidelity/capability/adaptive track below. Unknown/conflicting classification and mandatory-action removal block/escalate. Explicit prototype CLI flags remain strict. The remaining prototype-specific sections apply only to `UI Gate: REQUIRED`.
+
 > An approved HTML mock proves design intent, not backend availability. Every prototype datum/action must also be mapped in `PROTOTYPE_INTERACTION_CONTRACT.md`; missing backend work is surfaced in `BACKEND_COORDINATION_REPORT.md` and blocks production UI acceptance until verified end-to-end.
 
 v4.3 closes the workflow gap where an agent could treat a strategy, implementation plan or native-framework preview as sufficient approval and proceed without a user-reviewed HTML prototype.
 
 ## Core rule
 
-Every UI-impacting change requires an isolated, renderable `.html/.htm` prototype, captured visual evidence and explicit user approval. This applies to REFINE/MINOR as well as REFACTOR/REDESIGN/STRUCTURAL work.
+STRUCTURAL, REFACTOR, REDESIGN and explicit prototype requests require an isolated renderable `.html/.htm` prototype, captured visual evidence and explicit user approval. MINOR refinements use proportional real verification.
 
 ## Two independent decisions
 
-- Prototype requirement is `REQUIRED` whenever UI impact is not `NONE`.
+- Prototype requirement is `REQUIRED` for structural/redesign/explicit requests, `NOT_REQUIRED` for MINOR, and `NOT_APPLICABLE` for NONE.
 - Prototype mode is `HTML`.
 
 Example for a Flutter production target:

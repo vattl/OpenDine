@@ -27,8 +27,13 @@ class ZsqAuthServiceTest {
     void concurrentExpiredTokenCallersShareOneRefresh() throws Exception {
         ZsqRemoteClient remote = mock(ZsqRemoteClient.class);
         when(remote.merchantLogin(any())).thenReturn(token("old"), token("new"));
+        CourierPlatformCredentialRepository repo = mock(CourierPlatformCredentialRepository.class);
+        when(repo.resolveShopZsqCredentials(1)).thenReturn(
+                new CourierPlatformCredentialRepository.ShopZsqCredentials(
+                        1, true, "merchant", "password", "merchant", "password",
+                        "https://zsq.wlhulian.com/api", false));
         ZsqProperties properties = configuredProperties();
-        ZsqAuthService auth = new ZsqAuthService(remote, properties);
+        ZsqAuthService auth = new ZsqAuthService(remote, properties, repo);
         assertEquals("Bearer old", auth.getConfigAuthorization());
 
         CyclicBarrier bothOldRequests = new CyclicBarrier(2);
@@ -51,10 +56,7 @@ class ZsqAuthServiceTest {
     }
 
     private static ZsqProperties configuredProperties() {
-        ZsqProperties properties = new ZsqProperties();
-        properties.setUsername("merchant");
-        properties.setPassword("password");
-        return properties;
+        return new ZsqProperties();
     }
 
     private static ZsqLoginTokenData token(String value) {

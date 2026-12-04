@@ -1,0 +1,47 @@
+{
+  "actionId": "order.recent.read",
+  "version": 1,
+  "description": "查询当前门店指定日期区间的近期有效订单、退款单或大额订单列表",
+  "risk": "READ",
+  "permission": "order:view",
+  "entitlement": "ai.chat.use",
+  "roles": [
+    "OWNER",
+    "MANAGER"
+  ],
+  "preconditions": [
+    "POS_MAPPED_STORE"
+  ],
+  "executorKey": "merchantReadQueryService",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "fromDate": {
+        "type": "string",
+        "format": "date",
+        "minLength": 10,
+        "maxLength": 10
+      },
+      "toDate": {
+        "type": "string",
+        "format": "date",
+        "minLength": 10,
+        "maxLength": 10
+      },
+      "refundOnly": {
+        "type": "boolean"
+      },
+      "minAmountYuan": {
+        "type": "number",
+        "minimum": 0
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 20
+      }
+    },
+    "required": []
+  }
+}

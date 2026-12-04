@@ -10,6 +10,8 @@ import com.lanf.entity.AccessApproval;
 import com.lanf.entity.Admin;
 import com.lanf.mapper.AccessApprovalMapper;
 import com.lanf.mapper.AdminMapper;
+import com.lanf.mapper.OrderMapper;
+import com.lanf.entity.Order;
 import com.lanf.security.SecurityAuditService;
 import com.lanf.service.IAdminPermissionService;
 import com.lanf.service.IAdminShopAccessService;
@@ -46,6 +48,8 @@ public class ApprovalService {
     private AccessApprovalMapper approvalMapper;
     @Autowired
     private AdminMapper adminMapper;
+    @Autowired
+    private OrderMapper orderMapper;
     @Autowired
     private IAdminPermissionService adminPermissionService;
     @Autowired
@@ -184,6 +188,9 @@ public class ApprovalService {
             }
         }
 
+        bizId = canonicalDeleteOrderId(shopId, permission,
+                StringUtil.isEmpty(bizType) ? "ORDER" : bizType, bizId);
+
         // 6. 生成 256 位随机令牌
         String rawToken = generateToken();
         String tokenHash = sha256(rawToken);
@@ -243,6 +250,16 @@ public class ApprovalService {
      */
     @Transactional(rollbackFor = Exception.class)
     public boolean validateAndConsume(String approvalToken, AccessContext ctx) {
+        return consume(approvalToken, ctx, false);
+    }
+
+    /** MCP requires v2 and exact request identity; historical consumers retain compatibility. */
+    @Transactional(rollbackFor = Exception.class)
+    public boolean validateAndConsumeStrict(String approvalToken, AccessContext ctx) {
+        return consume(approvalToken, ctx, true);
+    }
+
+    private boolean consume(String approvalToken, AccessContext ctx, boolean strictMinimum) {
         if (StringUtil.isEmpty(approvalToken) || ctx == null) {
             return false;
         }
@@ -268,6 +285,11 @@ public class ApprovalService {
         }
 
         int bindingVersion = normalizeStoredBindingVersion(approval.getBinding_version());
+        if (strictMinimum && (bindingVersion != STRICT_BINDING_VERSION
+                || StringUtil.isEmpty(ctx.getRequestId())
+                || !ctx.getRequestId().equals(approval.getRequest_id()))) {
+            return false;
+        }
         if (bindingVersion >= STRICT_BINDING_VERSION) {
             if (!strictBindingMatches(approval, ctx)) {
                 return false;
@@ -312,13 +334,18 @@ public class ApprovalService {
         }
 
         // CAS 原子更新状态 APPROVED -> CONSUMED（同时清空短期加密信封）
-        int rows = approvalMapper.update(null, new UpdateWrapper<AccessApproval>()
+        UpdateWrapper<AccessApproval> consumeUw = new UpdateWrapper<AccessApproval>()
                 .set("status", AccessApproval.STATUS_CONSUMED)
                 .set("consumed_at", new Date())
                 .set("token_value", null)
                 .eq("id", approval.getId())
                 .eq("status", AccessApproval.STATUS_APPROVED)
-                .gt("expires_at", new Date()));
+                .gt("expires_at", new Date());
+        if ((approval.getOperator_id() == null || approval.getOperator_id() <= 0)
+                && ctx.getAdminId() != null && ctx.getAdminId() > 0) {
+            consumeUw.set("operator_id", ctx.getAdminId());
+        }
+        int rows = approvalMapper.update(null, consumeUw);
 
         if (rows == 1) {
             log.info("[approval] token successfully consumed: id={}, approvalNo={}, operator={}, authorizer={}",
@@ -328,6 +355,40 @@ public class ApprovalService {
             log.warn("[approval] CAS consume failed for token id={}", approval.getId());
             return false;
         }
+    }
+
+    /**
+     * 查询当前操作员在指定门店/终端的同类敏感操作是否处于二次授权有效窗口内 (WI-157)。
+     *
+     * <p>以服务端落库的 {@code consumed_at} 为唯一权威时钟基准；
+     * 切换操作员、切换门店、切换终端或超过 {@code windowSeconds} 后自动失效。</p>
+     */
+    public AccessApproval findActiveWindowApproval(
+            Integer operatorId,
+            Integer shopId,
+            String permissionCode,
+            String terminalId,
+            int windowSeconds) {
+        if (operatorId == null || operatorId <= 0
+                || shopId == null
+                || StringUtil.isEmpty(permissionCode)
+                || windowSeconds <= 0
+                || approvalMapper == null) {
+            return null;
+        }
+        Date cutoff = new Date(System.currentTimeMillis() - windowSeconds * 1000L);
+        QueryWrapper<AccessApproval> qw = new QueryWrapper<AccessApproval>()
+                .eq("operator_id", operatorId)
+                .eq("shop_id", shopId)
+                .eq("permission_code", permissionCode.trim())
+                .eq("status", AccessApproval.STATUS_CONSUMED)
+                .ge("consumed_at", cutoff)
+                .orderByDesc("consumed_at")
+                .last("LIMIT 1");
+        if (!StringUtil.isEmpty(terminalId)) {
+            qw.eq("terminal_id", terminalId.trim());
+        }
+        return approvalMapper.selectOne(qw);
     }
 
     // ---------------- 扫码授权 (方案 A) ----------------
@@ -384,6 +445,8 @@ public class ApprovalService {
         if (operator == null) {
             throw new ApiException(404, "ACCESS_OPERATOR_NOT_FOUND", "收银操作人不存在");
         }
+
+        bizId = canonicalDeleteOrderId(shopId, permission, bizType, bizId);
 
         String approvalCode = "QAP_" + shopId + "_" + System.currentTimeMillis() + "_" + (1000 + SECURE_RANDOM.nextInt(9000));
         Date expiresAt = new Date(System.currentTimeMillis() + DEFAULT_EXPIRE_SECONDS * 1000L);
@@ -746,6 +809,34 @@ public class ApprovalService {
         if (StringUtil.isEmpty(terminalId)) {
             throw new ApiException(400, "ACCESS_TERMINAL_REQUIRED", "严格绑定授权缺少终端标识");
         }
+    }
+
+    /** 只在签发时解析已知删除动作；消费端仍按唯一规范订单号精确核销。 */
+    private String canonicalDeleteOrderId(Integer shopId, String permission, String bizType, String bizId) {
+        if (!"order:delete".equals(permission) || !"ORDER".equalsIgnoreCase(bizType)) {
+            return bizId;
+        }
+        if (shopId == null || shopId <= 0 || StringUtil.isEmpty(bizId)) {
+            throw new ApiException(400, "ACCESS_RESOURCE_REQUIRED", "订单删除审批缺少门店或订单标识");
+        }
+        // 数字形式也可能是真实订单号，必须先在当前门店精确查号。
+        Order order = orderMapper.selectOne(new QueryWrapper<Order>()
+                .eq("shop_id", shopId).eq("order_no", bizId).last("LIMIT 1"));
+        if (order == null && bizId.matches("[0-9]+")) {
+            try {
+                int id = Integer.parseInt(bizId);
+                if (id > 0) {
+                    order = orderMapper.selectOne(new QueryWrapper<Order>()
+                            .eq("shop_id", shopId).eq("id", id).last("LIMIT 1"));
+                }
+            } catch (NumberFormatException ignored) {
+                // 超出主键范围不能降级为无门店限制或模糊查询。
+            }
+        }
+        if (order == null || !shopId.equals(order.getShop_id()) || StringUtil.isEmpty(order.getOrder_no())) {
+            throw new ApiException(404, "ACCESS_ORDER_NOT_FOUND", "当前门店订单不存在或无法用于审批");
+        }
+        return order.getOrder_no();
     }
 
     private boolean strictBindingMatches(AccessApproval approval, AccessContext ctx) {

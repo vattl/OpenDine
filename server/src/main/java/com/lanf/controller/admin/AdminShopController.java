@@ -37,6 +37,8 @@ public class AdminShopController {
     private AdminShopScopeGuard adminShopScopeGuard;
     @Autowired
     private IAdminShopAccessService adminShopAccessService;
+    @Autowired
+    private com.lanf.service.ShopOnboardingService shopOnboardingService;
 
     @Value("${offlineCollectImgsFilePath:/www/wwwroot/upload/offline-collect/}")
     private String offlineCollectImgsFilePath;
@@ -74,6 +76,23 @@ public class AdminShopController {
         q.orderByAsc("id");
         List<Shop> list = shopService.list(q);
         return R.ok().put("list", list);
+    }
+
+    /**
+     * 初始化门店（创建门店主数据、绑定管理员归属、初始化 KDS 权威配置、超时通知配置及默认桌台）。
+     * 用于首次登录后名下尚无门店，或新增门店的一键初始化。
+     */
+    @PostMapping("/init")
+    public R initShop(@RequestBody java.util.Map<String, Object> body) {
+        Integer adminId = currentAdminId();
+        if (adminId == null) {
+            return R.error(401, "未登录或登录已过期");
+        }
+        try {
+            return shopOnboardingService.initShopForAdmin(adminId, body);
+        } catch (IllegalArgumentException e) {
+            return R.error(400, e.getMessage());
+        }
     }
 
     /**

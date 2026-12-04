@@ -13,6 +13,7 @@
     </view>
     <view class="empty-state" v-if="filteredCouponList.length === 0 && !isLoading"><image :src="staticUrl('images/empty_coupon.png')" mode="widthFix" class="empty-img"></image><view class="empty-text">暂无{{ currentFilter === 'usable' ? '可使用' : '不可使用' }}优惠券</view></view>
     <view class="loading-state" v-if="isLoading"><text>加载中...</text></view>
+    <inline-auth-sheet ref="authSheet" @login-success="onForceLoginSuccess" />
   </view>
 </template>
 
@@ -53,6 +54,8 @@ export default {
       detailsOrderLines: [],
       /** confirm/details：本地规则上下文缓存，避免 filteredCouponList 每条券重复读 storage */
       _orderRulesCtxCache: null,
+      showForceLoginSheet: false,
+      _savedOptions: null,
     };
   },
   computed: {
@@ -93,25 +96,18 @@ export default {
     
   },
   onLoad(options) { // 修复：添加options参数
-    if (!app.globalData.isLogin) {
-      wx.showToast({
-        title: "请先登录",
-        icon: "none",
-      });
-      wx.navigateBack();
-      return;
-    }
-
+    this._savedOptions = options || {};
     this._orderRulesCtxCache = null;
     const storedCoupon = wx.getStorageSync("selected_coupon");
     this.selectedCoupon =
       storedCoupon && typeof storedCoupon === "object" ? storedCoupon : null;
     // 接收从确认订单页传入的参数
-    this.fromPage = options.from || '';
+    const opts = this._savedOptions;
+    this.fromPage = opts.from || '';
     // 兼容历史参数 discount，新参数优先使用 orderBaseTotal
-    let orderBaseTotalRaw = options.orderBaseTotal;
+    let orderBaseTotalRaw = opts.orderBaseTotal;
     if (orderBaseTotalRaw == null || orderBaseTotalRaw === '') {
-      orderBaseTotalRaw = options.discount;
+      orderBaseTotalRaw = opts.discount;
     }
     if (orderBaseTotalRaw != null && orderBaseTotalRaw !== '') {
       try {
@@ -124,27 +120,12 @@ export default {
     } else {
       this.orderBaseTotal = 0;
     }
-    if (COUPON_LIST_DEBUG) {
-      console.log("[coupon-debug][list][onLoad] raw-options", {
-        from: options.from,
-        orderBaseTotal: options.orderBaseTotal,
-        discount: options.discount,
-        dineInOrTakeOut: options.dineInOrTakeOut,
-      });
-    }
     try {
-      this.dineInOrTakeOut = options.dineInOrTakeOut
-        ? decodeURIComponent(String(options.dineInOrTakeOut))
+      this.dineInOrTakeOut = opts.dineInOrTakeOut
+        ? decodeURIComponent(String(opts.dineInOrTakeOut))
         : "堂食";
     } catch (e) {
-      this.dineInOrTakeOut = options.dineInOrTakeOut || "堂食";
-    }
-    if (COUPON_LIST_DEBUG) {
-      console.log("[coupon-debug][list][onLoad] parsed-options", {
-        fromPage: this.fromPage,
-        orderBaseTotal: this.orderBaseTotal,
-        dineInOrTakeOut: this.dineInOrTakeOut,
-      });
+      this.dineInOrTakeOut = opts.dineInOrTakeOut || "堂食";
     }
     this.couponid =
       this.selectedCoupon && this.selectedCoupon.id != null
@@ -162,6 +143,15 @@ export default {
         }
       } catch (e) {}
     }
+
+    const isLogged = typeof app.isExplicitlyLoggedIn === "function"
+      ? app.isExplicitlyLoggedIn()
+      : Boolean(app.globalData.isLogin && app.globalData.openid);
+    if (!isLogged) {
+      this.couponList = [];
+      this.isLoading = false;
+      return;
+    }
     this.getCouponList();
   },
   onShow() {
@@ -169,10 +159,23 @@ export default {
     if (this.fromPage === "confirm" || this.fromPage === "details") {
       this._orderRulesCtxCache = null;
     }
+    const isLogged = typeof app.isExplicitlyLoggedIn === "function"
+      ? app.isExplicitlyLoggedIn()
+      : Boolean(app.globalData.isLogin && app.globalData.openid);
+    if (isLogged && this.couponList.length === 0) {
+      this.getCouponList();
+    } else if (!isLogged) {
+      this.couponList = [];
+      this.isLoading = false;
+    }
   },
   onUnload() {},
   methods: {
     staticUrl,
+    onForceLoginSuccess() {
+      this.showForceLoginSheet = false;
+      this.getCouponList();
+    },
 	getCouponDiningTypeText(coupon) {
 	  const raw =
 	    coupon.dineInOrTakeOut ??

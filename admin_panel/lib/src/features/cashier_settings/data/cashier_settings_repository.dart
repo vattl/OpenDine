@@ -2,7 +2,18 @@ import '../domain/subscribe_template.dart';
 import '../domain/cashier_settings.dart';
 import '../domain/printing_template_models.dart';
 import '../domain/receipt_preview_models.dart';
+import '../domain/sensitive_approval_config.dart';
 import '../../auth/domain/access_approval_models.dart';
+
+/// 敏感功能二次授权与时效窗口配置仓库接口 (WI-157)。
+abstract interface class SensitiveApprovalConfigRepository {
+  Future<SensitiveApprovalConfig> loadSensitiveApprovalConfig({int? shopId});
+
+  Future<SensitiveApprovalConfig> saveSensitiveApprovalConfig(
+    SensitiveApprovalConfig config, {
+    int? shopId,
+  });
+}
 
 abstract interface class CashierSettingsRepository {
   Future<CashierSettingsOverview> loadSettingsOverview();

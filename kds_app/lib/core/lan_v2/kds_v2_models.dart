@@ -178,17 +178,21 @@ class KdsV2CommandTarget {
     this.detailId,
     this.detailIds = const [],
     this.fromQueue,
+    this.clientLineUuid,
   });
   final int? orderId;
   final int? detailId;
   final List<int> detailIds;
   final String? fromQueue;
+  final String? clientLineUuid;
 
   Map<String, dynamic> toJson() => {
         if (orderId != null) 'order_id': orderId,
         if (detailId != null) 'detail_id': detailId,
         if (detailIds.isNotEmpty) 'detail_ids': detailIds,
         if (fromQueue != null) 'from_queue': fromQueue,
+        if (clientLineUuid != null && clientLineUuid!.isNotEmpty)
+          'client_line_uuid': clientLineUuid,
       };
 
   factory KdsV2CommandTarget.fromJson(Map<String, dynamic> json) {
@@ -201,11 +205,15 @@ class KdsV2CommandTarget {
         : const <int>[];
     final orderIdVal = json['order_id'];
     final detailIdVal = json['detail_id'];
+    final rawClientLineUuid = json['client_line_uuid']?.toString().trim();
     return KdsV2CommandTarget(
       orderId: orderIdVal != null ? _int(orderIdVal) : null,
       detailId: detailIdVal != null ? _int(detailIdVal) : null,
       detailIds: detailIds,
       fromQueue: json['from_queue']?.toString(),
+      clientLineUuid: (rawClientLineUuid != null && rawClientLineUuid.isNotEmpty)
+          ? rawClientLineUuid
+          : null,
     );
   }
 }

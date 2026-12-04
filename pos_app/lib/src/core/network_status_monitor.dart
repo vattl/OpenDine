@@ -42,10 +42,18 @@ class NetworkStatusMonitor extends ChangeNotifier {
     if (_probing) return;
     _probing = true;
     try {
-      final uri = Uri.parse(baseUrl.trim().replaceFirst(RegExp(r'/$'), ''));
-      await _transport
+      final normalized = baseUrl.trim().replaceFirst(RegExp(r'/$'), '');
+      final uri = Uri.parse('$normalized/kds/v2/offline/mappings');
+      final response = await _transport
           .send(method: 'GET', uri: uri, headers: const {'Accept': '*/*'})
           .timeout(probeTimeout);
+      if (response.statusCode == 502 ||
+          response.statusCode == 503 ||
+          response.statusCode == 504) {
+        _consecutiveFailures++;
+        if (_consecutiveFailures >= failureThreshold) _setOnline(false);
+        return;
+      }
       _consecutiveFailures = 0;
       _setOnline(true);
     } catch (_) {

@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:admin_panel_flutter/src/features/cashier_settings/data/cashier_settings_repository.dart';
 import 'package:admin_panel_flutter/src/features/cashier_settings/domain/cashier_settings.dart';
 import 'package:admin_panel_flutter/src/features/cashier_settings/presentation/cashier_settings_page.dart';
+import 'package:admin_panel_flutter/src/features/cashier_settings/presentation/cashier_management_hub_page.dart';
 import 'package:admin_panel_flutter/src/features/cashier_payment/data/cashier_payment_repository.dart';
 import 'package:admin_panel_flutter/src/features/receivable_management/data/receivable_management_repository.dart';
 import 'package:admin_panel_flutter/src/features/receivable_management/domain/receivable_account_model.dart';
@@ -265,7 +266,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: CashierSettingsPage(
+            body: CashierManagementHubPage(
               repository: fakeSettings,
               paymentRepository: fakePayment,
               storeName: '测试分店',
@@ -277,7 +278,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('settings-tile-挂账管理')), findsNothing);
+      expect(find.byKey(const Key('manage-nav-receivable')), findsNothing);
     });
 
     testWidgets('S02: 拥有 receivable:view 权限时渲染挂账管理入口', (tester) async {
@@ -290,7 +291,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
-            body: CashierSettingsPage(
+            body: CashierManagementHubPage(
               repository: fakeSettings,
               paymentRepository: fakePayment,
               storeName: '测试分店',
@@ -302,7 +303,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.byKey(const Key('settings-tile-挂账管理')), findsOneWidget);
+      expect(find.byKey(const Key('manage-nav-receivable')), findsOneWidget);
     });
 
     testWidgets('S03: 无权限访问 ReceivableManagementPage 弹出 403 屏障', (tester) async {

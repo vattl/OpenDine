@@ -73,9 +73,14 @@ public class ZsqDeliveryService {
         return dispatchOpenOrder(authorization, openOrderId, options, stub);
     }
 
+    public ZsqTakeawayDispatchResult dispatchOpenOrderForShop(Integer shopId, long openOrderId,
+                                                              ZsqDispatchOptionsRequest options) {
+        return authService.executeWithShopAuth(shopId, auth -> dispatchOpenOrder(auth, openOrderId, options));
+    }
+
     public ZsqTakeawayDispatchResult dispatchOpenOrderWithConfig(long openOrderId,
                                                                  ZsqDispatchOptionsRequest options) {
-        return authService.executeWithConfigAuth(auth -> dispatchOpenOrder(auth, openOrderId, options));
+        return dispatchOpenOrderForShop(ZsqAuthService.currentShopIdOrDefault(), openOrderId, options);
     }
 
     private ZsqTakeawayDispatchResult dispatchOpenOrder(String authorization, long openOrderId,
@@ -99,18 +104,23 @@ public class ZsqDeliveryService {
         return result;
     }
 
-    public ZsqTakeawayDispatchResult createTakeawayAndDispatchWithConfig(CreateTakeawayDispatchRequest request) {
+    public ZsqTakeawayDispatchResult createTakeawayAndDispatchForShop(Integer shopId,
+                                                                      CreateTakeawayDispatchRequest request) {
         CreateTakeawayOrderRequest orderReq = request.getOrder();
         ZsqDispatchOptionsRequest options = request.getDispatch() != null
                 ? request.getDispatch() : new ZsqDispatchOptionsRequest();
-        ZsqCreateOrderResult created = authService.executeWithConfigAuth(
-                auth -> orderService.createTakeawayOrder(auth, orderReq));
+        ZsqCreateOrderResult created = authService.executeWithShopAuth(
+                shopId, auth -> orderService.createTakeawayOrder(auth, orderReq));
         try {
-            return authService.executeWithConfigAuth(
-                    auth -> dispatchOpenOrder(auth, created.getId(), options, created));
+            return authService.executeWithShopAuth(
+                    shopId, auth -> dispatchOpenOrder(auth, created.getId(), options, created));
         } catch (ZsqApiException e) {
             throw new ZsqPartialDispatchException(created, e);
         }
+    }
+
+    public ZsqTakeawayDispatchResult createTakeawayAndDispatchWithConfig(CreateTakeawayDispatchRequest request) {
+        return createTakeawayAndDispatchForShop(ZsqAuthService.currentShopIdOrDefault(), request);
     }
 
     /**
@@ -134,8 +144,12 @@ public class ZsqDeliveryService {
         return buildTrackingResponse(detail, timeline, orderLogs);
     }
 
+    public ZsqRiderTrackingResponse getRiderTrackingForShop(Integer shopId, long openOrderId) {
+        return authService.executeWithShopAuth(shopId, auth -> getRiderTracking(auth, openOrderId));
+    }
+
     public ZsqRiderTrackingResponse getRiderTrackingWithConfig(long openOrderId) {
-        return authService.executeWithConfigAuth(auth -> getRiderTracking(auth, openOrderId));
+        return getRiderTrackingForShop(ZsqAuthService.currentShopIdOrDefault(), openOrderId);
     }
 
     private Map<String, Object> buildBillingParam(Map<String, Object> detail, long openOrderId,
@@ -1094,8 +1108,10 @@ public class ZsqDeliveryService {
                 ZsqLiabilityFeeParser.parseFromPromptText(cancelPrompt));
 
         ZsqCancelResult result = new ZsqCancelResult();
-        result.setSuccess(true);
-        result.setMessage("取消成功");
+        boolean confirmed = cancelResp == null || (positiveWhenPresent(cancelResp, "success")
+                && positiveWhenPresent(cancelResp, "accepted"));
+        result.setSuccess(confirmed);
+        result.setMessage(confirmed ? "取消成功" : "平台未确认取消");
         result.setCancelPrompt(cancelPrompt);
         result.setLiabilityFeeYuan(liability);
         result.setRawPrompt(promptWrapper);
@@ -1103,9 +1119,16 @@ public class ZsqDeliveryService {
         return result;
     }
 
+    public ZsqCancelResult cancelTakeawayOrderForShop(Integer shopId, long openOrderId, String parentOrderNo, boolean dispatched) {
+        return authService.executeWithShopAuth(shopId, auth -> cancelTakeawayOrder(auth, openOrderId, parentOrderNo, dispatched));
+    }
+
     public ZsqCancelResult cancelTakeawayOrderWithConfig(long openOrderId, String parentOrderNo, boolean dispatched) {
-        return authService.executeWithConfigAuth(
-                auth -> cancelTakeawayOrder(auth, openOrderId, parentOrderNo, dispatched));
+        return cancelTakeawayOrderForShop(ZsqAuthService.currentShopIdOrDefault(), openOrderId, parentOrderNo, dispatched);
+    }
+
+    private static boolean positiveWhenPresent(Map<String,Object> data, String key) {
+        return !data.containsKey(key) || "true".equalsIgnoreCase(String.valueOf(data.get(key)));
     }
 
     private static String extractCancelPrompt(Map<String, Object> map) {

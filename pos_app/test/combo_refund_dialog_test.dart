@@ -1,5 +1,5 @@
-import 'package:admin_panel_flutter/src/features/pos/domain/pos_models.dart';
-import 'package:admin_panel_flutter/src/features/pos/presentation/refund_dish_dialog.dart';
+import 'package:pos_app/src/features/pos/domain/pos_models.dart';
+import 'package:pos_app/src/features/pos/presentation/refund_dish_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';

@@ -60,7 +60,7 @@ public class AdminJwtLoginService {
         String account = StringUtils.hasText(admin.getWorkNo()) ? admin.getWorkNo().trim() :
                 (StringUtils.hasText(admin.getUserName()) ? admin.getUserName().trim() : null);
         if (StringUtil.isEmpty(account)) {
-            return R.error("工号或用户名不能为空！");
+            return R.error("手机号或员工工号不能为空！");
         }
         if (StringUtil.isEmpty(admin.getPassword())) {
             return R.error("密码不能为空！");
@@ -71,14 +71,14 @@ public class AdminJwtLoginService {
             resultAdmin = adminService.getOne(new QueryWrapper<Admin>().eq("work_no", admin.getWorkNo().trim()));
         }
         if (resultAdmin == null && StringUtils.hasText(admin.getUserName())) {
-            // 兼容通过用户名输入框输入工号或用户名的情形
+            // 兼容通过手机号/用户名输入框输入手机号、工号或历史用户名的情形
             resultAdmin = adminService.getOne(new QueryWrapper<Admin>().eq("work_no", admin.getUserName().trim()));
             if (resultAdmin == null) {
                 resultAdmin = adminService.getOne(new QueryWrapper<Admin>().eq("userName", admin.getUserName().trim()));
             }
         }
         if (resultAdmin == null) {
-            return R.error("用户名或者密码错误！");
+            return R.error("手机号/账号或密码错误！");
         }
 
         // 账号状态检查
@@ -123,6 +123,13 @@ public class AdminJwtLoginService {
         }
         adminService.updateById(resultAdmin);
 
+        return R.ok(buildLoginPayload(resultAdmin));
+    }
+
+    /**
+     * 构造与 {@link #login} 完全一致的 JWT 与会话上下文载荷，供登录及首次注册初始化共用。
+     */
+    public Map<String, Object> buildLoginPayload(Admin resultAdmin) {
         int tokenVersion = resultAdmin.getTokenVersion() == null ? 0 : resultAdmin.getTokenVersion();
         long permVersion = resultAdmin.getPermissionVersion() == null ? 1L : resultAdmin.getPermissionVersion();
 
@@ -186,6 +193,6 @@ public class AdminJwtLoginService {
             log.warn("登录时获取角色列表异常，返回空列表：{}", e.getMessage());
         }
         resultMap.put("roles", roles);
-        return R.ok(resultMap);
+        return resultMap;
     }
 }

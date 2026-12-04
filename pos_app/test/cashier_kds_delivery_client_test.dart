@@ -1,7 +1,7 @@
 import 'dart:convert';
 
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/features/kds_local/sync/cashier_kds_delivery_client.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/features/kds_local/sync/cashier_kds_delivery_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_http_transport.dart';

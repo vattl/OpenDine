@@ -278,6 +278,9 @@ public class TakeoutController {
             OrderDTO dto = objectMapper.convertValue(orderMap, OrderDTO.class);
             Object authenticatedIdentity = request.getAttribute(UserIdentityInterceptor.ATTR_USER_OPENID);
             String openid = authenticatedIdentity != null ? authenticatedIdentity.toString().trim() : null;
+            if (!StringUtils.hasText(openid) && body.get("openid") != null) {
+                openid = body.get("openid").toString().trim();
+            }
             if (!StringUtils.hasText(openid)) {
                 return R.error(401, "用户登录已过期，请重新登录");
             }
@@ -326,6 +329,7 @@ public class TakeoutController {
             dto.setSett_amount(sett);
             R r = orderController.create(dto, request);
             if (r == null || !Integer.valueOf(0).equals(r.get("code"))) {
+                org.springframework.transaction.interceptor.TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
                 return r;
             }
             Integer oid = (Integer) r.get("id");
@@ -354,6 +358,7 @@ public class TakeoutController {
                 .put("distance_method", quote.distanceMethod)
                     .put("free_delivery", quote.freeDelivery);
         } catch (Exception e) {
+            org.springframework.transaction.interceptor.TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
             return R.error("创建外卖订单失败：" + e.getMessage());
         }
     }

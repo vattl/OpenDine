@@ -187,7 +187,7 @@ void main() {
         'code': 200,
         'data': {'records': [], 'total': 0},
       }),
-      'GET /cashier/shift/current': jsonEncode({'code': 0, 'shift': null}),
+      'GET /admin/shift/current': jsonEncode({'code': 0, 'shift': null}),
       'POST /order/Business': jsonEncode({
         'code': 0,
         'business': false,
@@ -260,7 +260,7 @@ void main() {
           'code': 200,
           'data': {'records': [], 'total': 0},
         }),
-        'GET /cashier/shift/current': jsonEncode({'code': 0, 'shift': null}),
+        'GET /admin/shift/current': jsonEncode({'code': 0, 'shift': null}),
         'POST /order/Business': jsonEncode({
           'code': 0,
           'business': false,
@@ -1037,7 +1037,7 @@ FakeHttpTransport _transport() => FakeHttpTransport({
     'code': 200,
     'data': {'records': [], 'total': 0},
   }),
-  'GET /cashier/shift/current': jsonEncode({'code': 0, 'shift': null}),
+  'GET /admin/shift/current': jsonEncode({'code': 0, 'shift': null}),
   'POST /order/Business': jsonEncode({
     'code': 0,
     'business': true,

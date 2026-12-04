@@ -90,4 +90,6 @@ public class CashMovement {
 
     /** 落账创建时间 */
     private Date created_at;
+    /** 是否为测试数据: 0否, 1是 */
+    private Integer is_test;
 }

@@ -239,24 +239,14 @@ class KdsV2SettingsPage extends ConsumerWidget {
                         title: '配菜流程',
                         subtitle: Text(
                           currentEnabled
-                              ? '新订单先进入待配菜（局域网实时同步）'
-                              : '已关闭，待制作看板自动合并待配菜（局域网实时同步）',
+                              ? '当前开启：新订单先进入待配菜（门店级配置请在管理端修改）'
+                              : '当前关闭：待制作看板自动合并待配菜（门店级配置请在管理端修改）',
                         ),
                         value: currentEnabled,
-                        onChanged: (enabled) async {
-                          try {
-                            await ref
-                                .read(kdsV2BoardProvider.notifier)
-                                .setPrepFlowEnabled(enabled);
-                            ref.invalidate(appPrefsProvider);
-                            if (!context.mounted) return;
-                            _showToast(
-                                context, '配菜流程 → ${enabled ? '开' : '关'}');
-                          } catch (error) {
-                            if (!context.mounted) return;
-                            _showToast(context, '同步待配菜流程失败：$error');
-                          }
-                        },
+                        onChanged: (_) => _showToast(
+                          context,
+                          '配菜流程为门店级配置，请在管理端或收银端修改',
+                        ),
                       );
                     },
                     loading: () => const _LoadingRow(),
@@ -675,7 +665,7 @@ class KdsV2SettingsPage extends ConsumerWidget {
           decoration: const InputDecoration(
             hintText: KdsAppConfig.cloudApiBaseExample,
             hintStyle: TextStyle(color: Colors.white38),
-            helperText: '云端权威服务地址，系统默认主通道 (例如: https://api.yourdomain.com)',
+            helperText: '云端权威服务地址，系统默认主通道 (例如: https://api.opendine.example.com)',
             helperStyle: TextStyle(color: Colors.white54),
           ),
         ),

@@ -7,6 +7,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../../core/admin_api_client.dart';
 import '../../../core/crash_log.dart';
 import '../../../core/api_contract.dart';
+import '../../../core/settlement_day.dart';
 import '../../cashier_shell/presentation/cashier_tokens.dart';
 import 'cashier_settings_shared.dart';
 
@@ -117,9 +118,9 @@ class _CashierSettingsReportPageState extends State<CashierSettingsReportPage> {
 
   Map<String, Object?> get _trendWindow {
     if (!_useAutoWindow) return _windowQuery;
-    final now = DateTime.now();
+    final anchor = ShopSettleTimeRegistry.resolveBusinessAnchorDate();
     return {
-      'startTime': _fmtDate(DateTime(now.year, now.month, now.day - 6)),
+      'startTime': _fmtDate(anchor.subtract(const Duration(days: 6))),
     };
   }
 
@@ -1798,7 +1799,11 @@ class _BusinessDayView extends StatelessWidget {
                         ),
                         SizedBox(
                           width: itemWidth,
-                          child: item('结算截止时间', '04:00', 'settle_time · 门店可配置'),
+                          child: item(
+                            '结算截止时间',
+                            ShopSettleTimeRegistry.instance.currentSettleTime,
+                            'settle_time · 门店可配置',
+                          ),
                         ),
                         SizedBox(
                           width: itemWidth,
@@ -1806,7 +1811,11 @@ class _BusinessDayView extends StatelessWidget {
                         ),
                         SizedBox(
                           width: itemWidth,
-                          child: item('默认窗口', '前日 16:00 ～ 当日 04:00', '默认截止时间 04:00 时的兜底口径'),
+                          child: item(
+                            '当前 24h 窗口',
+                            '当日 ${ShopSettleTimeRegistry.instance.currentSettleTime} ～ 次日 ${ShopSettleTimeRegistry.instance.currentSettleTime}',
+                            '按门店 settle_time 动态切日（左闭右开）',
+                          ),
                         ),
                       ],
                     );

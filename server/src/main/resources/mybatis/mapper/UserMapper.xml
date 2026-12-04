@@ -15,7 +15,7 @@
 
     <!-- 根据openid查询：入参String，无问题 -->
     <select id="selectByOpenid" parameterType="java.lang.String" resultType="com.lanf.entity.User">
-        SELECT * FROM t_user WHERE openid = #{openid}
+        SELECT * FROM t_user WHERE openid = #{openid} AND BINARY openid = BINARY #{openid}
     </select>
 
     <!-- 根据邀请码查询：入参String，无问题 -->
@@ -85,25 +85,52 @@
     </sql>
 
     <!-- 门店会员判定：在当前门店产生过交易订单（下单人/付款人）、充值记录、或持有分店钱包 -->
+    <!-- 性能与体验极速优化（D024/V067）：
+         1. 总店（shopId = 1）：全平台注册会员默认归属总店（拥有总店钱包），直接短路放行，彻底消除对数十万 t_order 的全表扫描！
+         2. 精确搜索（携带 query 或 phone）：外层命中记录极少（通常 1~2 条），走轻量 EXISTS 快速校验，杜绝大表派生表物化！
+         3. 分店分页（shopId > 1 无搜索）：仅查该分店独立范围，严格利用覆盖索引！
+    -->
     <sql id="userShopMemberFilter">
-        <if test="p.shopId != null and (p.allShops == null or p.allShops == false) and p.shopId &gt; 0">
+        <if test="p.shopId != null and (p.allShops == null or p.allShops == false) and p.shopId &gt; 1">
             <choose>
-                <when test="p.shopId == 1">
+                <!-- 场景 A：带搜索条件（query / phone），外层数据量极小，走 EXISTS 快速命中 -->
+                <when test="(p.query != null and p.query != '') or (p.phone != null and p.phone != '')">
                     AND (
-                        u.openid IN (SELECT openid FROM t_order WHERE (shop_id = 1 OR shop_id IS NULL) AND openid IS NOT NULL AND TRIM(openid) &lt;&gt; '')
-                        OR u.openid IN (SELECT pay_openid FROM t_order WHERE (shop_id = 1 OR shop_id IS NULL) AND pay_openid IS NOT NULL AND TRIM(pay_openid) &lt;&gt; '')
-                        OR u.id IN (SELECT user_id FROM t_member_recharge WHERE (shop_id = 1 OR shop_id IS NULL) AND user_id IS NOT NULL)
-                        OR u.openid IN (SELECT openid FROM t_member_recharge WHERE (shop_id = 1 OR shop_id IS NULL) AND openid IS NOT NULL AND TRIM(openid) &lt;&gt; '')
-                        OR u.id IN (SELECT user_id FROM t_shop_member_wallet WHERE shop_id = 1 AND user_id IS NOT NULL)
+                        EXISTS (
+                            SELECT 1 FROM t_shop_member_wallet mw
+                            WHERE mw.shop_id = #{p.shopId} AND mw.user_id = u.id
+                        )
+                        OR EXISTS (
+                            SELECT 1 FROM t_member_recharge mr
+                            WHERE mr.shop_id = #{p.shopId} AND (mr.user_id = u.id OR mr.openid = u.openid)
+                        )
+                        OR EXISTS (
+                            SELECT 1 FROM t_order o
+                            WHERE o.shop_id = #{p.shopId} AND (o.openid = u.openid OR o.pay_openid = u.openid)
+                        )
                     )
                 </when>
+                <!-- 场景 B：分店全量列表分页，走单分店小结果集派生表 Semi-Join -->
                 <otherwise>
-                    AND (
-                        u.openid IN (SELECT openid FROM t_order WHERE shop_id = #{p.shopId} AND openid IS NOT NULL AND TRIM(openid) &lt;&gt; '')
-                        OR u.openid IN (SELECT pay_openid FROM t_order WHERE shop_id = #{p.shopId} AND pay_openid IS NOT NULL AND TRIM(pay_openid) &lt;&gt; '')
-                        OR u.id IN (SELECT user_id FROM t_member_recharge WHERE shop_id = #{p.shopId} AND user_id IS NOT NULL)
-                        OR u.openid IN (SELECT openid FROM t_member_recharge WHERE shop_id = #{p.shopId} AND openid IS NOT NULL AND TRIM(openid) &lt;&gt; '')
-                        OR u.id IN (SELECT user_id FROM t_shop_member_wallet WHERE shop_id = #{p.shopId} AND user_id IS NOT NULL)
+                    AND u.openid IN (
+                        SELECT openid FROM (
+                            SELECT openid FROM t_order
+                            WHERE shop_id = #{p.shopId} AND openid IS NOT NULL AND TRIM(openid) &lt;&gt; ''
+                            UNION
+                            SELECT pay_openid AS openid FROM t_order
+                            WHERE shop_id = #{p.shopId} AND pay_openid IS NOT NULL AND TRIM(pay_openid) &lt;&gt; ''
+                            UNION
+                            SELECT openid FROM t_member_recharge
+                            WHERE shop_id = #{p.shopId} AND openid IS NOT NULL AND TRIM(openid) &lt;&gt; ''
+                            UNION
+                            SELECT u_mr.openid FROM t_member_recharge mr
+                            JOIN t_user u_mr ON mr.user_id = u_mr.id
+                            WHERE mr.shop_id = #{p.shopId} AND u_mr.openid IS NOT NULL AND TRIM(u_mr.openid) &lt;&gt; ''
+                            UNION
+                            SELECT u_mw.openid FROM t_shop_member_wallet mw
+                            JOIN t_user u_mw ON mw.user_id = u_mw.id
+                            WHERE mw.shop_id = #{p.shopId} AND u_mw.openid IS NOT NULL AND TRIM(u_mw.openid) &lt;&gt; ''
+                        ) _shop_members
                     )
                 </otherwise>
             </choose>
@@ -147,10 +174,17 @@
             <if test="p.query != null and p.query != ''">
                 AND (u.name LIKE CONCAT('%', #{p.query}, '%')
                     OR u.phone LIKE CONCAT('%', #{p.query}, '%')
-                    OR u.openid LIKE CONCAT('%', #{p.query}, '%'))
+                    OR u.openid LIKE CONCAT('%', #{p.query}, '%')
+                    OR CAST(u.id AS CHAR) = #{p.query})
             </if>
             <if test="p.phone != null and p.phone != ''">
                 AND u.phone LIKE CONCAT('%', #{p.phone}, '%')
+            </if>
+            <if test="p.hasBalance != null and p.hasBalance == true">
+                AND IFNULL(u.balance, 0) &gt; 0
+            </if>
+            <if test="p.minPoints != null">
+                AND IFNULL(u.points, 0) &gt;= #{p.minPoints}
             </if>
             <if test="p.userType != null">
                 AND u.user_type = #{p.userType}
@@ -239,10 +273,17 @@
             <if test="p.query != null and p.query != ''">
                 AND (u.name LIKE CONCAT('%', #{p.query}, '%')
                     OR u.phone LIKE CONCAT('%', #{p.query}, '%')
-                    OR u.openid LIKE CONCAT('%', #{p.query}, '%'))
+                    OR u.openid LIKE CONCAT('%', #{p.query}, '%')
+                    OR CAST(u.id AS CHAR) = #{p.query})
             </if>
             <if test="p.phone != null and p.phone != ''">
                 AND u.phone LIKE CONCAT('%', #{p.phone}, '%')
+            </if>
+            <if test="p.hasBalance != null and p.hasBalance == true">
+                AND IFNULL(u.balance, 0) &gt; 0
+            </if>
+            <if test="p.minPoints != null">
+                AND IFNULL(u.points, 0) &gt;= #{p.minPoints}
             </if>
             <if test="p.userType != null">
                 AND u.user_type = #{p.userType}
@@ -278,37 +319,109 @@
         <include refid="userListLightWhere"/>
     </select>
 
+    <select id="batchConsumeStatsByOpenids" resultType="java.util.HashMap">
+        SELECT t.user_openid,
+               ROUND(IFNULL(SUM(t.amt), 0), 2) AS consume_amount,
+               MAX(t.pay_time) AS last_consume_time
+        FROM (
+            SELECT o.openid AS user_openid,
+                   o.pay_time,
+                   (IFNULL(o.sett_amount, 0) - IFNULL(o.discount_amount, 0) + IFNULL(o.service_fee, 0)
+                       - IFNULL(o.refund_amount, 0) - IFNULL(o.pay_amount_gift, 0)) AS amt
+            FROM t_order o
+            WHERE o.transac_status = 'success'
+              AND o.openid IN
+              <foreach collection="openids" item="oid" open="(" separator="," close=")">
+                  #{oid}
+              </foreach>
+              <if test="shopId != null and (allShops == null or allShops == false)">
+                  AND o.shop_id = #{shopId}
+              </if>
+            UNION ALL
+            SELECT o.pay_openid AS user_openid,
+                   o.pay_time,
+                   (IFNULL(o.sett_amount, 0) - IFNULL(o.discount_amount, 0) + IFNULL(o.service_fee, 0)
+                       - IFNULL(o.refund_amount, 0) - IFNULL(o.pay_amount_gift, 0)) AS amt
+            FROM t_order o
+            WHERE o.transac_status = 'success'
+              AND o.pay_openid IN
+              <foreach collection="openids" item="oid" open="(" separator="," close=")">
+                  #{oid}
+              </foreach>
+              AND (o.openid IS NULL OR o.openid = '' OR o.openid &lt;&gt; o.pay_openid)
+              <if test="shopId != null and (allShops == null or allShops == false)">
+                  AND o.shop_id = #{shopId}
+              </if>
+        ) t
+        GROUP BY t.user_openid
+    </select>
+
+    <select id="batchInviteCountsByOpenids" resultType="java.util.HashMap">
+        SELECT ir.inviter_openid AS user_openid,
+               COUNT(1) AS invite_count
+        FROM t_invite_record ir
+        WHERE ir.inviter_openid IN
+        <foreach collection="openids" item="oid" open="(" separator="," close=")">
+            #{oid}
+        </foreach>
+          AND ir.invitee_openid IS NOT NULL AND ir.invitee_openid &lt;&gt; ''
+        GROUP BY ir.inviter_openid
+    </select>
+
+    <select id="batchAvailableCouponCountsByOpenids" resultType="java.util.HashMap">
+        SELECT uc.user_openid AS user_openid,
+               COUNT(1) AS coupon_count
+        FROM t_user_coupon uc
+        INNER JOIN t_coupon c ON uc.coupon_id = c.id
+        WHERE uc.user_openid IN
+        <foreach collection="openids" item="oid" open="(" separator="," close=")">
+            #{oid}
+        </foreach>
+          AND uc.status = 0
+          AND (uc.expire_time IS NULL OR uc.expire_time &gt; NOW())
+          AND (c.end_time IS NULL OR c.end_time &gt;= NOW())
+        GROUP BY uc.user_openid
+    </select>
+
     <update id="addBalance">
         UPDATE t_user
-        SET principal_balance = ROUND(IFNULL(principal_balance, 0) + #{amount}, 2),
-            balance = ROUND(IFNULL(principal_balance, 0) + #{amount} + IFNULL(gift_balance, 0), 2)
+        SET balance = ROUND(IFNULL(principal_balance, 0) + #{amount} + IFNULL(gift_balance, 0), 2),
+            principal_balance = ROUND(IFNULL(principal_balance, 0) + #{amount}, 2)
         WHERE id = #{userId}
+          AND merged_into_user_id IS NULL
           AND #{amount} IS NOT NULL
+          AND #{amount} &gt;= 0
     </update>
 
     <update id="addGiftBalance">
         UPDATE t_user
-        SET gift_balance = ROUND(IFNULL(gift_balance, 0) + #{amount}, 2),
-            balance = ROUND(IFNULL(principal_balance, 0) + IFNULL(gift_balance, 0) + #{amount}, 2)
+        SET balance = ROUND(IFNULL(principal_balance, 0) + IFNULL(gift_balance, 0) + #{amount}, 2),
+            gift_balance = ROUND(IFNULL(gift_balance, 0) + #{amount}, 2)
         WHERE id = #{userId}
+          AND merged_into_user_id IS NULL
           AND #{amount} IS NOT NULL
+          AND #{amount} &gt;= 0
     </update>
 
     <update id="addBalanceAndGift">
         UPDATE t_user
-        SET principal_balance = ROUND(IFNULL(principal_balance, 0) + #{principal}, 2),
-            gift_balance = ROUND(IFNULL(gift_balance, 0) + #{gift}, 2),
-            balance = ROUND(IFNULL(principal_balance, 0) + #{principal} + IFNULL(gift_balance, 0) + #{gift}, 2)
+        SET balance = ROUND(IFNULL(principal_balance, 0) + #{principal} + IFNULL(gift_balance, 0) + #{gift}, 2),
+            principal_balance = ROUND(IFNULL(principal_balance, 0) + #{principal}, 2),
+            gift_balance = ROUND(IFNULL(gift_balance, 0) + #{gift}, 2)
         WHERE id = #{userId}
+          AND merged_into_user_id IS NULL
           AND #{principal} IS NOT NULL
           AND #{gift} IS NOT NULL
+          AND #{principal} &gt;= 0
+          AND #{gift} &gt;= 0
     </update>
 
     <update id="subtractBalanceIfEnough">
         UPDATE t_user
-        SET principal_balance = ROUND(IFNULL(principal_balance, 0) - #{amount}, 2),
-            balance = ROUND(IFNULL(principal_balance, 0) - #{amount} + IFNULL(gift_balance, 0), 2)
+        SET balance = ROUND(IFNULL(principal_balance, 0) - #{amount} + IFNULL(gift_balance, 0), 2),
+            principal_balance = ROUND(IFNULL(principal_balance, 0) - #{amount}, 2)
         WHERE id = #{userId}
+          AND merged_into_user_id IS NULL
           AND #{amount} IS NOT NULL
           AND #{amount} &gt;= 0
           AND IFNULL(principal_balance, 0) &gt;= #{amount}
@@ -316,9 +429,10 @@
 
     <update id="subtractGiftBalanceIfEnough">
         UPDATE t_user
-        SET gift_balance = ROUND(IFNULL(gift_balance, 0) - #{amount}, 2),
-            balance = ROUND(IFNULL(principal_balance, 0) + IFNULL(gift_balance, 0) - #{amount}, 2)
+        SET balance = ROUND(IFNULL(principal_balance, 0) + IFNULL(gift_balance, 0) - #{amount}, 2),
+            gift_balance = ROUND(IFNULL(gift_balance, 0) - #{amount}, 2)
         WHERE id = #{userId}
+          AND merged_into_user_id IS NULL
           AND #{amount} IS NOT NULL
           AND #{amount} &gt;= 0
           AND IFNULL(gift_balance, 0) &gt;= #{amount}
@@ -326,10 +440,11 @@
 
     <update id="subtractBalanceSplitIfEnough">
         UPDATE t_user
-        SET principal_balance = ROUND(IFNULL(principal_balance, 0) - #{principal}, 2),
-            gift_balance = ROUND(IFNULL(gift_balance, 0) - #{gift}, 2),
-            balance = ROUND(IFNULL(principal_balance, 0) - #{principal} + IFNULL(gift_balance, 0) - #{gift}, 2)
+        SET balance = ROUND(IFNULL(principal_balance, 0) - #{principal} + IFNULL(gift_balance, 0) - #{gift}, 2),
+            principal_balance = ROUND(IFNULL(principal_balance, 0) - #{principal}, 2),
+            gift_balance = ROUND(IFNULL(gift_balance, 0) - #{gift}, 2)
         WHERE id = #{userId}
+          AND merged_into_user_id IS NULL
           AND #{principal} IS NOT NULL
           AND #{gift} IS NOT NULL
           AND #{principal} &gt;= 0
@@ -345,4 +460,97 @@
         WHERE id = #{userId}
     </update>
 
+    <select id="selectByIdForUpdate" resultType="com.lanf.entity.User">
+        SELECT * FROM t_user WHERE id = #{id} FOR UPDATE
+    </select>
+
+    <select id="selectUsersByIdsForUpdate" resultType="com.lanf.entity.User">
+        SELECT * FROM t_user
+        WHERE id IN
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+        ORDER BY id ASC
+        FOR UPDATE
+    </select>
+
+    <select id="selectByPhoneForUpdate" resultType="com.lanf.entity.User">
+        SELECT * FROM t_user
+        WHERE phone = #{phone}
+        ORDER BY id ASC
+        FOR UPDATE
+    </select>
+
+    <select id="selectByOpenidForUpdate" resultType="com.lanf.entity.User">
+        SELECT * FROM t_user
+        WHERE openid = #{openid} AND BINARY openid = BINARY #{openid}
+        ORDER BY id ASC
+        FOR UPDATE
+    </select>
+
+    <update id="addPoints">
+        UPDATE t_user
+        SET points = IFNULL(points, 0) + #{points}
+        WHERE id = #{userId}
+          AND merged_into_user_id IS NULL
+          AND #{points} IS NOT NULL
+          AND #{points} &gt;= 0
+    </update>
+
+    <update id="subtractPointsIfEnough">
+        UPDATE t_user
+        SET points = IFNULL(points, 0) - #{points}
+        WHERE id = #{userId}
+          AND merged_into_user_id IS NULL
+          AND #{points} IS NOT NULL
+          AND #{points} &gt;= 0
+          AND IFNULL(points, 0) &gt;= #{points}
+    </update>
+
+    <update id="tombstoneMergedSecondaryUser">
+        UPDATE t_user
+        SET balance = 0.00,
+            principal_balance = 0.00,
+            gift_balance = 0.00,
+            points = 0,
+            phone = NULL,
+            merged_into_user_id = #{primaryId},
+            merged_at = #{mergedAt}
+        WHERE id = #{secondaryId}
+          AND merged_into_user_id IS NULL
+          AND #{primaryId} IS NOT NULL
+          AND #{secondaryId} &lt;&gt; #{primaryId}
+    </update>
+
+    <update id="applyMergedAssetsAndIdentityToPrimary">
+        UPDATE t_user
+        SET balance = ROUND(IFNULL(principal_balance, 0) + IFNULL(#{addPrincipal}, 0) + IFNULL(gift_balance, 0) + IFNULL(#{addGift}, 0), 2),
+            principal_balance = ROUND(IFNULL(principal_balance, 0) + IFNULL(#{addPrincipal}, 0), 2),
+            gift_balance = ROUND(IFNULL(gift_balance, 0) + IFNULL(#{addGift}, 0), 2),
+            points = IFNULL(points, 0) + IFNULL(#{addPoints}, 0),
+            phone = CASE
+                WHEN (phone IS NULL OR TRIM(phone) = '') AND #{phone} IS NOT NULL AND TRIM(#{phone}) &lt;&gt; '' THEN TRIM(#{phone})
+                ELSE phone
+            END,
+            openid = CASE
+                WHEN (openid IS NULL OR TRIM(openid) = '') AND #{openid} IS NOT NULL AND TRIM(#{openid}) &lt;&gt; '' THEN TRIM(#{openid})
+                ELSE openid
+            END
+        WHERE id = #{primaryId}
+          AND merged_into_user_id IS NULL
+          AND IFNULL(#{addPrincipal}, 0) &gt;= 0
+          AND IFNULL(#{addGift}, 0) &gt;= 0
+          AND IFNULL(#{addPoints}, 0) &gt;= 0
+    </update>
+
+    <select id="selectMemberPhoneEpoch" resultType="java.lang.Long" useCache="false" flushCache="true">
+        SELECT epoch FROM t_member_phone_guard WHERE phone_key = #{phoneKey}
+    </select>
+    <insert id="advanceMemberPhoneEpoch">
+        INSERT INTO t_member_phone_guard(phone_key, epoch) VALUES (#{phoneKey}, 1)
+        ON DUPLICATE KEY UPDATE epoch = epoch + 1
+    </insert>
+    <select id="selectMemberPhonePreviousEpochForUpdate" resultType="java.lang.Long" useCache="false" flushCache="true">
+        SELECT epoch - 1 FROM t_member_phone_guard WHERE phone_key = #{phoneKey} FOR UPDATE
+    </select>
 </mapper>

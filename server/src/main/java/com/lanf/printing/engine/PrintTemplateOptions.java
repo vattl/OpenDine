@@ -22,7 +22,7 @@ public class PrintTemplateOptions {
     private String qrCodeUrl = "https://u.wechat.com/EF9MZwaAbHhL79QCtBgAVAA?s=2";
 
     /** 品牌或店铺标头 */
-    private String brandHeader = "老肥油边王";
+    private String brandHeader = "OpenDine 餐饮门店";
 
     /** 是否自动切刀 */
     private boolean autoCut = true;

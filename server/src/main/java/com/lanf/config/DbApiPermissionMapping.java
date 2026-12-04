@@ -108,9 +108,13 @@ public class DbApiPermissionMapping {
         if (local == null || local.isEmpty()) {
             return null;
         }
+        boolean reportRead = normalizedPath.matches("/(?:admin|cashier)/report/(?:overview|daily-dashboard|dashboard)");
+        if (reportRead && !"GET".equalsIgnoreCase(method)) return null;
         for (Entry e : local) {
             if (("*".equals(e.method) || e.method.equalsIgnoreCase(method))
                     && matchesPath(e.pathPattern, normalizedPath)) {
+                if (reportRead && ("cashier:operate".equals(e.permissionCode)
+                        || "report:view|cashier:operate".equals(e.permissionCode))) return "report:view";
                 return e.permissionCode;
             }
         }
@@ -121,8 +125,11 @@ public class DbApiPermissionMapping {
         if (pattern == null || path == null) {
             return false;
         }
+        // A terminal dollar anchors a method-specific row; a star still matches exactly one segment.
+        boolean exact = pattern.endsWith("$");
+        if (exact) pattern = pattern.substring(0, pattern.length() - 1);
         if (!pattern.contains("*")) {
-            return path.equals(pattern) || (pattern.endsWith("/") && path.startsWith(pattern));
+            return path.equals(pattern) || (!exact && pattern.endsWith("/") && path.startsWith(pattern));
         }
         String[] expected = pattern.split("/", -1);
         String[] actual = path.split("/", -1);
@@ -130,7 +137,7 @@ public class DbApiPermissionMapping {
             return false;
         }
         for (int i = 0; i < expected.length; i++) {
-            if (!"*".equals(expected[i]) && !expected[i].equals(actual[i])) {
+            if ("*".equals(expected[i]) ? actual[i].isEmpty() : !expected[i].equals(actual[i])) {
                 return false;
             }
         }

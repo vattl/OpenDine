@@ -15,6 +15,7 @@ import com.lanf.integration.exception.ZsqRemoteOrderMissingException;
 import com.lanf.integration.remote.dto.ZsqCancelResult;
 import com.lanf.integration.remote.dto.ZsqCreateOrderResult;
 import com.lanf.integration.remote.dto.ZsqDeliveryBillingChannel;
+import com.lanf.integration.service.ZsqAuthService;
 import com.lanf.integration.service.ZsqDeliveryService;
 import com.lanf.integration.web.dto.CreateTakeawayDispatchRequest;
 import com.lanf.integration.web.dto.CreateTakeawayOrderRequest;
@@ -22,6 +23,7 @@ import com.lanf.integration.util.ZsqAddressTextHelper;
 import com.lanf.integration.web.dto.ZsqDispatchOptionsRequest;
 import com.lanf.integration.web.dto.ZsqRiderTrackingResponse;
 import com.lanf.integration.web.dto.ZsqTakeawayDispatchResult;
+import com.lanf.service.CourierCancellationRecovery;
 import com.lanf.service.IOrderService;
 import com.lanf.service.IShopService;
 import com.lanf.service.IShopTakeoutConfigService;
@@ -62,6 +64,7 @@ public class TakeoutZsqIntegrationServiceImpl implements ITakeoutZsqIntegrationS
     private final ZsqDeliveryService zsqDeliveryService;
     private final ObjectMapper objectMapper;
     private final TakeoutDispatchAlertService takeoutDispatchAlertService;
+    private final CourierCancellationRecovery cancellationRecovery;
     private final ZsqSystemSettings zsqSystemSettings;
 
     public TakeoutZsqIntegrationServiceImpl(ITakeoutDeliveryService takeoutDeliveryService,
@@ -72,7 +75,9 @@ public class TakeoutZsqIntegrationServiceImpl implements ITakeoutZsqIntegrationS
                                             ZsqDeliveryService zsqDeliveryService,
                                             ObjectMapper objectMapper,
                                             TakeoutDispatchAlertService takeoutDispatchAlertService,
-                                            ZsqSystemSettings zsqSystemSettings) {
+                                            ZsqSystemSettings zsqSystemSettings,
+                                            CourierCancellationRecovery cancellationRecovery) {
+        this.cancellationRecovery = cancellationRecovery;
         this.takeoutDeliveryService = takeoutDeliveryService;
         this.orderService = orderService;
         this.shopTakeoutConfigService = shopTakeoutConfigService;
@@ -178,66 +183,75 @@ public class TakeoutZsqIntegrationServiceImpl implements ITakeoutZsqIntegrationS
                     || "delivering".equals(dispatchStatus)) {
                 throw new IllegalStateException("当前配送仍在进行中，不能重新叫骑手");
             }
+            cancellationRecovery.reserveDispatch(order.getShop_id(), delivery);
             TakeoutZsqDispatchRecovery.prepareLocalForRedispatch(delivery);
             delivery.setUpdated_at(new Date());
-            takeoutDeliveryService.updateById(delivery);
         }
+        if (!forceRedispatch) cancellationRecovery.reserveDispatch(order.getShop_id(), delivery);
 
         boolean reuseExistingOpenOrder = shouldDispatchExistingOpenOrder(delivery, forceRedispatch);
         markDispatchPending(delivery);
 
+        Integer dispatchShopId = order.getShop_id() != null ? order.getShop_id() : delivery.getShop_id();
         try {
             CreateTakeawayDispatchRequest request = buildDispatchRequest(order, delivery, cfg);
             ZsqTakeawayDispatchResult result;
             if (reuseExistingOpenOrder) {
                 Long reusedOpenOrderId = delivery.getZsq_open_order_id();
+                cancellationRecovery.recordReusedTarget(delivery);
                 try {
-                    result = zsqDeliveryService.dispatchOpenOrderWithConfig(
-                            reusedOpenOrderId, request.getDispatch());
+                    result = ZsqAuthService.withShopContext(dispatchShopId, () ->
+                            zsqDeliveryService.dispatchOpenOrderWithConfig(
+                                    reusedOpenOrderId, request.getDispatch()));
+                    cancellationRecovery.recordReusedReceipt(delivery,returnedParent(result));
                 } catch (RuntimeException reuseError) {
                     if (!isRemoteOrderMissing(reuseError)) {
                         throw reuseError;
                     }
                     log.info("真省钱原订单已不存在，改为重新创单 orderId={} openOrderId={}",
                             orderId, reusedOpenOrderId);
+                    cancellationRecovery.invalidateMissingTarget(delivery);
                     clearRemoteOrderIdentity(delivery);
-                    result = zsqDeliveryService.createTakeawayAndDispatchWithConfig(request);
+                    result = ZsqAuthService.withShopContext(dispatchShopId, () ->
+                            zsqDeliveryService.createTakeawayAndDispatchWithConfig(request));
                 }
             } else {
-                result = zsqDeliveryService.createTakeawayAndDispatchWithConfig(request);
+                result = ZsqAuthService.withShopContext(dispatchShopId, () ->
+                        zsqDeliveryService.createTakeawayAndDispatchWithConfig(request));
             }
             applyDispatchResult(delivery, result);
             delivery.setZsq_dispatch_status("dispatched");
             delivery.setDispatch_status("accepted");
             delivery.setZsq_last_error(null);
-            int attempts = delivery.getZsq_dispatch_attempts() != null ? delivery.getZsq_dispatch_attempts() : 0;
-            delivery.setZsq_dispatch_attempts(attempts + 1);
             delivery.setUpdated_at(new Date());
-            takeoutDeliveryService.updateById(delivery);
 
-            ZsqRiderTrackingResponse tracking = zsqDeliveryService.getRiderTrackingWithConfig(
-                    delivery.getZsq_open_order_id());
-            normalizeTrackingToSystemCoordinates(delivery, tracking);
-            syncTrackingOntoDelivery(delivery, tracking);
-            takeoutDeliveryService.updateById(delivery);
-            return delivery;
         } catch (ZsqPartialDispatchException e) {
             persistPartialZsqOrder(delivery, e.getCreatedOrder());
             delivery.setZsq_dispatch_status("failed");
             delivery.setZsq_last_error(truncateError(e));
             delivery.setUpdated_at(new Date());
-            takeoutDeliveryService.updateById(delivery);
+            cancellationRecovery.publishDispatch(delivery,e.getCreatedOrder() != null,() -> takeoutDeliveryService.updateById(delivery));
             throw e;
         } catch (Exception e) {
             delivery.setZsq_dispatch_status("failed");
             delivery.setZsq_last_error(truncateError(e));
             delivery.setUpdated_at(new Date());
-            takeoutDeliveryService.updateById(delivery);
+            cancellationRecovery.publishDispatch(delivery,false,() -> takeoutDeliveryService.updateById(delivery));
             if (e instanceof ZsqApiException) {
                 throw (ZsqApiException) e;
             }
             throw new ZsqApiException(truncateError(e));
         }
+        cancellationRecovery.publishDispatch(delivery,true,() -> takeoutDeliveryService.updateById(delivery));
+        // Dispatch already succeeded. A failed or stale tracking lookup must not undo that fact.
+        ZsqRiderTrackingResponse tracking = ZsqAuthService.withShopContext(dispatchShopId, () ->
+                zsqDeliveryService.getRiderTrackingWithConfig(delivery.getZsq_open_order_id()));
+        normalizeTrackingToSystemCoordinates(delivery, tracking);
+        syncTrackingOntoDelivery(delivery, tracking);
+        if (!takeoutDeliveryService.updateTracking(delivery,delivery.getZsq_open_order_id(),delivery.getZsq_parent_order_no())) {
+            return requireDelivery(orderId);
+        }
+        return delivery;
     }
 
     @Override
@@ -250,51 +264,16 @@ public class TakeoutZsqIntegrationServiceImpl implements ITakeoutZsqIntegrationS
             return skip;
         }
         TakeoutDelivery delivery = takeoutDeliveryService.getByOrderId(orderId);
-        if (delivery == null || delivery.getZsq_open_order_id() == null) {
+        if (delivery == null || ((order.getShop_id() == null || delivery.getShop_id() == null)
+                && delivery.getZsq_open_order_id() == null && !"pending".equals(delivery.getZsq_dispatch_status()))) {
             ZsqCancelResult skip = new ZsqCancelResult();
             skip.setSuccess(true);
             skip.setMessage("未关联真省钱订单");
             return skip;
         }
-        // 管理端会先落本地 cancelled 再调用这里；本地状态不能作为远端已经取消的凭据。
-        boolean dispatched = isZsqDispatched(delivery);
-        try {
-            ZsqCancelResult result = zsqDeliveryService.cancelTakeawayOrderWithConfig(
-                    delivery.getZsq_open_order_id(),
-                    delivery.getZsq_parent_order_no(),
-                    dispatched);
-            applyCancelResult(delivery, result, reason);
-            takeoutDeliveryService.updateById(delivery);
-            return result;
-        } catch (Exception e) {
-            if (strict) {
-                if (e instanceof ZsqApiException) {
-                    throw (ZsqApiException) e;
-                }
-                throw new ZsqApiException(truncateError(e));
-            }
-            log.warn("真省钱取消失败 orderId={}: {}", orderId, e.getMessage());
-            ZsqCancelResult fail = new ZsqCancelResult();
-            fail.setSuccess(false);
-            fail.setMessage(e.getMessage());
-            delivery.setZsq_last_error(truncateError(e));
-            if ("cancelled".equals(normalizeDispatchStatus(delivery.getDispatch_status()))) {
-                TakeoutZsqDispatchRecovery.finalizeOperatorCancel(delivery);
-                TakeoutZsqDispatchRecovery.appendCancelRemark(delivery, reason);
-                delivery.setZsq_last_error(truncateError(e));
-            }
-            takeoutDeliveryService.updateById(delivery);
-            return fail;
-        }
-    }
-
-    private void applyCancelResult(TakeoutDelivery delivery, ZsqCancelResult result, String reason) {
-        delivery.setZsq_cancel_prompt(result.getCancelPrompt());
-        delivery.setZsq_liability_fee(result.getLiabilityFeeYuan());
-        delivery.setZsq_cancel_json(toJson(result.getRawCancel()));
-        TakeoutZsqDispatchRecovery.finalizeOperatorCancel(delivery);
-        TakeoutZsqDispatchRecovery.appendCancelRemark(delivery, reason);
-        delivery.setUpdated_at(new Date());
+        ZsqCancelResult result = cancellationRecovery.request(order.getShop_id(), delivery, isZsqDispatched(delivery));
+        if (strict && !result.isSuccess()) throw new ZsqApiException(result.getMessage());
+        return result;
     }
 
     private static boolean isZsqDispatched(TakeoutDelivery delivery) {
@@ -316,7 +295,9 @@ public class TakeoutZsqIntegrationServiceImpl implements ITakeoutZsqIntegrationS
         normalizeTrackingToSystemCoordinates(delivery, tracking);
         syncTrackingFromZsqOntoDelivery(delivery, tracking);
         delivery.setUpdated_at(new Date());
-        takeoutDeliveryService.updateById(delivery);
+        if (!takeoutDeliveryService.updateTracking(delivery,delivery.getZsq_open_order_id(),delivery.getZsq_parent_order_no())) {
+            return requireDelivery(orderId);
+        }
         return delivery;
     }
 
@@ -389,7 +370,9 @@ public class TakeoutZsqIntegrationServiceImpl implements ITakeoutZsqIntegrationS
             syncTrackingFromZsqOntoDelivery(delivery, tracking);
             if (!previousState.equals(trackingPersistenceState(delivery))) {
                 delivery.setUpdated_at(new Date());
-                takeoutDeliveryService.updateById(delivery);
+                if (!takeoutDeliveryService.updateTracking(delivery,delivery.getZsq_open_order_id(),delivery.getZsq_parent_order_no())) {
+                    throw new IllegalStateException("配送状态已变更，请刷新");
+                }
                 if ("completed".equals(delivery.getDispatch_status())) {
                     if (order != null && !"off_order".equals(order.getOrder_receiving())) {
                         order.setOrder_receiving("off_order");
@@ -403,6 +386,7 @@ public class TakeoutZsqIntegrationServiceImpl implements ITakeoutZsqIntegrationS
                 delivery.setZsq_rider_updated_at(previousRiderUpdatedAt);
             }
         } catch (Exception e) {
+            if (e instanceof IllegalStateException) throw (IllegalStateException)e;
             log.debug("同步追踪落库失败 orderId={}: {}", order.getId(), e.getMessage());
         }
         attachLocalDispatchStatus(tracking, delivery);
@@ -411,8 +395,10 @@ public class TakeoutZsqIntegrationServiceImpl implements ITakeoutZsqIntegrationS
 
     private ZsqRiderTrackingResponse fetchTrackingOrMarkRemoteMissing(TakeoutDelivery delivery) {
         Long openOrderId = delivery.getZsq_open_order_id();
+        Integer trackingShopId = resolveDeliveryShopId(delivery);
         try {
-            return zsqDeliveryService.getRiderTrackingWithConfig(openOrderId);
+            return ZsqAuthService.withShopContext(trackingShopId, () ->
+                    zsqDeliveryService.getRiderTrackingWithConfig(openOrderId));
         } catch (RuntimeException e) {
             if (!isRemoteOrderMissing(e)) {
                 throw e;
@@ -422,7 +408,24 @@ public class TakeoutZsqIntegrationServiceImpl implements ITakeoutZsqIntegrationS
         }
     }
 
+    private Integer resolveDeliveryShopId(TakeoutDelivery delivery) {
+        if (delivery == null) {
+            return ZsqAuthService.DEFAULT_SHOP_ID;
+        }
+        if (delivery.getShop_id() != null && delivery.getShop_id() > 0) {
+            return delivery.getShop_id();
+        }
+        if (delivery.getOrder_id() != null && orderService != null) {
+            Order order = orderService.getById(delivery.getOrder_id());
+            if (order != null && order.getShop_id() != null && order.getShop_id() > 0) {
+                return order.getShop_id();
+            }
+        }
+        return ZsqAuthService.DEFAULT_SHOP_ID;
+    }
+
     private void markRemoteOrderMissing(TakeoutDelivery delivery, Long missingOpenOrderId) {
+        String originalParent = delivery.getZsq_parent_order_no();
         delivery.setDispatch_status("dispatch_failed");
         delivery.setZsq_dispatch_status("order_missing");
         delivery.setZsq_phase("ORDER_MISSING");
@@ -437,7 +440,9 @@ public class TakeoutZsqIntegrationServiceImpl implements ITakeoutZsqIntegrationS
         delivery.setZsq_rider_lng(null);
         delivery.setZsq_rider_updated_at(null);
         delivery.setUpdated_at(new Date());
-        takeoutDeliveryService.updateById(delivery);
+        if (!takeoutDeliveryService.updateTracking(delivery,missingOpenOrderId,originalParent)) {
+            throw new IllegalStateException("配送关联已变更或存在待确认取消，请刷新");
+        }
         try {
             takeoutDispatchAlertService.onRemoteOrderMissing(delivery, missingOpenOrderId);
         } catch (Exception e) {
@@ -638,18 +643,23 @@ public class TakeoutZsqIntegrationServiceImpl implements ITakeoutZsqIntegrationS
         }
         if (result.getDispatch() != null) {
             delivery.setZsq_dispatch_json(toJson(result.getDispatch()));
-            Object parentNo = result.getDispatch().get("parentOrderNo");
-            if (parentNo == null) {
-                parentNo = result.getDispatch().get("orderNo");
-            }
-            if (parentNo != null) {
-                delivery.setZsq_parent_order_no(String.valueOf(parentNo));
-            }
+            String parentNo = returnedParent(result);
+            if (parentNo != null) delivery.setZsq_parent_order_no(parentNo);
         }
+    }
+
+    private static String returnedParent(ZsqTakeawayDispatchResult result) {
+        if (result == null || result.getDispatch() == null) return null;
+        Object parent = result.getDispatch().get("parentOrderNo");
+        if (parent == null) parent = result.getDispatch().get("orderNo");
+        return parent == null ? null : String.valueOf(parent);
     }
 
     private void syncTrackingOntoDelivery(TakeoutDelivery delivery, ZsqRiderTrackingResponse tracking) {
         if (tracking == null) {
+            return;
+        }
+        if (delivery.getCancellation() != null && "CONFIRMED".equals(delivery.getCancellation().getCancellationState())) {
             return;
         }
         String prevZsqStatus = normalizeZsqDispatchStatus(delivery.getZsq_dispatch_status());

@@ -9,6 +9,7 @@ import '../../cashier_shell/presentation/cashier_components.dart';
 import '../../cashier_shell/presentation/cashier_tokens.dart';
 import '../data/cashier_shift_repository.dart';
 import '../domain/cashier_shift.dart';
+import 'cashier_history_management_page.dart';
 
 class CashierShiftWorkbench extends StatelessWidget {
   const CashierShiftWorkbench({
@@ -23,6 +24,8 @@ class CashierShiftWorkbench extends StatelessWidget {
     required this.busy,
     required this.onRefresh,
     required this.onStart,
+    this.onTakeover,
+    this.onOpenHistoryDailyClose,
     required this.onHandover,
     required this.onCashMovement,
     required this.onOpenShiftDetail,
@@ -55,6 +58,8 @@ class CashierShiftWorkbench extends StatelessWidget {
   final bool busy;
   final Future<void> Function() onRefresh;
   final VoidCallback onStart;
+  final VoidCallback? onTakeover;
+  final VoidCallback? onOpenHistoryDailyClose;
   final VoidCallback onHandover;
   final VoidCallback? onCashMovement;
   final VoidCallback? onOpenShiftDetail;
@@ -97,8 +102,16 @@ class CashierShiftWorkbench extends StatelessWidget {
                       workbench: workbench,
                       busy: busy,
                       onStart: onStart,
+                      onTakeover: onTakeover,
                       onHandover: onHandover,
                       onCashMovement: onCashMovement,
+                      onOpenHistoryDailyClose: onOpenHistoryDailyClose ??
+                          (canSettleDaily || canViewReport
+                              ? (onOpenZReportHistory ?? onOpenDailyClose)
+                              : null),
+                      hasBacklog: dailyPrecheck != null &&
+                          (dailyPrecheck!.hasPreviousUnclosedDay ||
+                              dailyPrecheck!.pendingDayCount > 1),
                     ),
                     if (handoverResult != null) ...[
                       const SizedBox(height: 16),
@@ -106,75 +119,78 @@ class CashierShiftWorkbench extends StatelessWidget {
                         result: handoverResult!,
                         onViewReport: onOpenShiftDetail,
                         onReprint: onReprintHandover,
+                        onDailyClose: onOpenDailyClose,
+                        needsDailyClose: handoverResult!.needsDailyClose ??
+                            (dailySummary?.settled == false || dailyPrecheck?.isAlreadySettled == false),
                       ),
                     ],
                     if (shift != null) ...[
                       const SizedBox(height: 16),
                       _MetricStrip(shift: shift!, now: now),
-                    ],
-                    const SizedBox(height: 16),
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        final stack = constraints.maxWidth < 920;
-                        final drawer = _DrawerTaskCard(
-                          fillHeight: !stack,
-                          active: shift != null,
-                          workbench: workbench,
-                          shift: shift,
-                          report: report,
-                          onCashMovement: onCashMovement,
-                          onHandover: shift == null ? null : onHandover,
-                          onOpenDetail: onOpenShiftDetail,
-                          onOpenHistory: onOpenShiftHistory,
-                          onOpenCashEvents: onOpenPreviousCashEvents,
-                        );
-                        final daily = canSettleDaily
-                            ? _BusinessDayTaskCard(
-                                fillHeight: !stack,
-                                summary: dailySummary,
-                                readiness: workbench?.closeReadiness,
-                                shiftOpen: shift != null,
-                                onOpen: onOpenDailyClose,
-                                onOpenZReport: onOpenZReport,
-                                onOpenZReportHistory: onOpenZReportHistory,
-                                dailyPrecheck: dailyPrecheck,
-                              )
-                            : null;
-                        if (stack) {
-                          return Column(
-                            children: [
-                              drawer,
-                              if (daily != null) ...[
-                                const SizedBox(height: 16),
-                                daily,
-                              ],
-                            ],
+                      const SizedBox(height: 16),
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final stack = constraints.maxWidth < 920;
+                          final drawer = _DrawerTaskCard(
+                            fillHeight: !stack,
+                            active: shift != null,
+                            workbench: workbench,
+                            shift: shift,
+                            report: report,
+                            onCashMovement: onCashMovement,
+                            onHandover: shift == null ? null : onHandover,
+                            onOpenDetail: onOpenShiftDetail,
+                            onOpenHistory: onOpenShiftHistory,
+                            onOpenCashEvents: onOpenPreviousCashEvents,
                           );
-                        }
-                        return IntrinsicHeight(
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Expanded(child: drawer),
-                              if (daily != null) ...[
-                                const SizedBox(width: 16),
-                                Expanded(child: daily),
+                          final daily = canSettleDaily
+                              ? _BusinessDayTaskCard(
+                                  fillHeight: !stack,
+                                  summary: dailySummary,
+                                  readiness: workbench?.closeReadiness,
+                                  shiftOpen: shift != null,
+                                  onOpen: onOpenDailyClose,
+                                  onOpenZReport: onOpenZReport,
+                                  onOpenZReportHistory: onOpenZReportHistory,
+                                  dailyPrecheck: dailyPrecheck,
+                                )
+                              : null;
+                          if (stack) {
+                            return Column(
+                              children: [
+                                drawer,
+                                if (daily != null) ...[
+                                  const SizedBox(height: 16),
+                                  daily,
+                                ],
                               ],
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                    const SizedBox(height: 16),
-                    _ChannelOverviewCard(
-                      report: report,
-                      canViewReport: canViewReport,
-                      onOpenDailyClose: onOpenDailyClose,
-                      loading: reportLoading,
-                      error: reportError,
-                      onRetry: onRetryReport,
-                      fallbackChannels: fallbackChannels,
-                    ),
+                            );
+                          }
+                          return IntrinsicHeight(
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Expanded(child: drawer),
+                                if (daily != null) ...[
+                                  const SizedBox(width: 16),
+                                  Expanded(child: daily),
+                                ],
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 16),
+                      _ChannelOverviewCard(
+                        report: report,
+                        canViewReport: canViewReport,
+                        onOpenDailyClose: onOpenDailyClose,
+                        loading: reportLoading,
+                        error: reportError,
+                        onRetry: onRetryReport,
+                        fallbackChannels: fallbackChannels,
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -347,16 +363,22 @@ class _ResponsibilityHeader extends StatelessWidget {
     required this.workbench,
     required this.busy,
     required this.onStart,
+    this.onTakeover,
     required this.onHandover,
     required this.onCashMovement,
+    this.onOpenHistoryDailyClose,
+    this.hasBacklog = false,
   });
 
   final CashierShift? shift;
   final CashierShiftWorkbenchData? workbench;
   final bool busy;
   final VoidCallback onStart;
+  final VoidCallback? onTakeover;
   final VoidCallback onHandover;
   final VoidCallback? onCashMovement;
+  final VoidCallback? onOpenHistoryDailyClose;
+  final bool hasBacklog;
 
   @override
   Widget build(BuildContext context) {
@@ -472,6 +494,22 @@ class _ResponsibilityHeader extends StatelessWidget {
                   ),
                 ),
               ],
+              if (!active) ...[
+                if (onOpenHistoryDailyClose != null)
+                  _WorkbenchButton(
+                    key: const Key('history-daily-close-button'),
+                    label: '历史日结',
+                    icon: Icons.calendar_month_outlined,
+                    onPressed: busy ? null : onOpenHistoryDailyClose,
+                  ),
+                if (onTakeover != null)
+                  _WorkbenchButton(
+                    key: const Key('shift-takeover-button'),
+                    label: '接班',
+                    icon: Icons.swap_horiz_rounded,
+                    onPressed: busy ? null : onTakeover,
+                  ),
+              ],
               _WorkbenchButton(
                 key: const Key('shift-handover-button'),
                 label: active ? '盲盘交班' : '开班',
@@ -485,19 +523,65 @@ class _ResponsibilityHeader extends StatelessWidget {
               ),
             ],
           );
-          if (compact) {
+          final mainRow = compact
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [identity, const SizedBox(height: 16), actions],
+                )
+              : Row(
+                  children: [
+                    Expanded(child: identity),
+                    const SizedBox(width: 20),
+                    actions,
+                  ],
+                );
+          if (!active && hasBacklog) {
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [identity, const SizedBox(height: 16), actions],
+              children: [
+                mainRow,
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xfffffbeb),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xfffde68a)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.warning_amber_rounded,
+                        size: 20,
+                        color: Color(0xffb45309),
+                      ),
+                      const SizedBox(width: 10),
+                      const Expanded(
+                        child: Text(
+                          '存在历史未关账营业日，建议在开班前通过「历史日结」完成补录。',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xff92400e),
+                          ),
+                        ),
+                      ),
+                      if (onOpenHistoryDailyClose != null)
+                        TextButton.icon(
+                          onPressed: busy ? null : onOpenHistoryDailyClose,
+                          icon: const Icon(Icons.arrow_forward_rounded, size: 16),
+                          label: const Text(
+                            '处理历史日结',
+                            style: TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
             );
           }
-          return Row(
-            children: [
-              Expanded(child: identity),
-              const SizedBox(width: 20),
-              actions,
-            ],
-          );
+          return mainRow;
         },
       ),
     );
@@ -1242,8 +1326,8 @@ class _BusinessDayTaskCard extends StatelessWidget {
                     child: TextButton.icon(
                       key: const Key('z-report-history-open-button'),
                       onPressed: onOpenZReportHistory,
-                      icon: const Icon(Icons.archive_outlined, size: 15),
-                      label: const Text('归档'),
+                      icon: const Icon(Icons.history_rounded, size: 15),
+                      label: const Text('历史日结'),
                     ),
                   ),
               ],
@@ -1949,15 +2033,21 @@ class _ChannelTile extends StatelessWidget {
   }
 }
 
-class _HandoverResultBanner extends StatelessWidget {
-  const _HandoverResultBanner({
+typedef _HandoverResultBanner = CashierHandoverResultBanner;
+
+class CashierHandoverResultBanner extends StatelessWidget {
+  const CashierHandoverResultBanner({
     required this.result,
     required this.onViewReport,
     required this.onReprint,
+    this.onDailyClose,
+    this.needsDailyClose = false,
   });
   final CashierHandoverResult result;
   final VoidCallback? onViewReport;
   final VoidCallback? onReprint;
+  final VoidCallback? onDailyClose;
+  final bool needsDailyClose;
 
   @override
   Widget build(BuildContext context) => CashierCard(
@@ -1980,10 +2070,10 @@ class _HandoverResultBanner extends StatelessWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Row(
+                Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
+                    const Text(
                       '交班完成',
                       style: TextStyle(
                         fontSize: 14,
@@ -1991,11 +2081,18 @@ class _HandoverResultBanner extends StatelessWidget {
                         color: Color(0xff22c55e),
                       ),
                     ),
-                    SizedBox(width: 8),
-                    CashierStatusBadge(
+                    const SizedBox(width: 8),
+                    const CashierStatusBadge(
                       label: '账实相符 (零差额平账)',
                       variant: CashierStatusBadgeVariant.success,
                     ),
+                    if (needsDailyClose) ...[
+                      const SizedBox(width: 8),
+                      const CashierStatusBadge(
+                        label: '⚠️ 当前营业日未日结',
+                        variant: CashierStatusBadgeVariant.warning,
+                      ),
+                    ],
                   ],
                 ),
                 const SizedBox(height: 4),
@@ -2042,6 +2139,7 @@ class _HandoverResultBanner extends StatelessWidget {
         ),
         Wrap(
           spacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             TextButton(
               key: const Key('handover-view-report-button'),
@@ -2049,6 +2147,18 @@ class _HandoverResultBanner extends StatelessWidget {
               child: const Text('查看交班报告'),
             ),
             TextButton(onPressed: onReprint, child: const Text('补打交班小票')),
+            if (needsDailyClose && onDailyClose != null)
+              FilledButton.icon(
+                key: const Key('handover-go-daily-close-button'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xffd97706),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                ),
+                icon: const Icon(Icons.bolt, size: 16),
+                label: const Text('前往门店日结'),
+                onPressed: onDailyClose,
+              ),
           ],
         ),
       ],
@@ -2768,7 +2878,7 @@ class _ShiftReportContent extends StatelessWidget {
                   children: [
                     const Expanded(child: Text('成功笔数')),
                     Text(
-                      '${report.memberRechargeSummary!.successCount} 笔',
+                      report.memberRechargeSummary!.successCount == null ? '未提供' : '${report.memberRechargeSummary!.successCount} 笔',
                       style: const TextStyle(fontWeight: FontWeight.w600),
                     ),
                   ],
@@ -2957,12 +3067,16 @@ class CashierDailyClosePage extends StatefulWidget {
     required this.onSettle,
     this.shopId,
     this.targetBusinessDay,
+    this.permissions = const {},
+    this.isSuperAdmin = false,
   });
   final CashierShiftRepository repository;
   final CashierDailySummary summary;
   final CashierDailySettleCallback onSettle;
   final int? shopId;
   final String? targetBusinessDay;
+  final Set<String> permissions;
+  final bool isSuperAdmin;
 
   @override
   State<CashierDailyClosePage> createState() => _CashierDailyClosePageState();
@@ -2972,6 +3086,10 @@ class _CashierDailyClosePageState extends State<CashierDailyClosePage> {
   DailyPrecheckResult? precheck;
   bool loading = true;
   String? _effectiveStatDate;
+  String _selectedMerchantKey = 'ALL';
+
+  bool get _canSelectMerchant =>
+      widget.isSuperAdmin || widget.permissions.contains('admin:super');
 
   @override
   void initState() {
@@ -2980,13 +3098,17 @@ class _CashierDailyClosePageState extends State<CashierDailyClosePage> {
     _load();
   }
 
-  Future<void> _load({String? explicitDate}) async {
+  Future<void> _load({String? explicitDate, String? merchantKey}) async {
     setState(() => loading = true);
     final targetDate = explicitDate ?? _effectiveStatDate;
+    final targetMerchant = _canSelectMerchant
+        ? (merchantKey ?? _selectedMerchantKey)
+        : 'ALL';
     try {
       final value = await widget.repository.loadDailyContext(
         statDate: targetDate,
         shopId: widget.shopId,
+        merchantKey: targetMerchant,
       );
       if (mounted) {
         setState(() {
@@ -2994,6 +3116,9 @@ class _CashierDailyClosePageState extends State<CashierDailyClosePage> {
           _effectiveStatDate = value.statDate.isNotEmpty
               ? value.statDate
               : targetDate;
+          _selectedMerchantKey = _canSelectMerchant && value.currentMerchantKey.isNotEmpty
+              ? value.currentMerchantKey
+              : (_canSelectMerchant ? targetMerchant : 'ALL');
           loading = false;
         });
       }
@@ -3046,9 +3171,10 @@ class _CashierDailyClosePageState extends State<CashierDailyClosePage> {
   Future<void> _viewZHistory() async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (_) => CashierZReportHistoryListPage(
+        builder: (_) => CashierHistoryManagementPage(
           repository: widget.repository,
           shopId: widget.shopId,
+          initialTab: CashierHistoryTab.zReportHistory,
           onOpenReport: _viewZReport,
           onOpenDailyClose: (businessDay) {
             _load(explicitDate: businessDay);
@@ -3342,7 +3468,49 @@ class _CashierDailyClosePageState extends State<CashierDailyClosePage> {
       onBack: () => Navigator.of(context).pop(),
       trailing: Wrap(
         spacing: 10,
+        crossAxisAlignment: WrapCrossAlignment.center,
         children: [
+          if (_canSelectMerchant &&
+              precheck != null &&
+              precheck!.availableMerchants.isNotEmpty)
+            Container(
+              key: const Key('cashier-daily-close-merchant-selector'),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xffe2e8f0)),
+              ),
+              child: DropdownButtonHideUnderline(
+                child: DropdownButton<String>(
+                  key: const Key('cashier-daily-close-merchant-dropdown'),
+                  value: precheck!.availableMerchants.any((m) => m['key'] == _selectedMerchantKey)
+                      ? _selectedMerchantKey
+                      : (precheck!.availableMerchants.first['key']?.toString() ?? 'default'),
+                  icon: const Icon(Icons.arrow_drop_down_rounded, size: 20),
+                  style: const TextStyle(
+                    fontSize: 13,
+                    color: Color(0xff1e293b),
+                    fontWeight: FontWeight.w600,
+                  ),
+                  onChanged: loading
+                      ? null
+                      : (val) {
+                          if (val != null && val != _selectedMerchantKey) {
+                            setState(() => _selectedMerchantKey = val);
+                            _load(merchantKey: val);
+                          }
+                        },
+                  items: [
+                    for (final m in precheck!.availableMerchants)
+                      DropdownMenuItem<String>(
+                        value: m['key']?.toString() ?? '',
+                        child: Text(m['name']?.toString() ?? m['key']?.toString() ?? ''),
+                      ),
+                  ],
+                ),
+              ),
+            ),
           _WorkbenchButton(
             label: '重新预检',
             icon: Icons.refresh_rounded,
@@ -3535,6 +3703,33 @@ class _CashierDailyClosePageState extends State<CashierDailyClosePage> {
                           : previewChannels,
                       details: previewChannelDetails,
                     ),
+                    if (precheck != null && precheck!.feeSummary.isNotEmpty && (precheck!.feeSummary['estimated_fee_yuan'] as num? ?? 0) > 0) ...[
+                      const SizedBox(height: 14),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: const Color(0xfff8fafc),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(color: const Color(0xffe2e8f0)),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.calculate_outlined, size: 20, color: Color(0xff64748b)),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                '微信签约费率: ${precheck!.feeSummary['fee_rate_percent']} | 预估扣费: ¥${(precheck!.feeSummary['estimated_fee_yuan'] as num).toStringAsFixed(2)} | 预计微信到账: ¥${(precheck!.feeSummary['estimated_net_receipt_yuan'] as num).toStringAsFixed(2)}',
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xff334155),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -3832,51 +4027,66 @@ class CashierZReportPage extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: report.isClosed
-                          ? context.cashier.successBackground
-                          : context.cashier.warningBackground,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Icon(
-                      report.isClosed
-                          ? Icons.verified_rounded
-                          : Icons.pending_actions_rounded,
-                      color: report.isClosed
-                          ? context.cashier.success
-                          : context.cashier.warning,
-                      size: 26,
-                    ),
-                  ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _SectionTitle(
-                          report.isClosed ? '关账快照已锁定' : '营业中实时预览 (未关账)',
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          report.isClosed
-                              ? '后续退款或补录以调整单体现，不修改本快照。'
-                              : '当前为营业中实时统计数据，实际关账时以签署确认的 Z 报表快照为准。',
-                        ),
-                      ],
-                    ),
-                  ),
-                  CashierStatusBadge(
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final compact = constraints.maxWidth < 520;
+                  final statusBadge = CashierStatusBadge(
                     label: report.isClosed ? 'CLOSED (已关账)' : 'PREVIEW (实时预览)',
                     variant: report.isClosed
                         ? CashierStatusBadgeVariant.success
                         : CashierStatusBadgeVariant.warning,
-                  ),
-                ],
+                  );
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 48,
+                            height: 48,
+                            decoration: BoxDecoration(
+                              color: report.isClosed
+                                  ? context.cashier.successBackground
+                                  : context.cashier.warningBackground,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Icon(
+                              report.isClosed
+                                  ? Icons.verified_rounded
+                                  : Icons.pending_actions_rounded,
+                              color: report.isClosed
+                                  ? context.cashier.success
+                                  : context.cashier.warning,
+                              size: 26,
+                            ),
+                          ),
+                          const SizedBox(width: 14),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                _SectionTitle(
+                                  report.isClosed ? '关账快照已锁定' : '营业中实时预览 (未关账)',
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  report.isClosed
+                                      ? '后续退款或补录以调整单体现，不修改本快照。'
+                                      : '当前为营业中实时统计数据，实际关账时以签署确认的 Z 报表快照为准。',
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (!compact) statusBadge,
+                        ],
+                      ),
+                      if (compact) ...[
+                        const SizedBox(height: 10),
+                        statusBadge,
+                      ],
+                    ],
+                  );
+                },
               ),
               const SizedBox(height: 18),
               _InfoGrid(
@@ -3978,7 +4188,7 @@ class CashierZReportPage extends StatelessWidget {
                   ('净销售额 (含挂账)', '¥ ${formatCashierMoney(report.netSales)}'),
                   (
                     '实际收款合计 (已入账)',
-                    '¥ ${formatCashierMoney(report.actualCollections)}',
+                    formatFinancialMoney(report.actualCollections, currency: true),
                   ),
                   ('账面原价销售额', '¥ ${formatCashierMoney(report.totalSales)}'),
                   ('折扣减免总额', '¥ ${formatCashierMoney(report.discountAmount)}'),
@@ -4067,23 +4277,23 @@ class CashierZReportPage extends StatelessWidget {
                   items: [
                     (
                       '当期新增挂账 (Charged)',
-                      '¥ ${formatCashierMoney(report.receivables!.chargedAmount)}',
+                      formatFinancialMoney(report.receivables!.chargedAmount, currency: true),
                     ),
                     (
                       '当期应收回款 (Collected)',
-                      '¥ ${formatCashierMoney(report.receivables!.collectedAmount)}',
+                      formatFinancialMoney(report.receivables!.collectedAmount, currency: true),
                     ),
                     (
                       '坏账核销冲减 (Write-off)',
-                      '¥ ${formatCashierMoney(report.receivables!.writeoffAmount)}',
+                      formatFinancialMoney(report.receivables!.writeoffAmount, currency: true),
                     ),
                     (
                       '挂账撤销重开 (Reversed)',
-                      '¥ ${formatCashierMoney(report.receivables!.reversedAmount)}',
+                      formatFinancialMoney(report.receivables!.reversedAmount, currency: true),
                     ),
                     (
                       '期末应收余额 (Outstanding)',
-                      '¥ ${formatCashierMoney(report.receivables!.outstandingAmount)}',
+                      formatFinancialMoney(report.receivables!.outstandingAmount, currency: true),
                     ),
                   ],
                 ),
@@ -4117,9 +4327,11 @@ class CashierZReportPage extends StatelessWidget {
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        '1. 净销售额 (¥ ${formatCashierMoney(report.netSales)}) 包含了当期新增挂账 (¥ ${formatCashierMoney(report.receivables!.chargedAmount)})；\n'
-                        '2. 实际收款合计 (¥ ${formatCashierMoney(report.actualCollections)}) 已计入当期应收回款 (¥ ${formatCashierMoney(report.receivables!.collectedAmount)})，不含新增挂账；\n'
-                        '3. 支付渠道实收明细仅统计实际到账资金，不重复计入挂账订单。',
+                        report.receivables!.isAvailable && report.actualCollections != null
+                            ? '1. 净销售额 (¥ ${formatCashierMoney(report.netSales)}) 包含了当期新增挂账 (¥ ${formatCashierMoney(report.receivables!.chargedAmount)})；\n'
+                        '2. 实际收款合计 (¥ ${formatFinancialMoney(report.actualCollections)}) 已计入当期应收回款 (¥ ${formatCashierMoney(report.receivables!.collectedAmount)})，不含新增挂账；\n'
+                        '3. 支付渠道实收明细仅统计实际到账资金，不重复计入挂账订单。'
+                            : '当前维度未提供应收或实际收款，无法进行金额核对。',
                         style: TextStyle(
                           color: context.cashier.inkMuted,
                           fontSize: 11,
@@ -4692,7 +4904,7 @@ String generateCommercialZReportCsv(CommercialZReport report) {
 
   addRow(['【核心营收与营运指标】', '']);
   addRow(['净销售额 (含挂账)', formatCashierMoney(report.netSales)]);
-  addRow(['实际收款合计 (已入账)', formatCashierMoney(report.actualCollections)]);
+  addRow(['实际收款合计 (已入账)', formatFinancialMoney(report.actualCollections)]);
   addRow(['账面原价销售额', formatCashierMoney(report.totalSales)]);
   addRow(['折扣减免总额', formatCashierMoney(report.discountAmount)]);
   addRow(['退款总额', formatCashierMoney(report.refundAmount)]);
@@ -4708,11 +4920,11 @@ String generateCommercialZReportCsv(CommercialZReport report) {
   final rec = report.receivables;
   if (rec != null) {
     addRow(['【挂账与应收对账】', '']);
-    addRow(['当期新增挂账 (Charged)', formatCashierMoney(rec.chargedAmount)]);
-    addRow(['当期应收回款 (Collected)', formatCashierMoney(rec.collectedAmount)]);
-    addRow(['坏账核销冲减 (Write-off)', formatCashierMoney(rec.writeoffAmount)]);
-    addRow(['挂账撤销重开 (Reversed)', formatCashierMoney(rec.reversedAmount)]);
-    addRow(['期末应收余额 (Outstanding)', formatCashierMoney(rec.outstandingAmount)]);
+    addRow(['当期新增挂账 (Charged)', formatFinancialMoney(rec.chargedAmount)]);
+    addRow(['当期应收回款 (Collected)', formatFinancialMoney(rec.collectedAmount)]);
+    addRow(['坏账核销冲减 (Write-off)', formatFinancialMoney(rec.writeoffAmount)]);
+    addRow(['挂账撤销重开 (Reversed)', formatFinancialMoney(rec.reversedAmount)]);
+    addRow(['期末应收余额 (Outstanding)', formatFinancialMoney(rec.outstandingAmount)]);
     if (rec.cutoffLedgerId > 0) {
       addRow(['应收流水截止水位', '${rec.cutoffLedgerId}']);
     }
@@ -5553,7 +5765,7 @@ class _FormulaRow extends StatelessWidget {
     this.strong = false,
   });
   final String label;
-  final double amount;
+  final double? amount;
   final String prefix;
   final bool strong;
   @override
@@ -5570,7 +5782,7 @@ class _FormulaRow extends StatelessWidget {
           ),
         ),
         Text(
-          '$prefix${prefix.isEmpty ? '' : ' '}¥ ${formatCashierMoney(amount)}',
+          '$prefix${prefix.isEmpty ? '' : ' '}${formatFinancialMoney(amount, currency: true)}',
           style: TextStyle(
             fontWeight: strong ? FontWeight.w800 : FontWeight.w600,
           ),

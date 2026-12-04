@@ -49,4 +49,18 @@ public class OrderDraft {
     private Date created_at;
 
     private Date updated_at;
+    public java.util.Map<String,Object> customerView() {
+        java.util.Map<String,Object> view = new java.util.LinkedHashMap<>();
+        view.put("draft_id",draft_id);
+        view.put("plan_id",plan_id);
+        view.put("session_id",session_id);
+        view.put("shop_id",shop_id);
+        view.put("table_number",table_number);
+        view.put("price_total_fen",price_total_fen);
+        view.put("items_snapshot_json",items_snapshot_json);
+        view.put("menu_version",menu_version);
+        view.put("validation_status",validation_status);
+        view.put("expires_at",expires_at);
+        return view;
+    }
 }

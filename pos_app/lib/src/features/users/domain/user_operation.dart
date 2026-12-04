@@ -6,7 +6,7 @@ class UserOperation {
 }
 
 const userOperations = [
-  UserOperation(label: '充值', permissionCode: 'user:recharge'),
+  UserOperation(label: '充值', permissionCode: 'user:points'),
   UserOperation(label: '加积分', permissionCode: 'user:points'),
   UserOperation(label: '发券', permissionCode: 'coupon:manage'),
   UserOperation(label: '批量发券', permissionCode: 'coupon:manage'),

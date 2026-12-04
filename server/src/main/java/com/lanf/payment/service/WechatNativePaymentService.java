@@ -15,6 +15,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
@@ -24,6 +27,7 @@ import java.util.Objects;
 
 @Service
 public class WechatNativePaymentService {
+    @Autowired(required=false) private CashierWechatAdmission merchantAdmission;
     private static final Logger log = LoggerFactory.getLogger(WechatNativePaymentService.class);
     private static final long QR_TTL_MILLIS = 5 * 60 * 1000L;
     private static final int CONCURRENT_CREATE_POLL_ATTEMPTS = 15;
@@ -36,6 +40,14 @@ public class WechatNativePaymentService {
     @Autowired private WechatMerchantKeyStore merchantKeyStore;
     @Autowired private WechatMerchantRoutingService merchantRoutingService;
     @Autowired(required = false) private com.lanf.service.IOrderDetailService orderDetailService;
+
+    private TransactionTemplate reservationTransaction;
+
+    @Autowired
+    void configureReservationTransaction(PlatformTransactionManager transactionManager) {
+        reservationTransaction = new TransactionTemplate(transactionManager);
+        reservationTransaction.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
+    }
 
     public R create(Integer shopId, String orderNo, String terminalId) {
         R invalid = validateInput(shopId, orderNo);
@@ -89,6 +101,7 @@ public class WechatNativePaymentService {
                 new com.lanf.payment.routing.PaymentRoutingContext(shopId, amountFen / 100d,
                         order.getDineInOrTakeOut(), order.getMerchantId());
         routingCtx.orderTime = order.getOrder_time();
+        routingCtx.platform = "cashier";
         if (orderDetailService != null && order.getId() != null) {
             List<com.lanf.entity.OrderDetail> details = orderDetailService.list(
                     new QueryWrapper<com.lanf.entity.OrderDetail>().eq("mId", order.getId()));
@@ -114,9 +127,6 @@ public class WechatNativePaymentService {
         if (merchant == null || merchant.dbConfigId == null || merchant.dbConfigVersion == null) {
             return R.error(40230, "当前门店未配置可用的微信支付商户");
         }
-        order.setMerchant_config_id(merchant.dbConfigId); order.setMerchant_key(merchant.merchantKey);
-        order.setMerchant_config_version(merchant.dbConfigVersion); order.setMerchantId(merchantId);
-        if (!orderService.updateById(order)) return R.error("保存订单支付商户绑定失败，请重试");
         Date expiresAt = new Date(System.currentTimeMillis() + QR_TTL_MILLIS);
         WechatNativePaymentAttemptEntity attempt = new WechatNativePaymentAttemptEntity();
         attempt.setShop_id(shopId); attempt.setOrder_id(order.getId()); attempt.setOrder_no(orderNo);
@@ -127,7 +137,8 @@ public class WechatNativePaymentService {
         attempt.setActive_key(activeKey(shopId, orderNo)); attempt.setTerminal_id(trim(terminalId));
         attempt.setExpires_at(expiresAt); attempt.setCreated_at(new Date()); attempt.setUpdated_at(new Date());
         try {
-            attemptMapper.insert(attempt);
+            R reservationError = reservationTransaction.execute(status -> reserveAttempt(attempt));
+            if (reservationError != null) return reservationError;
         } catch (DuplicateKeyException conflict) {
             WechatNativePaymentAttemptEntity winner = awaitConcurrentCreate(shopId, orderNo, amountFen);
             if (reusable(winner, amountFen)) return response(winner, true);
@@ -170,6 +181,27 @@ public class WechatNativePaymentService {
                     shopId, orderNo, attempt.getOut_trade_no(), ex.getClass().getSimpleName());
             return R.error(50331, "微信下单结果暂不确定，请先查询支付状态，勿重复收款");
         }
+    }
+
+    /** Commit the durable attempt under the order lock before contacting the payment provider. */
+    private R reserveAttempt(WechatNativePaymentAttemptEntity attempt) {
+        if (merchantAdmission != null && !merchantAdmission.allowsUnderLock(attempt.getShop_id()))
+            return R.error(409, "Cashier WeChat channel is disabled");
+        Order locked = orderService.getOne(new QueryWrapper<Order>()
+                .eq("shop_id", attempt.getShop_id()).eq("order_no", attempt.getOrder_no()).last("LIMIT 1 FOR UPDATE"));
+        R stateError = validateOrder(locked);
+        if (stateError != null) return stateError;
+        if (!Objects.equals(locked.getId(), attempt.getOrder_id())
+                || OrderNetRevenue.netRevenueFen(locked) != attempt.getAmount_fen()) {
+            return R.error(40931, "订单金额已更新，请重新发起支付");
+        }
+        locked.setMerchant_config_id(attempt.getMerchant_config_id());
+        locked.setMerchant_key(attempt.getMerchant_key());
+        locked.setMerchant_config_version(attempt.getMerchant_config_version());
+        locked.setMerchantId(attempt.getMerchant_id());
+        if (!orderService.updateById(locked)) return R.error("保存订单支付商户绑定失败，请重试");
+        if (attemptMapper.insert(attempt) != 1) throw new IllegalStateException("保存微信支付尝试失败");
+        return null;
     }
 
     public R query(Integer shopId, String orderNo) {

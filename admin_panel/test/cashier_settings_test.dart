@@ -12,6 +12,7 @@ import 'package:admin_panel_flutter/src/features/cashier_settings/domain/cashier
 import 'package:admin_panel_flutter/src/features/cashier_settings/domain/printing_template_models.dart';
 import 'package:admin_panel_flutter/src/features/cashier_settings/domain/receipt_preview_models.dart';
 import 'package:admin_panel_flutter/src/features/auth/domain/access_approval_models.dart';
+import 'package:admin_panel_flutter/src/features/cashier_settings/presentation/cashier_management_hub_page.dart';
 import 'package:admin_panel_flutter/src/features/cashier_settings/presentation/cashier_printing_template_designer_dialog.dart';
 import 'package:admin_panel_flutter/src/features/cashier_settings/presentation/cashier_receipt_preview_dialog.dart';
 import 'package:admin_panel_flutter/src/features/cashier_settings/presentation/cashier_settings_access_page.dart';
@@ -198,7 +199,7 @@ void main() {
       });
       final repository = RealCashierSettingsRepository(
         AdminApiClient(
-          baseUrl: 'https://www.laofei.com.cn',
+          baseUrl: 'https://api.opendine.example.com',
           transport: transport,
           token: 'token',
           shopId: 8,
@@ -349,7 +350,7 @@ void main() {
 
       final repository = RealCashierSettingsRepository(
         AdminApiClient(
-          baseUrl: 'https://www.laofei.com.cn',
+          baseUrl: 'https://api.opendine.example.com',
           transport: transport,
           token: 'token',
           shopId: 8,
@@ -420,7 +421,7 @@ void main() {
       });
       final repository = RealCashierSettingsRepository(
         AdminApiClient(
-          baseUrl: 'https://www.laofei.com.cn',
+          baseUrl: 'https://api.opendine.example.com',
           transport: transport,
           token: 'token',
           shopId: 8,
@@ -482,7 +483,7 @@ void main() {
       });
       final repository = RealCashierSettingsRepository(
         AdminApiClient(
-          baseUrl: 'https://www.laofei.com.cn',
+          baseUrl: 'https://api.opendine.example.com',
           transport: transport,
           token: 'token',
           shopId: 8,
@@ -512,7 +513,7 @@ void main() {
       });
       final repository = RealCashierSettingsRepository(
         AdminApiClient(
-          baseUrl: 'https://www.laofei.com.cn',
+          baseUrl: 'https://api.opendine.example.com',
           transport: transport,
           token: 'token',
           shopId: 8,
@@ -545,7 +546,7 @@ void main() {
       });
       final repository2 = RealCashierSettingsRepository(
         AdminApiClient(
-          baseUrl: 'https://www.laofei.com.cn',
+          baseUrl: 'https://api.opendine.example.com',
           transport: transport2,
           token: 'token',
           shopId: 8,
@@ -1409,9 +1410,21 @@ void main() {
       (tester) async {
         _usePosViewport(tester);
         final repository = _FakeCashierSettingsRepository();
-        await _pumpSettings(tester, repository: repository);
-
-        await tester.tap(find.byKey(const Key('settings-tile-店铺信息')));
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: CashierManagementHubPage(
+                repository: repository,
+                paymentRepository: _FakeCashierPaymentRepository(),
+                storeName: '西湖店',
+                kdsAvailable: true,
+                permissions: const {'admin:super'},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('manage-nav-store')));
         await tester.pumpAndSettle();
 
         // Verify Store Info Figma card

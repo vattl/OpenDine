@@ -81,6 +81,7 @@ abstract interface class CashierShiftRepository {
     String? statDate,
     int? shopId,
     int? minutes,
+    String? merchantKey,
   }) => precheckDaily(statDate: statDate, shopId: shopId, minutes: minutes);
 
   /// 日结预检（GET /admin/daily/pre-check）。
@@ -125,4 +126,15 @@ abstract interface class CashierShiftRepository {
 
   /// 补打交接班小票（POST /cashier/print/dispatch，scenario=shift）
   Future<void> reprintShiftTicket(int shiftId);
+
+  /// 打印商用日结单 / Z 报表小票（POST /cashier/print/dispatch）
+  Future<void> printDailyReport({
+    String? statDate,
+    int? shiftId,
+    String? printableText,
+  }) async {
+    if (shiftId != null && shiftId > 0) {
+      await reprintShiftTicket(shiftId);
+    }
+  }
 }

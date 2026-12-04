@@ -7,10 +7,12 @@ import java.util.Date;
 public class UserCouponDTO {
     // 1. 用户优惠券表（t_user_coupon）字段（需要返回给前端的）
     private Long id; // 用户优惠券记录ID
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private String user_openid; // 用户openid（建议用驼峰命名，符合Java规范）
     private Long coupon_id; // 关联优惠券ID
     private Date get_time; // 领取时间
     private Date use_time; // 使用时间
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private String order_no; // 关联订单号
     private Integer status; // 状态：0-未使用 1-已使用 2-已失效
     private Date expire_time; // 失效时间

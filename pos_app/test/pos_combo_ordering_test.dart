@@ -1,6 +1,6 @@
-import 'package:admin_panel_flutter/src/features/pos/domain/pos_models.dart';
-import 'package:admin_panel_flutter/src/features/pos/presentation/pos_ordering_view.dart';
-import 'package:admin_panel_flutter/src/features/tables/domain/dining_table.dart';
+import 'package:pos_app/src/features/pos/domain/pos_models.dart';
+import 'package:pos_app/src/features/pos/presentation/pos_ordering_view.dart';
+import 'package:pos_app/src/features/tables/domain/dining_table.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -90,6 +90,7 @@ void main() {
         'dishId': 20,
         'comboType': 'groups',
         'status': 1,
+        'limitPerOrder': 1,
         'fixedItems': [
           {'componentDishId': 7, 'qtyPerCombo': 2},
         ],
@@ -166,6 +167,22 @@ void main() {
     await tester.tap(find.byKey(const Key('combo-option-drink-8')));
     await tester.tap(find.byKey(const Key('combo-confirm')));
     await tester.pumpAndSettle();
+    final cartRow = find.byKey(const Key('cart-row-1'));
+    expect(
+      find.descendant(
+        of: cartRow,
+        matching: find.text('含: 油边王×2 ｜ 自选: 可乐(+¥2.00)'),
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: cartRow, matching: find.text('已达本单限购上限 1 份')),
+      findsOneWidget,
+    );
+    expect(
+      tester.widget<Text>(find.byKey(const Key('cart-row-subtotal-1'))).data,
+      '¥60.00',
+    );
     await tester.tap(find.text('确认下单'));
     await tester.pumpAndSettle();
 

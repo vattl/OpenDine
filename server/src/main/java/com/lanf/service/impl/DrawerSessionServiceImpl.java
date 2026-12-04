@@ -292,6 +292,16 @@ public class DrawerSessionServiceImpl extends ServiceImpl<DrawerSessionMapper, D
             Integer operatorId,
             String reason) {
 
+        return recordCashRefund(shopId, terminalId, drawerCode, order, originalLedger,
+                refundFen, operatorId, null, reason);
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public CashMovement recordCashRefund(Integer shopId, String terminalId, String drawerCode,
+            Order order, PaymentLedger originalLedger, int refundFen,
+            Integer operatorId, Integer approverId, String reason) {
+
         if (refundFen <= 0) {
             return null;
         }
@@ -312,6 +322,9 @@ public class DrawerSessionServiceImpl extends ServiceImpl<DrawerSessionMapper, D
         int newBalance = currentBalance + delta;
         String movementNo = "CM_REF_" + shopId + "_" + System.currentTimeMillis();
 
+        boolean isReversal = (originalLedger != null && PaymentLedger.ENTRY_TYPE_REVERSAL.equals(originalLedger.getEntry_type()))
+                || (reason != null && (reason.contains("反结账") || reason.contains("冲正")));
+
         CashMovement movement = CashMovement.builder()
                 .movement_no(movementNo)
                 .drawer_session_id(session.getId())
@@ -319,8 +332,9 @@ public class DrawerSessionServiceImpl extends ServiceImpl<DrawerSessionMapper, D
                 .movement_type(CashMovement.TYPE_CASH_REFUND)
                 .amount_fen(delta)
                 .current_balance_fen(newBalance)
-                .reason_code("CASH_REFUND")
-                .remark(StringUtils.hasText(reason) ? reason : "现金退款/反结账现金冲正")
+                .reason_code(isReversal ? "UNCHECKOUT_REVERSAL" : "CASH_REFUND")
+                .remark(StringUtils.hasText(reason) ? reason : (isReversal ? "反结账现金冲正" : "现金退款"))
+                .approver_id(approverId)
                 .operator_id(operatorId != null ? operatorId : session.getOpened_by())
                 .order_id(order != null && order.getId() != null ? order.getId().longValue() : null)
                 .order_no(order != null ? order.getOrder_no() : null)
@@ -541,6 +555,21 @@ public class DrawerSessionServiceImpl extends ServiceImpl<DrawerSessionMapper, D
     }
 
     @Override
+    public List<CashMovement> listOrderRefundProof(Order order, List<Long> refundLedgerIds) {
+        if (order == null || order.getId() == null || order.getShop_id() == null
+                || !StringUtils.hasText(order.getOrder_no()) || refundLedgerIds == null) {
+            throw new IllegalArgumentException("现金退款查询必须绑定门店、订单和原退款流水");
+        }
+        List<CashMovement> result = new ArrayList<>();
+        for (int start = 0; start < refundLedgerIds.size(); start += 512) {
+            result.addAll(cashMovementMapper.selectOrderRefundProof(order.getShop_id(),
+                    order.getId().longValue(), order.getOrder_no(),
+                    refundLedgerIds.subList(start, Math.min(start + 512, refundLedgerIds.size()))));
+        }
+        return result;
+    }
+
+    @Override
     public List<CashMovement> listMovements(Long drawerSessionId) {
         if (drawerSessionId == null) {
             return Collections.emptyList();
@@ -599,7 +628,14 @@ public class DrawerSessionServiceImpl extends ServiceImpl<DrawerSessionMapper, D
             if (CashMovement.TYPE_CASH_SALE.equals(m.getMovement_type())) {
                 cashSaleFen += m.getAmount_fen() != null ? m.getAmount_fen() : 0;
             } else if (CashMovement.TYPE_CASH_REFUND.equals(m.getMovement_type())) {
-                cashRefundFen += Math.abs(m.getAmount_fen() != null ? m.getAmount_fen() : 0);
+                boolean isReversal = "UNCHECKOUT_REVERSAL".equals(m.getReason_code())
+                        || "CASH_REVERSAL".equals(m.getReason_code())
+                        || (m.getRemark() != null && (m.getRemark().contains("反结账") || m.getRemark().contains("冲正")));
+                if (isReversal) {
+                    cashSaleFen += m.getAmount_fen() != null ? m.getAmount_fen() : 0;
+                } else {
+                    cashRefundFen += Math.abs(m.getAmount_fen() != null ? m.getAmount_fen() : 0);
+                }
             } else if (CashMovement.TYPE_CASH_IN.equals(m.getMovement_type())) {
                 cashInFen += m.getAmount_fen() != null ? m.getAmount_fen() : 0;
             } else if (CashMovement.TYPE_CASH_OUT.equals(m.getMovement_type())) {
@@ -608,6 +644,7 @@ public class DrawerSessionServiceImpl extends ServiceImpl<DrawerSessionMapper, D
                 cashDropFen += Math.abs(m.getAmount_fen() != null ? m.getAmount_fen() : 0);
             }
         }
+        cashSaleFen = Math.max(0, cashSaleFen);
 
         int expectedCashFen = session.getExpected_cash_fen() != null
                 ? session.getExpected_cash_fen()
@@ -650,6 +687,7 @@ public class DrawerSessionServiceImpl extends ServiceImpl<DrawerSessionMapper, D
             Map<String, Integer> channelFen = new LinkedHashMap<>();
             int totalNetFen = 0;
             java.util.Set<String> orderSet = new java.util.HashSet<>();
+            java.util.Map<String, Integer> orderNetAmt = new java.util.LinkedHashMap<>();
 
             for (PaymentLedger pl : ledgers) {
                 String ch = PaymentChannelCatalog.reportingCode(
@@ -657,8 +695,13 @@ public class DrawerSessionServiceImpl extends ServiceImpl<DrawerSessionMapper, D
                 int amt = pl.getAmount_fen() != null ? pl.getAmount_fen() : 0;
                 channelFen.put(ch, channelFen.getOrDefault(ch, 0) + amt);
                 totalNetFen += amt;
-                if (pl.getOrder_no() != null) {
-                    orderSet.add(pl.getOrder_no());
+                if (StringUtils.hasText(pl.getOrder_no())) {
+                    orderNetAmt.merge(pl.getOrder_no(), amt, Integer::sum);
+                }
+            }
+            for (java.util.Map.Entry<String, Integer> e : orderNetAmt.entrySet()) {
+                if (e.getValue() > 0) {
+                    orderSet.add(e.getKey());
                 }
             }
 
@@ -685,10 +728,11 @@ public class DrawerSessionServiceImpl extends ServiceImpl<DrawerSessionMapper, D
                     return created;
                 });
                 int amount = pl.getAmount_fen() != null ? pl.getAmount_fen() : 0;
-                if (PaymentLedger.ENTRY_TYPE_REFUND.equals(pl.getEntry_type())
-                        || PaymentLedger.ENTRY_TYPE_REVERSAL.equals(pl.getEntry_type())) {
+                if (PaymentLedger.ENTRY_TYPE_REFUND.equals(pl.getEntry_type())) {
                     row.put("refund_count", ((Integer) row.get("refund_count")) + 1);
                     row.put("refund_amount_fen", ((Long) row.get("refund_amount_fen")) + Math.abs((long) amount));
+                } else if (PaymentLedger.ENTRY_TYPE_REVERSAL.equals(pl.getEntry_type())) {
+                    row.put("transaction_count", Math.max(0, ((Integer) row.get("transaction_count")) - 1));
                 } else {
                     row.put("transaction_count", ((Integer) row.get("transaction_count")) + 1);
                 }
@@ -743,6 +787,23 @@ public class DrawerSessionServiceImpl extends ServiceImpl<DrawerSessionMapper, D
         integrity.put("source_watermarks", sourceWatermarks);
         integrity.put("report_hash", sha256(session.getSession_no() + "|" + expectedCashFen + "|"
                 + countedCashFen + "|" + varianceFen + "|" + maxLedgerId + "|" + maxMovementId));
+        int excludedTestCount = 0;
+        int excludedTestAmountFen = 0;
+        if (paymentLedgerService != null) {
+            List<PaymentLedger> testLedgers = paymentLedgerService.list(new QueryWrapper<PaymentLedger>()
+                    .eq("drawer_session_id", drawerSessionId)
+                    .eq("is_test", 1)
+                    .eq("status", PaymentLedger.STATUS_SUCCEEDED));
+            excludedTestCount = testLedgers.size();
+            for (PaymentLedger pl : testLedgers) {
+                if (pl.getAmount_fen() != null) {
+                    excludedTestAmountFen += pl.getAmount_fen();
+                }
+            }
+        }
+        report.put("test_orders_excluded_count", excludedTestCount);
+        report.put("test_orders_excluded_amount_fen", excludedTestAmountFen);
+
         report.put("integrity", integrity);
 
         return report;
@@ -920,7 +981,7 @@ public class DrawerSessionServiceImpl extends ServiceImpl<DrawerSessionMapper, D
                 }
             }
             if (!paidOrderNos.isEmpty() && orderService != null) {
-                QueryWrapper<Order> q = new QueryWrapper<Order>().in("order_no", paidOrderNos);
+                QueryWrapper<Order> q = new QueryWrapper<Order>().in("order_no", paidOrderNos).eq("transac_status", "success");
                 if (session != null && session.getShop_id() != null) {
                     q.eq("shop_id", session.getShop_id());
                 }
@@ -960,8 +1021,8 @@ public class DrawerSessionServiceImpl extends ServiceImpl<DrawerSessionMapper, D
 
                     if (!orderIds.isEmpty() && orderDetailService != null) {
                         QueryWrapper<OrderDetail> dq = new QueryWrapper<OrderDetail>()
-                                .in("m_id", orderIds)
-                                .ne("line_type", "combo_component");
+                                .in("mId", orderIds)
+                                .and(lines -> lines.isNull("line_type").or().ne("line_type", "combo_component"));
                         List<OrderDetail> details = orderDetailService.list(dq);
                         if (details != null && !details.isEmpty()) {
                             long refundCount = 0L, refundAmountFen = 0L, giveCount = 0L;

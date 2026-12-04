@@ -77,6 +77,9 @@ public class KdsWorkflowHoldService {
     @Transactional
     public Map<String, Object> release(int shopId, int detailId) {
         OrderDetail detail = requireDetail(shopId, detailId);
+        if ("refunded".equalsIgnoreCase(detail.getLine_status()) || "refunded".equalsIgnoreCase(detail.getOrder_rece())) {
+            throw new IllegalArgumentException("已退菜品无法起菜");
+        }
         detail.setOrder_rece("rec_order");
         orderDetailService.updateById(detail);
         pushDishHoldFlags(shopId, detailId, detail, 0);

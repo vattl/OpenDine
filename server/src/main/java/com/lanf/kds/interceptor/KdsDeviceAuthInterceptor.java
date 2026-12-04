@@ -87,14 +87,14 @@ public class KdsDeviceAuthInterceptor implements HandlerInterceptor {
             return true;
         }
 
-        // 3. 校验设备令牌（HTTP 强制 Header-only，退役 URL query token）
+        // 3. 校验设备令牌（HTTP 强制 Header-only，无论是否携带 Header 均退役拒绝 URL query token）
+        if (request.getParameter("device_token") != null) {
+            auditDenied(request, null, "query_token_deprecated");
+            writeJson(response, 401, "已废弃 URL 查询参数传递令牌，请在请求头携带 X-Kds-Device-Token");
+            return false;
+        }
         String token = request.getHeader(KdsDeviceAuth.HEADER_DEVICE_TOKEN);
         if (token == null || token.trim().isEmpty()) {
-            if (request.getParameter("device_token") != null) {
-                auditDenied(request, null, "query_token_deprecated");
-                writeJson(response, 401, "已废弃 URL 查询参数传递令牌，请在请求头携带 X-Kds-Device-Token");
-                return false;
-            }
             auditDenied(request, null, "missing_kds_device_token");
             writeJson(response, 401, "缺少厨显设备令牌 X-Kds-Device-Token");
             return false;

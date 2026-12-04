@@ -1,5 +1,7 @@
 # POS商业化收银、交班、日结与对账系统：三端构建产物与部署迁移手册
 
+> **历史版本资料，不是当前安装步骤。** 新安装请使用 [从空服务器到首次登录](DEPLOYMENT.md)。本文保留历史路径、域名、产物与自动迁移描述以供追溯；当前业务进程不会自动执行全部 SQL，也不能用本文的旧双模表述替代云端权威 KDS 架构。已有实例升级需核对具体版本与实际 schema 后专项迁移。
+
 > **文档版本**：v1.0.0 (Commercial Production Release)  
 > **发布日期**：2026-10-03  
 > **适用范围**：云端服务端（Server）、管理/收银客户端（Cashier POS & Admin）、厨显端（KDS App）  
@@ -14,7 +16,7 @@
 | 端别 | 平台/格式 | 产物物理绝对路径 | 文件大小 | 生产配置/特征 |
 | :--- | :--- | :--- | :--- | :--- |
 | **云端服务端 (Server)** | Java Runnable JAR | `server/target/diancan-0.0.1-SNAPSHOT.jar` | ~70 MB | 包含 V014~V018 Flyway 迁移脚本、不可变账本服务、渠道对账引擎、影子切读控制器 |
-| **收银与管理端 (Cashier POS)** | Windows 64位桌面端 | `admin_panel_flutter/build/windows/x64/runner/Release/laofei_cashier.exe` | 91.6 KB (主程序) + 资源/动态库 | 生产环境 API 锁死（`https://www.laofei.com.cn`）、不可变账本盲盘交班、Z报表热敏排版 |
+| **收银与管理端 (Cashier POS)** | Windows 64位桌面端 | `admin_panel_flutter/build/windows/x64/runner/Release/laofei_cashier.exe` | 91.6 KB (主程序) + 资源/动态库 | 生产环境 API 锁死（`https://api.opendine.example.com`）、不可变账本盲盘交班、Z报表热敏排版 |
 | **收银与管理端 (Cashier POS)** | Android 离线/手持 APK | `admin_panel_flutter/build/app/outputs/flutter-apk/app-release.apk` | 79.0 MB | 适配 Android 7.0+ POS 触屏终端、蓝牙/USB 小票打印、渠道对账三层全景审核 |
 | **厨显端 (KDS App)** | Windows 64位桌面端 | `KDS_front/kds_app/build/windows/x64/runner/Release/kds_app.exe` | 可执行程序 + runner资源 | 局域网+云端双通道无感容灾，支持厨房流水大屏触控与叫号联控 |
 | **厨显端 (KDS App)** | Android 挂壁平板 APK | `KDS_front/kds_app/build/app/outputs/flutter-apk/app-release.apk` | 57.7 MB | 适配 10寸~21寸 厨房商用挂壁平板，WebSocket 长连接心跳保活 |
@@ -165,7 +167,7 @@ sudo systemctl status diancan
 ```nginx
 server {
     listen 443 ssl http2;
-    server_name www.laofei.com.cn;
+    server_name api.opendine.example.com;
 
     ssl_certificate /etc/nginx/ssl/laofei.crt;
     ssl_certificate_key /etc/nginx/ssl/laofei.key;

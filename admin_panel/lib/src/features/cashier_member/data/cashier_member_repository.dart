@@ -15,6 +15,10 @@ abstract class CashierMemberRepository {
     required String phone,
     required double amount,
     required double giftAmount,
+    String paymentMethod = 'CASH',
+    String? idempotencyKey,
+    String? remark,
+    String? approvalToken,
   });
 
   Future<void> bindOrder({required int orderId, required String phone});
@@ -52,6 +56,20 @@ abstract class CashierMemberRepository {
     String? phone,
     int? memberId,
   });
+
+  /// 查询重复手机号会员分组
+  Future<List<DuplicateMemberGroup>> loadDuplicates();
+
+  /// 单组主次会员原子性合并
+  Future<MemberMergeResult> mergeMembers({
+    required int primaryUserId,
+    required int secondaryUserId,
+    String reason = '管理员手动合并',
+  });
+
+  /// 全量治理历史重复会员
+  Future<int> mergeAllDuplicates();
+
 }
 
 class MemberNotFoundException implements Exception {

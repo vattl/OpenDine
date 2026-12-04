@@ -35,7 +35,7 @@ import java.util.stream.Collectors;
  * 不再返回全 0。
  */
 @RestController
-@RequestMapping("/admin/daily")
+@RequestMapping({"/admin/daily", "/cashier/daily"})
 public class AdminDailyController {
 
     private static final org.slf4j.Logger log = org.slf4j.LoggerFactory.getLogger(AdminDailyController.class);
@@ -61,15 +61,20 @@ public class AdminDailyController {
      * 日结页面单接口聚合：返回营业日权威时序、销售总额/扣除/退款 Summary、支付渠道 Channels、
      * 预检阻断项 Blockers、预检 Token 及已结快照信息，防止多接口调用产生参数名错位与数据不对称。
      */
+    public R getDailyContext(String statDate, String date, Integer minutes) {
+        return getDailyContext(statDate, date, minutes, "ALL");
+    }
+
     @GetMapping("/context")
     public R getDailyContext(@RequestParam(name = "stat_date", required = false) String statDate,
                              @RequestParam(name = "date", required = false) String date,
-                             @RequestParam(required = false) Integer minutes) {
+                             @RequestParam(required = false) Integer minutes,
+                             @RequestParam(name = "merchant_key", required = false, defaultValue = "ALL") String merchantKey) {
         String effectiveDate = (statDate != null && !statDate.trim().isEmpty()) ? statDate : date;
         Integer shopId = AdminShopRequest.getResolvedShopId(request);
         try {
             Integer adminId = (Integer) request.getAttribute(SysInterceptor.ATTR_ADMIN_ID);
-            Map<String, Object> res = dailyCloseService.getDailyContext(shopId, adminId, effectiveDate, minutes);
+            Map<String, Object> res = dailyCloseService.getDailyContext(shopId, adminId, effectiveDate, minutes, merchantKey);
             return R.ok(res);
         } catch (com.lanf.common.ApiException e) {
             throw e;
@@ -133,12 +138,14 @@ public class AdminDailyController {
         boolean force = body != null && Boolean.TRUE.equals(body.get("force"));
         String idempotencyKey = body != null && body.get("idempotency_key") != null
                 ? String.valueOf(body.get("idempotency_key")) : null;
+        String merchantKey = body != null && body.get("merchant_key") != null
+                ? String.valueOf(body.get("merchant_key")) : "ALL";
 
         Integer shopId = AdminShopRequest.getResolvedShopId(request);
         Integer adminId = (Integer) request.getAttribute(SysInterceptor.ATTR_ADMIN_ID);
         try {
             Map<String, Object> settleRes = dailyCloseService.settle(
-                    shopId, adminId, statDateStr, precheckToken, password, force, idempotencyKey
+                    shopId, adminId, statDateStr, precheckToken, password, force, idempotencyKey, merchantKey
             );
             com.lanf.entity.DailyCloseSnapshot snapshot = (com.lanf.entity.DailyCloseSnapshot) settleRes.get("snapshot");
             return R.ok()
@@ -158,10 +165,11 @@ public class AdminDailyController {
     }
 
     @GetMapping("/z-report")
-    public R zReport(@RequestParam(required = false) String stat_date) {
+    public R zReport(@RequestParam(required = false) String stat_date,
+                     @RequestParam(name = "merchant_key", required = false) String merchant_key) {
         Integer shopId = AdminShopRequest.getResolvedShopId(request);
         try {
-            Map<String, Object> res = dailyCloseService.generateZReport(shopId, stat_date);
+            Map<String, Object> res = dailyCloseService.generateZReport(shopId, stat_date, merchant_key);
             return R.ok().put("zReport", res);
         } catch (com.lanf.common.ApiException e) {
             throw e;
@@ -456,7 +464,6 @@ public class AdminDailyController {
     private QueryWrapper<Order> businessDayOrderQuery(Date[] win, Integer shopId) {
         QueryWrapper<Order> q = new QueryWrapper<Order>()
                 .eq("transac_status", "success")
-                .eq("merchantId", 1)
                 .and(w -> w.ge("pay_time", win[0]).lt("pay_time", win[1])
                         .or(ow -> ow.isNull("pay_time").ge("order_time", win[0]).lt("order_time", win[1])))
                 .and(qw -> qw.in("order_receiving", "rec_order", "off_order")

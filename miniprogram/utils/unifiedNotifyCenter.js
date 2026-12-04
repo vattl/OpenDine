@@ -27,6 +27,8 @@ const CHECKOUT_SENSITIVE_ROUTES = [
 ];
 
 let socketTask = null;
+let socketGeneration = 0;
+let activeContext = null;
 let connected = false;
 let started = false;
 let manualStop = false;
@@ -307,6 +309,7 @@ export async function syncUnreadNotifications() {
     if (!openid || !token) return;
 
     const shopId = Number(getCurrentShopId()) || 1;
+    const generation = socketGeneration;
     const lastSeqId = getLastSeqId();
     const res = await requestUtil({
       url: `/user/notifications/sync?shop_id=${shopId}&last_seq_id=${lastSeqId}&limit=50`,
@@ -314,7 +317,7 @@ export async function syncUnreadNotifications() {
       header: token ? { "X-User-Token": token } : {},
       showLoading: false,
     });
-    if (!res || res.code !== 0 || !res.data) return;
+    if (generation !== socketGeneration || token !== getStoredUserToken() || !res || res.code !== 0 || !res.data) return;
     const { items, server_head_seq_id } = res.data;
     if (Array.isArray(items) && items.length > 0) {
       items.forEach((envelope) => {
@@ -604,8 +607,21 @@ export function handleIncomingEnvelope(envelope) {
     return;
   }
 
-  // 3. P0 出餐取餐强提醒
+  // 3. P0 出餐取餐强提醒（仅推送给对应下单用户的 USER 精准事件，忽略全店 SHOP 广播）
   if (eventType === "ORDER_READY_FOR_PICKUP" || eventType === "MEAL_PICKUP_READY") {
+    const target = envelope.target || {};
+    const scope = String(target.scope || "").toUpperCase();
+    if (eventType === "MEAL_PICKUP_READY" && scope !== "USER") {
+      return;
+    }
+    const targetOpenid = String(target.openid || "").trim();
+    const myOpenid = String(activeOpenid || "").trim();
+    if (targetOpenid && (!myOpenid || targetOpenid !== myOpenid)) {
+      return;
+    }
+    if (scope === "SHOP") {
+      return;
+    }
     const pickupCode = payload.pickup_code || payload.pickupCode || payload.order_id || payload.orderId || "";
     const tableNumber = payload.table_number || payload.tableNumber || "";
     try {
@@ -617,7 +633,14 @@ export function handleIncomingEnvelope(envelope) {
       title: "您的餐品已全部制作完成！",
       subtitle: tableNumber ? `桌号 ${tableNumber} · 请凭取餐号前往取餐口` : (payload.message || "请凭取餐号前往取餐口取餐"),
       actionText: strategy.action_text || "查看详情",
-      actionRoute: strategy.action_route || (payload.order_id ? `/packageOther/order-details/details?id=${payload.order_id}` : ""),
+      actionRoute:
+        strategy.action_route ||
+        ((payload.order_no || payload.orderNo)
+          ? `/packageOther/order-details/details?order_no=${payload.order_no || payload.orderNo}`
+          : payload.order_id
+            ? `/packageOther/order-details/details?id=${payload.order_id}`
+            : ""),
+      durationMs: 3000,
       messageIds: envelope.message_id ? [envelope.message_id] : [],
     };
     notifyUiListeners();
@@ -709,9 +732,6 @@ export function buildUnifiedWebSocketUrl() {
     wsBase = `wss://${base}/ws/v1/notify`;
   }
 
-  const app = typeof getApp === "function" ? getApp() : null;
-  const openid = (app && app.globalData && app.globalData.openid) || wx.getStorageSync("openid") || "";
-  const token = getStoredUserToken() || "";
   const shopId = Number(getCurrentShopId()) || 1;
   const lastSeqId = getLastSeqId();
 
@@ -720,36 +740,18 @@ export function buildUnifiedWebSocketUrl() {
     `shop_id=${encodeURIComponent(shopId)}`,
     `last_seq_id=${encodeURIComponent(lastSeqId)}`,
   ];
-  if (openid) {
-    query.push(`openid=${encodeURIComponent(openid)}`);
-  }
-  if (token) {
-    query.push(`token=${encodeURIComponent(token)}`);
-    query.push(`user_token=${encodeURIComponent(token)}`);
-  }
   return `${wsBase}?${query.join("&")}`;
 }
 
 export function sendBindContextFrame() {
   if (!connected || !socketTask || typeof socketTask.send !== "function") return;
   try {
-    const app = typeof getApp === "function" ? getApp() : null;
-    const openid = (app && app.globalData && app.globalData.openid) || wx.getStorageSync("openid") || "";
-    const token = getStoredUserToken() || "";
     const shopId = Number(getCurrentShopId()) || 1;
     socketTask.send({
       data: JSON.stringify({
         frame_type: "BIND_CONTEXT",
         shop_id: shopId,
-        openid,
-        token,
-        user_token: token,
-        payload: {
-          shop_id: shopId,
-          openid,
-          token,
-          user_token: token,
-        },
+        payload: { shop_id: shopId },
       }),
     });
   } catch (e) {
@@ -760,13 +762,32 @@ export function sendBindContextFrame() {
 /**
  * 当登录状态更新或门店切换时，主动刷新连接上下文并拉取增量未读消息
  */
+function notificationContext() {
+  const app = typeof getApp === "function" ? getApp() : null;
+  return JSON.stringify([app?.globalData?.openid || "", getStoredUserToken(), getCurrentShopId()]);
+}
+
 export function notifyContextChanged() {
-  if (connected && socketTask) {
-    sendBindContextFrame();
-  } else {
-    ensureUnifiedNotifySocketStarted();
+  const context = notificationContext();
+  if (context !== activeContext) {
+    stopUnifiedNotifySocket();
+    activeContext = context;
+    processedMessageIds.length = 0;
+    processedMessageIdSet.clear();
+    pendingCouponEnvelopes = [];
+    clearTimeout(couponBatchTimer);
+    clearTimeout(modalCooldownTimer);
+    activeModalSlot = null;
+    modalWaitQueue = [];
+    Object.keys(uiState).forEach(key => { uiState[key] = null; });
+    const cursorScope = JSON.stringify([wx.getStorageSync("openid") || "", wx.getStorageSync("notificationAuthRevision") || 0, getCurrentShopId()]);
+    if (wx.getStorageSync(SEQ_STORAGE_KEY + "_scope") !== cursorScope) {
+      wx.removeStorageSync(SEQ_STORAGE_KEY);
+      wx.setStorageSync(SEQ_STORAGE_KEY + "_scope", cursorScope);
+    }
+    notifyUiListeners();
   }
-  syncUnreadNotifications();
+  ensureUnifiedNotifySocketStarted();
 }
 
 function startHeartbeat() {
@@ -813,7 +834,8 @@ function scheduleReconnect() {
 
 function connectUnifiedSocket() {
   if (manualStop || !started) return;
-  if (connected && socketTask) return;
+  if (socketTask) return;
+  const generation = ++socketGeneration;
   const url = buildUnifiedWebSocketUrl();
   if (!url) {
     scheduleReconnect();
@@ -830,6 +852,7 @@ function connectUnifiedSocket() {
       url,
       header,
       fail: () => {
+        if (generation !== socketGeneration) return;
         connected = false;
         socketTask = null;
         if (!manualStop) scheduleReconnect();
@@ -849,6 +872,7 @@ function connectUnifiedSocket() {
   }
 
   socketTask.onOpen(() => {
+    if (generation !== socketGeneration) return;
     connected = true;
     reconnectAttempt = 0;
     clearReconnectTimer();
@@ -857,6 +881,7 @@ function connectUnifiedSocket() {
   });
 
   socketTask.onMessage((res) => {
+    if (generation !== socketGeneration) return;
     if (!res || !res.data) return;
     try {
       const parsed = typeof res.data === "string" ? JSON.parse(res.data) : res.data;
@@ -867,10 +892,12 @@ function connectUnifiedSocket() {
   });
 
   socketTask.onError(() => {
+    if (generation !== socketGeneration) return;
     connected = false;
   });
 
   socketTask.onClose(() => {
+    if (generation !== socketGeneration) return;
     connected = false;
     socketTask = null;
     stopHeartbeat();
@@ -879,6 +906,7 @@ function connectUnifiedSocket() {
 }
 
 export function ensureUnifiedNotifySocketStarted() {
+  if (notificationContext() !== activeContext) return notifyContextChanged();
   ensureGlobalEventListeners();
   manualStop = false;
   if (!started) {
@@ -897,6 +925,7 @@ export function isUnifiedNotifySocketConnected() {
 }
 
 export function stopUnifiedNotifySocket() {
+  socketGeneration++;
   manualStop = true;
   started = false;
   connected = false;

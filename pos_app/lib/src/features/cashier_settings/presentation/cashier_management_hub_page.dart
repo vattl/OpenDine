@@ -20,6 +20,7 @@ class CashierManagementHubPage extends StatefulWidget {
     required this.kdsAvailable,
     this.client,
     this.permissions = const {},
+    this.isSuperAdmin = false,
     this.currentShopId,
     this.onPasswordChanged,
     this.onOpenKdsDiagnostics,
@@ -33,6 +34,7 @@ class CashierManagementHubPage extends StatefulWidget {
   final bool kdsAvailable;
   final AdminApiClient? client;
   final Set<String> permissions;
+  final bool isSuperAdmin;
   final int? currentShopId;
   final VoidCallback? onPasswordChanged;
   final VoidCallback? onOpenKdsDiagnostics;
@@ -54,6 +56,7 @@ class _CashierManagementHubPageState extends State<CashierManagementHubPage> {
   void initState() {
     super.initState();
     _selected = widget.initialDestination;
+    _detailOpen = widget.initialDestination != null;
     _overview = widget.repository.loadSettingsOverview();
   }
 
@@ -66,9 +69,14 @@ class _CashierManagementHubPageState extends State<CashierManagementHubPage> {
         !setEquals(oldWidget.permissions, widget.permissions)) {
       // A new security/store context cannot retain old forms or pending results.
       _detailKey = GlobalKey<SettingsDetailPageState>();
-      _selected = null;
-      _detailOpen = false;
+      _selected = widget.initialDestination;
+      _detailOpen = widget.initialDestination != null;
       _overview = widget.repository.loadSettingsOverview();
+    } else if (oldWidget.initialDestination != widget.initialDestination &&
+        widget.initialDestination != null) {
+      _selected = widget.initialDestination;
+      _detailOpen = true;
+      _detailKey = GlobalKey<SettingsDetailPageState>();
     }
   }
 
@@ -89,7 +97,7 @@ class _CashierManagementHubPageState extends State<CashierManagementHubPage> {
       setState(() => _overview = widget.repository.loadSettingsOverview());
 
   @override
-  Widget build(BuildContext context) => ColoredBox(
+  Widget build(BuildContext context) => Material(
       color: context.cashier.canvas,
       child: FutureBuilder<CashierSettingsOverview>(
       future: _overview,
@@ -106,6 +114,7 @@ class _CashierManagementHubPageState extends State<CashierManagementHubPage> {
         final destinations = visibleSettingsDestinations(
           snapshot.data!,
           widget.permissions,
+          isSuperAdmin: widget.isSuperAdmin,
         );
         if (destinations.isEmpty) {
           return const SettingsEmptyState(
@@ -129,6 +138,7 @@ class _CashierManagementHubPageState extends State<CashierManagementHubPage> {
           storeName: widget.storeName,
           client: widget.client,
           permissions: widget.permissions,
+          isSuperAdmin: widget.isSuperAdmin,
           currentShopId: widget.currentShopId,
           onPasswordChanged: widget.onPasswordChanged,
           kdsRuntime: widget.kdsRuntime,
@@ -160,10 +170,15 @@ class _CashierManagementHubPageState extends State<CashierManagementHubPage> {
     final theme = context.cashier;
     final filtered = destinations
         .where(
-          (d) =>
-              _query.isEmpty ||
-              d.label.contains(_query) ||
-              d.sections.any((s) => s.label.contains(_query)),
+          (d) {
+            final sections = d.visibleSections(
+              widget.permissions,
+              isSuperAdmin: widget.isSuperAdmin,
+            );
+            return _query.isEmpty ||
+                d.label.contains(_query) ||
+                sections.any((s) => s.label.contains(_query));
+          },
         )
         .toList();
     return DecoratedBox(
@@ -224,6 +239,7 @@ class _CashierManagementHubPageState extends State<CashierManagementHubPage> {
                         ),
                         onTap: () => _select(d),
                         child: Container(
+                          key: const Key('settings-tile-'),
                           constraints: const BoxConstraints(minHeight: 48),
                           decoration: BoxDecoration(
                             border: Border(
@@ -255,7 +271,7 @@ class _CashierManagementHubPageState extends State<CashierManagementHubPage> {
                                 ),
                               ),
                               Text(
-                                '${d.sections.length}',
+                                '${d.visibleSections(widget.permissions, isSuperAdmin: widget.isSuperAdmin).length}',
                                 style: TextStyle(
                                   fontSize: 11,
                                   color: theme.inkMuted,

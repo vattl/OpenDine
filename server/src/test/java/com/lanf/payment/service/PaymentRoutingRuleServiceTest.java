@@ -152,4 +152,49 @@ class PaymentRoutingRuleServiceTest {
         verify(ruleMapper).updateById(argThat(r -> r.getId().equals(102L) && r.getPriority() == 20));
         verify(ruleMapper).updateById(argThat(r -> r.getId().equals(103L) && r.getPriority() == 10));
     }
+
+    @Test
+    void simulateWithPlatformDimension() {
+        PaymentRoutingRuleEntity cashierRule = new PaymentRoutingRuleEntity();
+        cashierRule.setId(21L);
+        cashierRule.setShop_id(1);
+        cashierRule.setChannel("wechat");
+        cashierRule.setRule_name("收银端专属商户");
+        cashierRule.setPriority(200);
+        cashierRule.setEnabled(1);
+        cashierRule.setTarget_merchant_key("cashier_mch");
+        cashierRule.setMatch_mode("ALL");
+        cashierRule.setConditions_json("{\"platforms\":[\"cashier\"]}");
+
+        PaymentRoutingRuleEntity mpRule = new PaymentRoutingRuleEntity();
+        mpRule.setId(22L);
+        mpRule.setShop_id(1);
+        mpRule.setChannel("wechat");
+        mpRule.setRule_name("小程序专属商户");
+        mpRule.setPriority(150);
+        mpRule.setEnabled(1);
+        mpRule.setTarget_merchant_key("mp_mch");
+        mpRule.setMatch_mode("ALL");
+        mpRule.setConditions_json("{\"platforms\":[\"mini_program\"]}");
+
+        when(ruleMapper.selectList(any())).thenReturn(Arrays.asList(cashierRule, mpRule));
+        when(merchantConfigService.isMerchantPayReady(eq(1), eq("wechat"), eq("cashier_mch"))).thenReturn(true);
+        when(merchantConfigService.isMerchantPayReady(eq(1), eq("wechat"), eq("mp_mch"))).thenReturn(true);
+
+        Map<String, Object> bodyCashier = new HashMap<>();
+        bodyCashier.put("channel", "wechat");
+        bodyCashier.put("platform", "cashier");
+        Map<String, Object> resCashier = service.simulate(1, bodyCashier);
+        assertTrue((Boolean) resCashier.get("matched"));
+        assertEquals("cashier_mch", resCashier.get("effectiveMerchantKey"));
+        assertEquals("cashier", resCashier.get("inputPlatform"));
+
+        Map<String, Object> bodyMp = new HashMap<>();
+        bodyMp.put("channel", "wechat");
+        bodyMp.put("platform", "mini_program");
+        Map<String, Object> resMp = service.simulate(1, bodyMp);
+        assertTrue((Boolean) resMp.get("matched"));
+        assertEquals("mp_mch", resMp.get("effectiveMerchantKey"));
+        assertEquals("mini_program", resMp.get("inputPlatform"));
+    }
 }

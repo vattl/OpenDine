@@ -392,7 +392,11 @@ class _CashierSettingsVersionPageState
   Widget _buildPolicyCardsGrid(List<AppVersionPolicyItem> policies) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final crossCount = constraints.maxWidth >= 900 ? 2 : 1;
+        final crossCount = constraints.maxWidth >= 1380
+            ? 3
+            : constraints.maxWidth >= 860
+            ? 2
+            : 1;
         return GridView.builder(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
@@ -933,6 +937,20 @@ class _VersionPolicyEditDialogState extends State<_VersionPolicyEditDialog> {
   bool _isUploading = false;
   String? _uploadedFileName;
 
+  static String _toDisplayDownloadUrl(String url) {
+    final trimmed = url.trim();
+    if (trimmed.isEmpty) return trimmed;
+    final pkgIndex = trimmed.indexOf('/admin/app/packages/');
+    if (pkgIndex != -1) {
+      return trimmed.substring(pkgIndex);
+    }
+    final shortPkgIndex = trimmed.indexOf('/packages/');
+    if (shortPkgIndex != -1 && (trimmed.startsWith('http://') || trimmed.startsWith('https://'))) {
+      return '/admin/app${trimmed.substring(shortPkgIndex)}';
+    }
+    return trimmed;
+  }
+
   Future<void> _handlePickAndUploadPackage() async {
     try {
       final result = await FilePicker.platform.pickFiles(
@@ -969,7 +987,7 @@ class _VersionPolicyEditDialogState extends State<_VersionPolicyEditDialog> {
       setState(() {
         _isUploading = false;
         _uploadedFileName = uploadResult.fileName;
-        _downloadUrlController.text = uploadResult.downloadUrl;
+        _downloadUrlController.text = _toDisplayDownloadUrl(uploadResult.downloadUrl);
         _sha256Controller.text = uploadResult.sha256;
         _fileSizeController.text = uploadResult.fileSize.toString();
         if (uploadResult.packageType.isNotEmpty) {
@@ -1461,6 +1479,8 @@ class _VersionPolicyEditDialogState extends State<_VersionPolicyEditDialog> {
                         controller: _downloadUrlController,
                         decoration: InputDecoration(
                           labelText: '安装包下载地址 / App Store 链接',
+                          hintText: '默认相对路径（如 /admin/app/packages/...）或 http(s):// 绝对路径',
+                          helperText: '支持以 / 开头的相对路径（默认不暴露域名，复用当前服务）或 http(s):// 绝对路径',
                           border: const OutlineInputBorder(),
                           isDense: true,
                           suffixIcon: _isVerifyingUrl

@@ -1,0 +1,23 @@
+CREATE TABLE t_courier_cancellation (
+    id CHAR(36) CHARACTER SET ascii PRIMARY KEY,
+    shop_id INT NOT NULL,
+    order_id INT NOT NULL,
+    delivery_id BIGINT NOT NULL,
+    open_order_id BIGINT NOT NULL,
+    dispatch_attempt INT NOT NULL,
+    parent_order_no VARCHAR(64) COLLATE utf8mb4_bin NOT NULL,
+    state VARCHAR(16) NOT NULL,
+    requested_at DATETIME(6) NOT NULL,
+    next_query_at DATETIME(6) NOT NULL,
+    lease_token CHAR(36) CHARACTER SET ascii NULL,
+    query_attempts INT NOT NULL DEFAULT 0,
+    last_error VARCHAR(512) NULL,
+    confirmed_at DATETIME(6) NULL,
+    confirmation_source VARCHAR(16) NULL,
+    last_query_at DATETIME(6) NULL,
+    send_error VARCHAR(512) NULL,
+    raw_cancel JSON NULL,
+    liability_fee DECIMAL(10,2) NULL,
+    UNIQUE KEY uq_courier_cancel_source (shop_id,order_id,delivery_id,open_order_id,dispatch_attempt,parent_order_no),
+    KEY ix_courier_cancel_due (state,next_query_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;

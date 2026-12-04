@@ -1,10 +1,10 @@
 import 'dart:convert';
 
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/core/api_contract.dart';
-import 'package:admin_panel_flutter/src/features/pos/data/real_pos_repository.dart';
-import 'package:admin_panel_flutter/src/features/pos/domain/pos_models.dart';
-import 'package:admin_panel_flutter/src/features/tables/domain/dining_table.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/core/api_contract.dart';
+import 'package:pos_app/src/features/pos/data/real_pos_repository.dart';
+import 'package:pos_app/src/features/pos/domain/pos_models.dart';
+import 'package:pos_app/src/features/tables/domain/dining_table.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_http_transport.dart';

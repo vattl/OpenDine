@@ -1,9 +1,9 @@
 import 'dart:convert';
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/features/auth/data/auth_repository.dart';
-import 'package:admin_panel_flutter/src/features/auth/data/cashier_account_storage.dart';
-import 'package:admin_panel_flutter/src/features/auth/domain/auth_models.dart';
-import 'package:admin_panel_flutter/src/features/auth/presentation/cashier_login_page.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/features/auth/data/auth_repository.dart';
+import 'package:pos_app/src/features/auth/data/cashier_account_storage.dart';
+import 'package:pos_app/src/features/auth/domain/auth_models.dart';
+import 'package:pos_app/src/features/auth/presentation/cashier_login_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -29,6 +29,9 @@ class _FakeAuthRepository implements AuthRepository {
   @override
   Future<LoginSession> restoreSession(String token, {String actorName = ''}) =>
       throw UnimplementedError();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void main() {

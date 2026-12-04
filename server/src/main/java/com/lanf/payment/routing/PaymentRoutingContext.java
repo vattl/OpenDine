@@ -6,7 +6,7 @@ import java.util.Date;
 import java.util.List;
 
 /**
- * 支付商户路由评估上下文（全渠道统一，包含订单金额、就餐方式、下单时间及商品行项）。
+ * 支付商户路由评估上下文（全渠道统一，包含订单金额、就餐方式、下单时间、支付平台及商品行项）。
  */
 public class PaymentRoutingContext {
 
@@ -15,6 +15,7 @@ public class PaymentRoutingContext {
     public String diningType;
     public Date orderTime;
     public String currentMerchantId;
+    public String platform;
     public List<RoutingGoodsItem> goodsItems = new ArrayList<>();
 
     public PaymentRoutingContext() {
@@ -26,6 +27,11 @@ public class PaymentRoutingContext {
         this.diningType = diningType;
         this.currentMerchantId = currentMerchantId;
         this.orderTime = new Date();
+    }
+
+    public PaymentRoutingContext(Integer shopId, double paidYuan, String diningType, String currentMerchantId, String platform) {
+        this(shopId, paidYuan, diningType, currentMerchantId);
+        this.platform = platform;
     }
 
     public static class RoutingGoodsItem {

@@ -84,7 +84,7 @@ class AdminReportControllerDailyReportTest {
         assertEquals(10.0d, report.get("totalDiscount"));
         assertEquals(3.0d, report.get("totalRefund"));
         assertNotNull(report.get("receivableSummary"));
-        assertEquals(9100L, report.get("totalCollectionsFen"));
+        assertNull(report.get("totalCollectionsFen")); // Sales alone do not establish confirmed collections.
         verifyNoInteractions(orderService);
     }
 
@@ -270,5 +270,45 @@ class AdminReportControllerDailyReportTest {
         Map<?, ?> receivable = (Map<?, ?>) report.get("receivableSummary");
         assertEquals(10000L, receivable.get("chargedFen"));
         assertEquals(4000L, receivable.get("collectedFen"));
+    }
+
+    @Test
+    void businessOverviewReturnsSealedShopSalesWithoutInventingWalletSplitOrReceipt() {
+        request.addHeader("X-Shop-Id", "7");
+        Map<String, Object> report = new HashMap<>();
+        report.put("is_closed", true);
+        Map<String, Object> sales = new HashMap<>();
+        sales.put("net_sales_fen", 9500L);
+        sales.put("gross_sales_fen", 10500L);
+        sales.put("discount_amount_fen", 1000L);
+        sales.put("refund_amount_fen", 0L);
+        sales.put("order_count", 1L);
+        report.put("sales_summary", sales);
+        report.put("total_collections_fen", 9000L);
+        when(dailyCloseService.generateZReport(7, "2026-10-02")).thenReturn(report);
+
+        R response = controller.businessOverview("2026-10-02", "2026-10-02", 7, false);
+
+        assertEquals(0, response.get("code"));
+        Map<?, ?> overview = (Map<?, ?>) response.get("overview");
+        Map<?, ?> revenue = (Map<?, ?>) overview.get("revenue");
+        assertEquals(new BigDecimal("95.00"), revenue.get("revenue"));
+        assertEquals(new BigDecimal("105.00"), revenue.get("grossTotal"));
+        assertEquals(1L, revenue.get("orderCount"));
+        assertNull(revenue.get("storedConsume"));
+        assertNull(overview.get("printableText"));
+        Map<?, ?> reconciliation = (Map<?, ?>) overview.get("reconciliation");
+        assertNull(reconciliation.get("totalCollections"));
+        assertEquals("UNAVAILABLE", reconciliation.get("status"));
+        verifyNoInteractions(orderService, aggregate, userService);
+    }
+
+    @Test
+    void businessOverviewRejectsMissingHeaderAndConflictingShopBeforeAnyDataRead() {
+        assertEquals(4001, controller.businessOverview("2026-10-02", "2026-10-02", null, true).get("code"));
+        request.addHeader("X-Shop-Id", "7");
+        request.addParameter("shop_id", "8");
+        assertEquals(4001, controller.businessOverview("2026-10-02", "2026-10-02", 7, true).get("code"));
+        verifyNoInteractions(orderService, aggregate, userService, dailyCloseService);
     }
 }

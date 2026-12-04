@@ -1,0 +1,4866 @@
+{
+  "package": "AI Development OS",
+  "version": "4.3",
+  "edition": "Prototype Enforcement Full Edition",
+  "base_version": "4.2",
+  "base_file_count": 263,
+  "file_count_excluding_manifest": 971,
+  "inherited_missing_count": 0,
+  "files": [
+    {
+      "path": ".ai-runtime/README.md",
+      "sha256": "1b68fd25c80c461bca3fce2f00633d5d561d5b05c4b692df92480dcb804f41ce",
+      "size": 287
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-010-T01-implementer-final.md",
+      "sha256": "3dc56f22597be094e8aa8d73dd25cfd63f87c01a53d8a4b0ae75d8ad3457486e",
+      "size": 380
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-010-T01-spec-final.md",
+      "sha256": "fb4ea29b95c48a5975ca60c496e93ba926ea6d4501d41e6a869e2f2e165b43ef",
+      "size": 362
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-010-T01-spec-reaudit.md",
+      "sha256": "cfdc9f333d3a596fd211623718201c9644a870a2a10c0248dfbd9b26f2d0e644",
+      "size": 384
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-010-T02-implementer-final.md",
+      "sha256": "5566f2055f61a60e11125fb4f173b1dbbb3ca86e402ed5684a7c6593ac06d4c7",
+      "size": 380
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-010-T02-spec-final.md",
+      "sha256": "ef3f2f9416751cf4ac5492b083c3f64931a66848ab715702b3eaf91b6cdeca01",
+      "size": 362
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-010-T02-spec-reaudit.md",
+      "sha256": "60af429983fa50c020bad96cddb84535f6d9258cb1afbce5af9a0030f0d082d5",
+      "size": 384
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-010-T03-implementer-final.md",
+      "sha256": "0db25015cb941d03e00422eacadc14c2c0185834b30c3cd3b10762fdeb907702",
+      "size": 380
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-010-T03-spec-final.md",
+      "sha256": "b0513ad4c1c4ce1a9189e5057d2c11c399bc6412adbb7ef501c1e041cde79464",
+      "size": 362
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-010-T04-implementer-final.md",
+      "sha256": "bdb1dd99241a4168b0898c2a523bbc6247bfac709f42636c57a79d2c46e0b6ea",
+      "size": 380
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-011-T01-IMPLEMENTER-V2.md",
+      "sha256": "0c4fa85ab92079eb48047f7f4283b6139887becc4803f5a4f79d2112fc59b13c",
+      "size": 553
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-011-T01-IMPLEMENTER.md",
+      "sha256": "5cd8de54c953bed890a5e309453bd6844a6e24c41d8a88c5c0f0eb62446828be",
+      "size": 671
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-011-T01-QUALITY.md",
+      "sha256": "a9857e2683c33d4dd9975f4820ec5137b3d583c583576b0a44af99e9f93e2572",
+      "size": 367
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-011-T01-SPEC.md",
+      "sha256": "851e63db471756b8dfcd9239505a90b9cb9d31835c8926ea1a74926d4f34d674",
+      "size": 364
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-011-T02-IMPLEMENTER-V2.md",
+      "sha256": "e291a2b9ad49d3d668a1c3f0e37d391087e876b1d224fd21b5c0bc29767d9a45",
+      "size": 553
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-011-T02-IMPLEMENTER.md",
+      "sha256": "ceb6523e362739d11270aa6bf43856639fb28090e45c235fdeb24c543a1c752d",
+      "size": 671
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-011-T02-QUALITY.md",
+      "sha256": "d11e3c707dd7c4073eba68cf2c16d7cb4ba061ffb34c80b8418d0553a3ef71ac",
+      "size": 367
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-011-T02-SPEC.md",
+      "sha256": "157316b700b5847c823b78a19fba773f7790ba0fdf21ed414db42fc0f1e5ea82",
+      "size": 364
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-011-T03-IMPLEMENTER-V2.md",
+      "sha256": "33af64350dcea8a74f37d8d3f38a9be46768dec3a2a169feb6c946005add08f2",
+      "size": 553
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-011-T03-IMPLEMENTER.md",
+      "sha256": "437a2b1f8138e4f9edaff211d04bfd73fe361463e6ac1de81350b96947431b78",
+      "size": 671
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-011-T03-QUALITY.md",
+      "sha256": "5de4c9a485b6157ee4392f94dcfdb15bb071fbf57696d30086f04218067a4a3c",
+      "size": 367
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-011-T03-SPEC.md",
+      "sha256": "4cd468d6afd6de66c727d2d3ad0f0e42c38ae455aa3f2d9cd406e1870a4f4610",
+      "size": 364
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-011-T04-IMPLEMENTER-V2.md",
+      "sha256": "b0d668e366bf2a3087047d2711fae6e8fdf04d7a2bc3b5a2d8c9db5c5c755f89",
+      "size": 480
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-011-T04-IMPLEMENTER.md",
+      "sha256": "f09f50e4dae2373985e2d4e3b5c222a1dfbf4c2f20db3eafad3532729284f8ed",
+      "size": 367
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-011-T05-IMPLEMENTER-V2.md",
+      "sha256": "55f560a15dd65e45949dad7a7e865273ddffbb886bb26465ecabf38ae5785f22",
+      "size": 457
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-011-T05-IMPLEMENTER.md",
+      "sha256": "124147eca6ad9db7aaa79df7924c6968fd0ee1ab7204cca5cba481fc1eb4edc3",
+      "size": 367
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-011-T06-IMPLEMENTER.md",
+      "sha256": "6309caece8fdbe61ab7d72e105531fcaa1510f6083796e7df54da996bd9cad75",
+      "size": 367
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-011-T07-IMPLEMENTER.md",
+      "sha256": "a2cf5b91f56ef4f28f0ebb756e3d82a7bb7987371cbfedc3c7654af68ab3b468",
+      "size": 367
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-011-T08-IMPLEMENTER.md",
+      "sha256": "bb058f9ec233ebd3772e1f46bd7eceeac1ef255f6a3fb54be63ccc5056616987",
+      "size": 367
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-011-T09-IMPLEMENTER.md",
+      "sha256": "3e3fcd83b8086bb9fe9a9933690e8fef8f1e9049ae9f49c42ebdb17256e9e729",
+      "size": 345
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-011-T10-IMPLEMENTER.md",
+      "sha256": "b7d31fce01c63fa7c1ca0845c11b9c13531256343fc875a3b43501ce89ccd192",
+      "size": 367
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/WI-011-T11-IMPLEMENTER.md",
+      "sha256": "7758119ae1079f4b015b7f38b1ecd51f360c5a51e3f5c2ff3e9a7ff83201d231",
+      "size": 359
+    },
+    {
+      "path": ".ai-runtime/agent-dispatch/registry.jsonl",
+      "sha256": "0267413e4a540ea72a927d5d7dbdc973d98be5d695a76dfc1328f169e80ba0c9",
+      "size": 15828
+    },
+    {
+      "path": ".ai-runtime/journal/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": ".ai-runtime/locks/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": ".ai-runtime/registry.json",
+      "sha256": "0429ff3fb502b99a816bba30f0c3c792952c67d94aa167aaf0010aaf08a2855f",
+      "size": 1047
+    },
+    {
+      "path": ".ai/SKILL.md",
+      "sha256": "b630b5977f8399aa6caa5cb299dabbe52894e771446de84ca1b05815fafb9483",
+      "size": 19289
+    },
+    {
+      "path": ".ai/commands/agent-provider.md",
+      "sha256": "62c37771254bac2cdf1b5cddf5864d14aeab4f4af39b42dca12cb56bcd99ab71",
+      "size": 2719
+    },
+    {
+      "path": ".ai/commands/baseline-check.md",
+      "sha256": "3e5ebc70ebc5291654deb344db44e2de99a95409713474877a4dd083e781444a",
+      "size": 454
+    },
+    {
+      "path": ".ai/commands/baseline.md",
+      "sha256": "287f2bd2e0319c500049cc5cceb6d1c4ed90cd3a5bbecb12c2e0109ca3a89c2a",
+      "size": 1020
+    },
+    {
+      "path": ".ai/commands/bug.md",
+      "sha256": "16c8f90c881065ac51d0c95e7f41968586e5a54605f950e68fd78c467aa7a8b6",
+      "size": 4283
+    },
+    {
+      "path": ".ai/commands/capability.md",
+      "sha256": "82f9e9a9cb572c73de616257e9a1c2ca046debddd3df55db719bea873418e31a",
+      "size": 577
+    },
+    {
+      "path": ".ai/commands/change.md",
+      "sha256": "b9994759e6ace69e7444ffe22b5cf12368ed920daa4310069ebd94b27b9da503",
+      "size": 854
+    },
+    {
+      "path": ".ai/commands/cleanup.md",
+      "sha256": "a6db168450551e88291383a042124c38671aef2b884378b93d70b83e5173a6c1",
+      "size": 515
+    },
+    {
+      "path": ".ai/commands/context.md",
+      "sha256": "78544bb67238f21671a15ad65e9f8a540d51c710e8db3b565facbd06c3326e42",
+      "size": 1426
+    },
+    {
+      "path": ".ai/commands/continue.md",
+      "sha256": "dc837014e9b944940e32eb4bb0231b5bc792c5d7f4251cbf373c8d823325597b",
+      "size": 1278
+    },
+    {
+      "path": ".ai/commands/contract-handoff.md",
+      "sha256": "83b12214a31cc039fa6f7f2be91833d07423cfa173cfd60b74cea047c8a907b4",
+      "size": 1077
+    },
+    {
+      "path": ".ai/commands/contract-verify.md",
+      "sha256": "e0b5f3496eb0f2535a76102390d94121f26d56bab00e33d1f657337e2b582e38",
+      "size": 849
+    },
+    {
+      "path": ".ai/commands/deploy.md",
+      "sha256": "ad8ce14741fd8d213344d09ea8b8d0d17ff92ce3cdb0f335df364667eda783ef",
+      "size": 680
+    },
+    {
+      "path": ".ai/commands/feature.md",
+      "sha256": "ce78dac464cf330fdac4d8aeb509cd955ebe9faebcc98979156544a354db0d1a",
+      "size": 554
+    },
+    {
+      "path": ".ai/commands/hallmark.md",
+      "sha256": "0b8cb003423fbe09b30928a2833e724d8f7ff25cb6bc4b4d6db7ce953997d7f2",
+      "size": 1685
+    },
+    {
+      "path": ".ai/commands/incident.md",
+      "sha256": "fe406f3f0e99f1bf972a2dc8749dd74ecdf4cfa12ecd616e6d900ac075f2085b",
+      "size": 629
+    },
+    {
+      "path": ".ai/commands/init.md",
+      "sha256": "288dca2d069eac66e170b5159f595fb13e89544995fc66d5b994924e9806393f",
+      "size": 1846
+    },
+    {
+      "path": ".ai/commands/merge.md",
+      "sha256": "c66d49b9b8bded9b3287e8f0beb2ed879b4471e2b95d090829252914463b0cbc",
+      "size": 1526
+    },
+    {
+      "path": ".ai/commands/multi-agent.md",
+      "sha256": "aef70becd8b0295c21b4570be4f8982b58c59bcc3101fd94792117ab7852a413",
+      "size": 1567
+    },
+    {
+      "path": ".ai/commands/perf.md",
+      "sha256": "a514c843ec5fc4720e3960988afc1d9472151e8f7f61ca9657e3c6f4d0c54282",
+      "size": 1097
+    },
+    {
+      "path": ".ai/commands/policy-check.md",
+      "sha256": "ddfc46a8668bd50904b49689cc2c9f1ecf13caa67cb7b861a2c8fdb9effc5010",
+      "size": 847
+    },
+    {
+      "path": ".ai/commands/prd.md",
+      "sha256": "7e738888c47c6adbbc426272a4c2ad33594527a26ada4ce8615c2701c4c75ecb",
+      "size": 281
+    },
+    {
+      "path": ".ai/commands/product-analysis.md",
+      "sha256": "a9c4dfe74aab9399c77a851e84a1091f005405d0056661aae04430e5c6562c80",
+      "size": 273
+    },
+    {
+      "path": ".ai/commands/project.md",
+      "sha256": "6648c9c1bd73008177383b1e16b87248ab8d1b8afce74280cdbbc7aef2b2d41c",
+      "size": 309
+    },
+    {
+      "path": ".ai/commands/rebaseline.md",
+      "sha256": "2a7b6c5bba71a7a73472b1b8be347404c8852edad254f417493e15bf6041edbd",
+      "size": 558
+    },
+    {
+      "path": ".ai/commands/release.md",
+      "sha256": "f92718980c0425495cdb7f312212daf3378566555b99c11bf134bc78611305e3",
+      "size": 3312
+    },
+    {
+      "path": ".ai/commands/reliability.md",
+      "sha256": "d7a8caef8fee81557ec6bdce45cb0acc34c4b8ecae47cbb315916a213d249402",
+      "size": 1181
+    },
+    {
+      "path": ".ai/commands/repair.md",
+      "sha256": "c055e6c76525fefcc3eaf72ae152b5a160b89cf8e9e5a725e0f699b2617b0d14",
+      "size": 806
+    },
+    {
+      "path": ".ai/commands/research.md",
+      "sha256": "a78f0a87e2badf76249b25eb28610380034e63d8178cc2925e3ae1edc7f904ff",
+      "size": 287
+    },
+    {
+      "path": ".ai/commands/review.md",
+      "sha256": "a9d3d90081e09ec185db2c5add220f563d62f014ec527c15755ec771fb41dfbe",
+      "size": 5519
+    },
+    {
+      "path": ".ai/commands/security-audit.md",
+      "sha256": "a506eb9445c76055dd2b54160b558a031f35ec27bcecb29a3700667e28806cd7",
+      "size": 314
+    },
+    {
+      "path": ".ai/commands/submit.md",
+      "sha256": "55c684e51bfd326e65c9ad55fa0789aa71ec0c2171e02e46ece844fac33dccf3",
+      "size": 260
+    },
+    {
+      "path": ".ai/commands/sync.md",
+      "sha256": "0b6decab360a0546d9081640a0fa164547805dcbe527d861ed33becbde95a205",
+      "size": 2857
+    },
+    {
+      "path": ".ai/commands/test.md",
+      "sha256": "a95f552fa7b216e8939e454cd5a1e18e0be93512dd2ac7b02f139e1efbc5e6b1",
+      "size": 3537
+    },
+    {
+      "path": ".ai/commands/third-party-audit.md",
+      "sha256": "4ab300b23bfd608d8e26d05712ad9d01c0d69ccca02c2e8e3580fa462759e0b1",
+      "size": 1841
+    },
+    {
+      "path": ".ai/commands/ui-critique.md",
+      "sha256": "730c5bf1dc1cff8ddb752d64426daa5e7bb0715584fadce52771ccfe745fb37a",
+      "size": 686
+    },
+    {
+      "path": ".ai/commands/ui-implement.md",
+      "sha256": "8fc1fadfa787fb4b315e3f58cfb044c77d18f15ad59985031b7192fed4892473",
+      "size": 3570
+    },
+    {
+      "path": ".ai/commands/ui-lock.md",
+      "sha256": "9fa4d442ea8e3e6bdb04ed084fcccf263c874aafab6bba1adaf7532a6dabc80b",
+      "size": 1247
+    },
+    {
+      "path": ".ai/commands/ui-verify.md",
+      "sha256": "84db522ac5071a5935de4e3c5a4ce530a9a2854c9fc2db302e9fdeae2b0829a6",
+      "size": 10461
+    },
+    {
+      "path": ".ai/commands/ui.md",
+      "sha256": "e9b4c9a496d51c697adb6ddc8f56b88d645a647fb79b65539b512b6bfdecd456",
+      "size": 6906
+    },
+    {
+      "path": ".ai/commands/verify.md",
+      "sha256": "83f0355d5031b494f066e2d3c46405984d502944bf2f91a7c427ae3468254259",
+      "size": 737
+    },
+    {
+      "path": ".ai/commands/work.md",
+      "sha256": "5b1dc1c7b219a53c29047316fa2f33b0ef7da5dd9c758c18fbaaf9c226ebe7d0",
+      "size": 8222
+    },
+    {
+      "path": ".ai/commands/workflow-diagnose.md",
+      "sha256": "d0d110649560dde2525975b26988ee7f2233c73bb8965ae73348b8727b2f9179",
+      "size": 1155
+    },
+    {
+      "path": ".ai/commands/workstream.md",
+      "sha256": "9f177070d9729bc6423a68f3e173d5e6bdcce36f78aaf662f0b7d8e03c98c03d",
+      "size": 3937
+    },
+    {
+      "path": ".ai/config/agent-providers.json",
+      "sha256": "c173a49c23b90c16f6c84f3f3b10233582bfc0e2703bfc1703e21a8c7d99b76d",
+      "size": 2585
+    },
+    {
+      "path": ".ai/config/worktree-command-profile.json",
+      "sha256": "40dac8e86c3a712ecadbe07db36ba5bf51f15d21da7ce6efaaa423befe4281fd",
+      "size": 188
+    },
+    {
+      "path": ".ai/contracts/README.md",
+      "sha256": "c7c7b435f1fc07f2875b83c6a9e1754c9e338b57c20ba8b0a08ab5e3f002e962",
+      "size": 196
+    },
+    {
+      "path": ".ai/contracts/active/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": ".ai/contracts/completed/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": ".ai/project/architecture-map.json",
+      "sha256": "6222f61c33551dc108340494e1aa6790ea0e7daa226b19af9b896e544c3bc9f5",
+      "size": 133
+    },
+    {
+      "path": ".ai/project/baseline-meta.json",
+      "sha256": "95e67c56934b4db1b79ba5aef92cc109bfae129e6333e6d0880cc627b2126788",
+      "size": 143
+    },
+    {
+      "path": ".ai/project/business-rules.json",
+      "sha256": "5b5ce1c1235a3dcbc7c5c283c1115c074dc923c1100a26c9237e37db2e36719d",
+      "size": 121
+    },
+    {
+      "path": ".ai/project/design-system.json",
+      "sha256": "d02b262e263abc75d44d08ae4a6255f9153a656d92d5cb98b8a513d85e437cf9",
+      "size": 128
+    },
+    {
+      "path": ".ai/project/project-profile.json",
+      "sha256": "9864154eaf1f4c907e5d24b0bf9391ef81647469c4423e6098385186ceb23dc3",
+      "size": 104
+    },
+    {
+      "path": ".ai/rules/ACCEPTANCE_RULES.md",
+      "sha256": "cbef58de71fa1ed123d0bf4ce0bae663c772bbd8c4973ad3e8fce09f7511d2e7",
+      "size": 3127
+    },
+    {
+      "path": ".ai/rules/ACCESSIBILITY_RULES.md",
+      "sha256": "593a3d8a08ea5794611162bfacd5670f0134fcf74ffa5c0acfcbbab9f9cf2f98",
+      "size": 397
+    },
+    {
+      "path": ".ai/rules/ADAPTIVE_UI_UX_RULES.md",
+      "sha256": "13a2748ce08f2e5aec8628a49ccd1c463493dd8e41a279d9dc56aec00c4a96e5",
+      "size": 7730
+    },
+    {
+      "path": ".ai/rules/ADAPTIVE_WORKFLOW.md",
+      "sha256": "6af4c342b5af52ab6d2f2eddafc20e28c26c8f7e7f86d79e002a0f02c0c86d7f",
+      "size": 2951
+    },
+    {
+      "path": ".ai/rules/AGENT_EFFICIENCY_RULES.md",
+      "sha256": "9c5aed9acbc5a294f6f9a3e2c4d18c41abfe0368a5753721a3959340571afcff",
+      "size": 4489
+    },
+    {
+      "path": ".ai/rules/AGENT_PROVIDER_RULES.md",
+      "sha256": "77e2c31f30fb985199141344593b87c91640183f728d7486b33023b7d95fb611",
+      "size": 3104
+    },
+    {
+      "path": ".ai/rules/API_CONSUMER_HANDOFF_RULES.md",
+      "sha256": "ce72ef0a2b5e594ad3133376f480b3c7a0fa60fbe1bcabbd4e9878ee6aa1b074",
+      "size": 1462
+    },
+    {
+      "path": ".ai/rules/API_RULES.md",
+      "sha256": "138b46a65b1000f8c31d15b471bcff1623f33b3677fd7b3d6fb7e0a74eba97ee",
+      "size": 557
+    },
+    {
+      "path": ".ai/rules/AUDIT_ROUTING_AND_REMEDIATION_RULES.md",
+      "sha256": "edf267311c18c0db7dda89e864867b11420d0f1f80e5807e5d6cfba07b757f1c",
+      "size": 3314
+    },
+    {
+      "path": ".ai/rules/AUTO_ISOLATION_RULES.md",
+      "sha256": "a3b3976984217afcf344f1a4d0af74a9591f189d7ce8bd7007bd5a1e3c647389",
+      "size": 7915
+    },
+    {
+      "path": ".ai/rules/BASELINE_DRIFT_RULES.md",
+      "sha256": "0a5bd93f462b2ffc68e1fe4bf8c0df03c60ef4973391f8df395c49b1196e4a84",
+      "size": 544
+    },
+    {
+      "path": ".ai/rules/BASELINE_UPDATE_RULES.md",
+      "sha256": "486cffebb6da092269adcfa40f065193cf63faf098ff0f399214db6ead8fbdd8",
+      "size": 434
+    },
+    {
+      "path": ".ai/rules/BOUNDARY_RULES.md",
+      "sha256": "2906a0103fe13633d402b6bdfd83400e95ccb27b16bae3396cb96d6a9d74407b",
+      "size": 1052
+    },
+    {
+      "path": ".ai/rules/BUSINESS_INVARIANT_RULES.md",
+      "sha256": "6429e6bb757d01af82a84ecd45ccf273b9acb7974b885e16f6a9c49fba2f1cb3",
+      "size": 1489
+    },
+    {
+      "path": ".ai/rules/CAPABILITY_REPAIR_RULES.md",
+      "sha256": "5492e242f30902d001ad6a723f9296c2bf984420a876185c341377746e9b4873",
+      "size": 796
+    },
+    {
+      "path": ".ai/rules/CHANGE_RULES.md",
+      "sha256": "b37f8b27c79d7c3144625535210b50d587b6a08a3a6a67c87e4a39675a4eb7a7",
+      "size": 660
+    },
+    {
+      "path": ".ai/rules/CODING_RULES.md",
+      "sha256": "66ae7b75b38b7eb272677c3ec8180ec501fa2c5e1ecbac198a03433f5fed2ae6",
+      "size": 630
+    },
+    {
+      "path": ".ai/rules/COMPLETION_STATE_RULES.md",
+      "sha256": "5ba8cee3948011e36edb8fa82c5b82854fedb9a46ce6f6089f10c238cefe8fce",
+      "size": 1641
+    },
+    {
+      "path": ".ai/rules/COMPLEXITY_RULES.md",
+      "sha256": "59e53cc45a06d013636fa14c70a25fc8c5c505c9fd2a1599234063846598fba2",
+      "size": 1050
+    },
+    {
+      "path": ".ai/rules/CONCURRENCY_RULES.md",
+      "sha256": "a0872033add858e40a13e1715622e8f6af6de3e667d63fb06ed0e4b19f44f98c",
+      "size": 1388
+    },
+    {
+      "path": ".ai/rules/CONFIGURATION_RULES.md",
+      "sha256": "b161ab13c9394a956f1dd6ff15b5ed1a7ffb7daa50f1aab3e955d373e7cb93a8",
+      "size": 416
+    },
+    {
+      "path": ".ai/rules/CONSUMER_COVERAGE_RULES.md",
+      "sha256": "49624bf190d398749930697d8ccfaeae7b4d52678e82a6bc50a709bedc9baea8",
+      "size": 950
+    },
+    {
+      "path": ".ai/rules/CONTENT_STRESS_RULES.md",
+      "sha256": "d1357de68ca7134b927620d8143706d8ffbcce9071f4b266c08fbd222382018c",
+      "size": 399
+    },
+    {
+      "path": ".ai/rules/CONTRACT_COLLABORATION_RULES.md",
+      "sha256": "694188929d22594118c35a2363fa3a0849080b221b56bf47a4f0d6166ead8c52",
+      "size": 1670
+    },
+    {
+      "path": ".ai/rules/CONTRACT_RULES.md",
+      "sha256": "112d9bb79ea48e865947133d81f2ac07cb4be5ba57687c427d05e6bcd40549ab",
+      "size": 635
+    },
+    {
+      "path": ".ai/rules/CRASH_SAFE_RECOVERY_RULES.md",
+      "sha256": "c910e174f40c4633d108b3d4366ae1fa9e19cf2a5d693daaaa48f710c1d2620a",
+      "size": 1678
+    },
+    {
+      "path": ".ai/rules/CROSS_LAYER_CONSISTENCY_RULES.md",
+      "sha256": "a1f2bc7a32baff45e743e9d4d4ff9f1ccdb76ab06b51e6a2f3c086a514a9302c",
+      "size": 1492
+    },
+    {
+      "path": ".ai/rules/DATABASE_RULES.md",
+      "sha256": "393f186f425a9933d51a7e77305ffbedf98ff4d3980f2933d58f8e9c1bba08ab",
+      "size": 532
+    },
+    {
+      "path": ".ai/rules/DATA_FEASIBILITY_RULES.md",
+      "sha256": "4787e651fcc6660e1f6f310515224ddb5ac4bbeacdd41309af929f36985e9c58",
+      "size": 1158
+    },
+    {
+      "path": ".ai/rules/DECISION_POLICY.md",
+      "sha256": "08370f4fa7de403143e0994ecb3e486ebd928b389210605e8a9932f63c248aa6",
+      "size": 1772
+    },
+    {
+      "path": ".ai/rules/DEPENDENCY_RULES.md",
+      "sha256": "6eb855eda0ce8691fee23b407b2bcf1da07b1a8390a67c2bda002a5a9b98b2a8",
+      "size": 524
+    },
+    {
+      "path": ".ai/rules/DESIGN_BASELINE_RULES.md",
+      "sha256": "a210ec25d8ce1aedce8e0f02102e70f0a4f28051359ad09172ddcc21845dfb37",
+      "size": 793
+    },
+    {
+      "path": ".ai/rules/DESIGN_SYSTEM_RULES.md",
+      "sha256": "2c0dc20ba1ee9bb9818a9cbd0ba861aa93b762a16bc039fda9f1e49558adf08d",
+      "size": 3598
+    },
+    {
+      "path": ".ai/rules/DIFF_RULES.md",
+      "sha256": "cce6bd6ec0987ec96f5ce5e7613115942ff99b1fab8790fb4c07a41506e67a4d",
+      "size": 1187
+    },
+    {
+      "path": ".ai/rules/DOCUMENTATION_RULES.md",
+      "sha256": "983df793f54f851368b22f8fcaf13866836b82630774cb3d0140b78986403503",
+      "size": 859
+    },
+    {
+      "path": ".ai/rules/EVIDENCE_INTEGRITY_RULES.md",
+      "sha256": "71015256119506337157a09115d853b8fe2c087598880b6360ce3201b1ecd241",
+      "size": 1060
+    },
+    {
+      "path": ".ai/rules/GIT_RULES.md",
+      "sha256": "4db345afc78b2ce51b15b188bf5c73a751c00a28a27c306ca094b5e3dbd6c499",
+      "size": 5983
+    },
+    {
+      "path": ".ai/rules/GOVERNANCE_RULES.md",
+      "sha256": "263e678275de625827019862dfacc6f05682813a1b7ae7fe6cfb29236592c7ee",
+      "size": 1389
+    },
+    {
+      "path": ".ai/rules/HALLMARK_UI_RULES.md",
+      "sha256": "da43f1196325cb9147f5250094d527d3cde0aca4327fe07313dbb0f7d2a9fae8",
+      "size": 2347
+    },
+    {
+      "path": ".ai/rules/HANDOFF_RULES.md",
+      "sha256": "8f3acd4196f9d781c2b3c7316f65ccfaf332e2439f0aa789cf97a153ee060e3f",
+      "size": 1892
+    },
+    {
+      "path": ".ai/rules/IMPACT_DISCOVERY_RULES.md",
+      "sha256": "4961e7f47a3e5d2053ed1d6fd541d72eabcccb26f22a1b0f4f970004b6282515",
+      "size": 981
+    },
+    {
+      "path": ".ai/rules/IMPACT_MAP_AUTHORITY_RULES.md",
+      "sha256": "85ab1fb873603e73478db7046e991d7c871a4797766e232ec2956836ad819591",
+      "size": 826
+    },
+    {
+      "path": ".ai/rules/IMPLEMENTATION_AWARE_UI_RULES.md",
+      "sha256": "ad6f39f960440a338b84d958094f12f39092e010849be1c16b012c30c7649cdb",
+      "size": 2132
+    },
+    {
+      "path": ".ai/rules/IMPLEMENTATION_READY_RULES.md",
+      "sha256": "407d8d885df2d7fc694347c24d32bda5cdc3db6c804e9f967ea9d16a1286c8e0",
+      "size": 3581
+    },
+    {
+      "path": ".ai/rules/INTERRUPTION_SAFETY.md",
+      "sha256": "cda76eaedff38231cda103982a065970b45799022f75b61c94556a65cc2076bd",
+      "size": 4375
+    },
+    {
+      "path": ".ai/rules/MULTI_AGENT_ORCHESTRATION_RULES.md",
+      "sha256": "5ce1b8a84483e756cbc3645b1c59f2edaaca419abfce11c199b3e4ce114eefb6",
+      "size": 1888
+    },
+    {
+      "path": ".ai/rules/OBSERVABILITY_RULES.md",
+      "sha256": "2cb205d6b7c39dd71840ba61b16761cb2980aa968a09747934bcf6a69f5dda30",
+      "size": 986
+    },
+    {
+      "path": ".ai/rules/PERFORMANCE_RULES.md",
+      "sha256": "4d9e98db0d997bfaae6881c2da85bd5b1c9223058207e6f97ecb14dd39ce81ac",
+      "size": 2529
+    },
+    {
+      "path": ".ai/rules/PRE_EDIT_GUARD.md",
+      "sha256": "87d284d720c22c6abf9191833367513d6b945b62de63848f0dcf80611c8c3c67",
+      "size": 1517
+    },
+    {
+      "path": ".ai/rules/PRODUCT_LIFECYCLE_RULES.md",
+      "sha256": "4a33509b437191563e868701572b29bfe30b7fb4ff5b1bcba5d45d1780783ae3",
+      "size": 1443
+    },
+    {
+      "path": ".ai/rules/PROJECT_BASELINE_RULES.md",
+      "sha256": "4170b68f8ccb17f00e80a1506709ea06e9e9f44ae65979e3570eba9d43bee468",
+      "size": 1219
+    },
+    {
+      "path": ".ai/rules/PROTOTYPE_ENFORCEMENT_RULES.md",
+      "sha256": "85b0e147f6ba76fdecfefa147686988146b1ec590ed369a2ea58bb55adab9545",
+      "size": 5986
+    },
+    {
+      "path": ".ai/rules/PROTOTYPE_RULES.md",
+      "sha256": "3c30b8bccab0158c9f5ee76c5525cc460e2bc705e9b4f7bab307902aeecc7c35",
+      "size": 2657
+    },
+    {
+      "path": ".ai/rules/PROTOTYPE_TO_CODE_RULES.md",
+      "sha256": "5472bc772291ccd275da266d5c940ff6c6b51066a839d87fe40167336054baeb",
+      "size": 5203
+    },
+    {
+      "path": ".ai/rules/RECOVERY_RULES.md",
+      "sha256": "1f069077af692708bbf01c2630c60e1b9784104b9b2e49072256a9e107346248",
+      "size": 494
+    },
+    {
+      "path": ".ai/rules/RELEASE_GOVERNANCE_RULES.md",
+      "sha256": "240839618f0e9e769d1940712ccb4d23593b3f593a7ad54c7c0f75e93072b538",
+      "size": 1221
+    },
+    {
+      "path": ".ai/rules/RELIABILITY_RULES.md",
+      "sha256": "9167fcbc711b41064e6d54b32ffd03f3af8848f69e0cbfd0f36ef490799901b7",
+      "size": 1486
+    },
+    {
+      "path": ".ai/rules/REQUIREMENT_TRACEABILITY_RULES.md",
+      "sha256": "83a1ed81606a902cc86395d70d544e56d8630c27365bf1cb1f80e3dac93c35f2",
+      "size": 625
+    },
+    {
+      "path": ".ai/rules/RESOURCE_LIFECYCLE_RULES.md",
+      "sha256": "50bdc4bde02a63e615aff5bad4eec933acf10ee47cdd26f89a517684e36442d8",
+      "size": 1783
+    },
+    {
+      "path": ".ai/rules/RESPONSIVE_FIDELITY_RULES.md",
+      "sha256": "4f2215f61f1e53efb5838b332f5fd835ac1b07908456cd00eec2506caba769ff",
+      "size": 2122
+    },
+    {
+      "path": ".ai/rules/RULE_PRIORITY.md",
+      "sha256": "b3c4af90636c850e8da760b446ba51d739de56f63d12a8fa8b7c4426416b7236",
+      "size": 2126
+    },
+    {
+      "path": ".ai/rules/SCENARIO_MATRIX_RULES.md",
+      "sha256": "85fa1b823bec7d0be9bd7630f41516df4a61d9f7830ae8c2fffde19e3fcbe626",
+      "size": 1029
+    },
+    {
+      "path": ".ai/rules/SCREENSHOT_VISUAL_DIFF_RULES.md",
+      "sha256": "212eb209410a0c4f1d300767235e631dbd60e35689f50400f680f9a455fe8865",
+      "size": 3957
+    },
+    {
+      "path": ".ai/rules/SECURITY_AUDIT_RULES.md",
+      "sha256": "d780220a1d00b6767418327cae2de98bb94518f8da7f28cd059e47e3a41d3ba7",
+      "size": 1005
+    },
+    {
+      "path": ".ai/rules/SELF_VERIFICATION_RULES.md",
+      "sha256": "0ef7c0b8ada9552b0fde36ea3cb9d9ee537c1461a83db191bfb068748dc7fedb",
+      "size": 827
+    },
+    {
+      "path": ".ai/rules/STATE_CONSOLIDATION_RULES.md",
+      "sha256": "3858e8cf4048195afbe536b283288e592418c6a95b8fce3ce43df50883256279",
+      "size": 789
+    },
+    {
+      "path": ".ai/rules/STATE_MACHINE.md",
+      "sha256": "f5fb64b22e9d02791af664e9e34c86c64223bffd2fe30d3ce4e8f7b0bbd538ff",
+      "size": 1567
+    },
+    {
+      "path": ".ai/rules/TASK_AGENT_REVIEW_RULES.md",
+      "sha256": "ff5383ac358965889fce6ba6370ed96538a912f8d6384ab8218cd8225b9d4db5",
+      "size": 2949
+    },
+    {
+      "path": ".ai/rules/TDD_CYCLE_RULES.md",
+      "sha256": "3b017f82e9ac2fa5b0881bf5808626f8fe1106389e08471b8524537d9a297b81",
+      "size": 3535
+    },
+    {
+      "path": ".ai/rules/TEST_RULES.md",
+      "sha256": "68865e79c31937a163a210c448b9171e5dee2a98d32af194b4ef75bbaeb690ee",
+      "size": 1295
+    },
+    {
+      "path": ".ai/rules/THIRD_PARTY_AUDIT_RULES.md",
+      "sha256": "4f35930a46a495adf400af15103f0af34c25e03c07d2692c200634d6830d9c07",
+      "size": 4877
+    },
+    {
+      "path": ".ai/rules/UI_DESIGN_METHODOLOGY.md",
+      "sha256": "a077ac950ef5d07a4ff96fbebc2debc7d8ac63548daf7b02655a9e5bc0208b22",
+      "size": 6190
+    },
+    {
+      "path": ".ai/rules/UI_DESIGN_TRACK_RULES.md",
+      "sha256": "2b4e48383c7260522535c7db03489a222d4f6978d8a6776ad8f345b99026db17",
+      "size": 2339
+    },
+    {
+      "path": ".ai/rules/UI_FIDELITY_CONTRACT_RULES.md",
+      "sha256": "1ac40531086cfab215c83d50ef5231b2b6915eb046041526c2b1dbc2a30550bc",
+      "size": 1408
+    },
+    {
+      "path": ".ai/rules/UI_IMPLEMENTATION_RULES.md",
+      "sha256": "20a1296c1b2e58fce93f348c3999a86ec4a3a1c76c679a6e5f0889035aa088d6",
+      "size": 589
+    },
+    {
+      "path": ".ai/rules/UI_REFACTOR_RULES.md",
+      "sha256": "94f4b8aa59fae676ac929e99d11eaa4a54ec60f33dd3f9a5971b3c91d078821f",
+      "size": 2425
+    },
+    {
+      "path": ".ai/rules/UI_RULES.md",
+      "sha256": "5d67828143f5ef36c0a919c7a66014e042a96419d58c7dda4673ac995a6c1ddf",
+      "size": 4069
+    },
+    {
+      "path": ".ai/rules/UNCERTAINTY_RULES.md",
+      "sha256": "33fd61988ea2c804e414087d24fa98fdfb8454e2056a12ac86b40ad07652942e",
+      "size": 631
+    },
+    {
+      "path": ".ai/rules/VISUAL_FIDELITY_RULES.md",
+      "sha256": "ea420b11830b53703b0b5917d335eb4706f9fc55dd5097aad99e4f5bb66d824e",
+      "size": 6680
+    },
+    {
+      "path": ".ai/rules/WORKFLOW_CORE.md",
+      "sha256": "72aabf1122a48a25ff93d8abda146bba45ffa335675233970fdae2518ec01f92",
+      "size": 5984
+    },
+    {
+      "path": ".ai/rules/WORKFLOW_DIAGNOSIS_RULES.md",
+      "sha256": "90883461988fcaf4cc7b09fa9822598a935a39a0c6f476e415f355821aed0e90",
+      "size": 2194
+    },
+    {
+      "path": ".ai/rules/WORKFLOW_ROUTER_RULES.md",
+      "sha256": "5c3535ed41ea3813cd53cc4141c4871774ca333a6d58eb27ef2e44f5eafe7cd3",
+      "size": 4761
+    },
+    {
+      "path": ".ai/rules/WORKFLOW_RULES.md",
+      "sha256": "a07b91805811afbc65988b4bbe2c93c5b8d37054d75b61e574d799d5c21d0b67",
+      "size": 1539
+    },
+    {
+      "path": ".ai/rules/WORKSTREAM_RULES.md",
+      "sha256": "5a0eab5834bc28c9499574f9f417b5391eac4942cec757101f296d80c12f1fe9",
+      "size": 2495
+    },
+    {
+      "path": ".ai/rules/WORKTREE_INITIALIZATION_RULES.md",
+      "sha256": "214e1b3aa64802c0376bb96d6aee84be762516efbb26e6683caa85d7b931b524",
+      "size": 2723
+    },
+    {
+      "path": ".ai/rules/WORK_ITEM_RULES.md",
+      "sha256": "4962f8b5c45a5327a2dfa4ea274f12dfd57a53c2de515b27124007dcf835f736",
+      "size": 630
+    },
+    {
+      "path": ".ai/scripts/README.md",
+      "sha256": "ce45aa99d02395e1d3617abe6bfcccfdbef70ef0e687488a7d2d54a07fb60c8d",
+      "size": 6995
+    },
+    {
+      "path": ".ai/scripts/WORKSTREAM_README.md",
+      "sha256": "d735df42a5175cdf6b759e22bb9812c812ce23bb56c101e45e93b092b5d5e42e",
+      "size": 1099
+    },
+    {
+      "path": ".ai/scripts/agent_dispatch_registry.py",
+      "sha256": "cb2249650b1bf26140ba9d044ec2d82c86c51c288e7b44090a3aa719405c4eeb",
+      "size": 4136
+    },
+    {
+      "path": ".ai/scripts/agent_provider.py",
+      "sha256": "fcd0b1d12a18b7f2379a1659f04d454a46cfc399f98eb2b0186736c94c7f1c82",
+      "size": 24245
+    },
+    {
+      "path": ".ai/scripts/capture_ui.mjs",
+      "sha256": "a45426ad17e25f465719e6cc05a620f5ae5b3666045c773dcd6531c5a4122e55",
+      "size": 2125
+    },
+    {
+      "path": ".ai/scripts/evidence_scan.py",
+      "sha256": "69d615c916158f5f45d26b946245969986b53786e7106827a9b1f118c2a75fea",
+      "size": 1906
+    },
+    {
+      "path": ".ai/scripts/execution_journal.py",
+      "sha256": "1271730b6a81783be29a6996a5dd031011adb1292d48d5ca95c29a8b2c3b5da0",
+      "size": 18729
+    },
+    {
+      "path": ".ai/scripts/gate.py",
+      "sha256": "4dc0266bf6fd7e2ce7acf76dec47e1b4693843ec1dc59eb8a3c9a7eb7669c296",
+      "size": 25154
+    },
+    {
+      "path": ".ai/scripts/release_build.py",
+      "sha256": "b73d187c9eec78e1f77d51c042889a6884948554d497c543ebf9d44a835386fa",
+      "size": 14845
+    },
+    {
+      "path": ".ai/scripts/runner_evidence.py",
+      "sha256": "548200714558399d077c8ffa0948775d98afa6229dc5f794e1e576e19e52f518",
+      "size": 5958
+    },
+    {
+      "path": ".ai/scripts/runtime_registry.py",
+      "sha256": "b844bf1ee04abbd66c24d1b754ce814f78503d4f34a3f1ac2e7a29b70216c8b0",
+      "size": 2454
+    },
+    {
+      "path": ".ai/scripts/suspicious_completion_scan.py",
+      "sha256": "0fb4eb907439d1fbb34bd81cc3e7e0c9124dc93bdf7e46ba8da356ae98973da0",
+      "size": 1086
+    },
+    {
+      "path": ".ai/scripts/tests/test_agent_provider.py",
+      "sha256": "864b062b3a6581544a11873bd78d16591743d1ca2ff504da91d0120328153211",
+      "size": 16654
+    },
+    {
+      "path": ".ai/scripts/tests/test_agent_provider_setup.py",
+      "sha256": "aa5d5996b76bc34d5d9b5a62434e325d30c0b0dc2eb66c53a4d1ea4f3e2088a8",
+      "size": 2485
+    },
+    {
+      "path": ".ai/scripts/tests/test_audit_routing_and_git_integration.py",
+      "sha256": "2935c9ae3b597b610765432578fc86c74dafb792d516a8dca9e8cd4f27252e78",
+      "size": 21534
+    },
+    {
+      "path": ".ai/scripts/tests/test_delivery_gate.py",
+      "sha256": "8502e9ddf61dda338128883f4562c428784ffeae0bc237d8d37e12732143c319",
+      "size": 18897
+    },
+    {
+      "path": ".ai/scripts/tests/test_execution_discipline.py",
+      "sha256": "e95a0d4a9992d28ac1fa441dfdfda5a314efd05a36771d812e5fec21aafc5b0f",
+      "size": 102704
+    },
+    {
+      "path": ".ai/scripts/tests/test_hallmark_integration.py",
+      "sha256": "373a11d7507e8d03dcac6481d96386a0dbae26f966d80142b3326cd915b6e118",
+      "size": 1796
+    },
+    {
+      "path": ".ai/scripts/tests/test_minor_ui_evidence_integrity.py",
+      "sha256": "7a41f2067073fb7d4f05079db96e5534b3f8dd65061e8317dbfbdf99a7ca0d4a",
+      "size": 4325
+    },
+    {
+      "path": ".ai/scripts/tests/test_release_build.py",
+      "sha256": "0d225e7a095347a1021d0ba78911bc3878dd9ceadb514e4caa6b7a38709de3e5",
+      "size": 7926
+    },
+    {
+      "path": ".ai/scripts/tests/test_third_party_audit_gate.py",
+      "sha256": "81dfeb4499f4bb18617e4472ea03d64726d37a9d0f4fcc53bf2ae63e1cf3bed4",
+      "size": 27326
+    },
+    {
+      "path": ".ai/scripts/tests/test_ui_adaptive_gate.py",
+      "sha256": "cc232f1f99cea0d9135ea2257059f879311fc682ef58b99e1d643d3c127a9d74",
+      "size": 15889
+    },
+    {
+      "path": ".ai/scripts/tests/test_ui_capability_gate.py",
+      "sha256": "02d738882b64748c40214738242b5be5ed4133bcf15b8e517ce82977073cded5",
+      "size": 7965
+    },
+    {
+      "path": ".ai/scripts/tests/test_ui_complexity_routing.py",
+      "sha256": "8b5dc9beaf132b014f524d9c0bc18cecbe8805954a85c439b85ad3bc02880ecc",
+      "size": 1136
+    },
+    {
+      "path": ".ai/scripts/tests/test_ui_fidelity_gate.py",
+      "sha256": "d91475fd8939e54feeb08289eda28bc0c789957a7f766293aa25d7854e28a5b2",
+      "size": 7308
+    },
+    {
+      "path": ".ai/scripts/tests/test_ui_gate.py",
+      "sha256": "9d1097cefe9f6764c01a6c0d21f2c6d8817d8ecb87a9d268bdf9ab011df51c18",
+      "size": 5262
+    },
+    {
+      "path": ".ai/scripts/tests/test_ui_route_integration.py",
+      "sha256": "eaa1c8b78571faf5b8954de05465458a02bde4440f3609cab815f13b8546bfd3",
+      "size": 3228
+    },
+    {
+      "path": ".ai/scripts/tests/test_ui_routing_evidence.py",
+      "sha256": "d91ec7d9234e35cc2024a8715d5a6b8aca4bec712c8ce2a3eb2dd0d874c159d6",
+      "size": 3430
+    },
+    {
+      "path": ".ai/scripts/tests/test_wi011_t07_target_evidence.py",
+      "sha256": "a2505de0861fb637d9e8a4a45221ab43982063811668b2a00af89080020de36d",
+      "size": 2853
+    },
+    {
+      "path": ".ai/scripts/tests/test_wi011_t09_runner_integrity.py",
+      "sha256": "4ddbfe8e8768856b7e7f7b23ec4535210807c8c0d36708106a8570cb690a8070",
+      "size": 8754
+    },
+    {
+      "path": ".ai/scripts/tests/test_wi011_t10_runner_custody.py",
+      "sha256": "0133146c78bfe84d2101443f1bcc823d95a69be7980dcf74ca7841b1709b11ba",
+      "size": 4137
+    },
+    {
+      "path": ".ai/scripts/tests/test_wi011_t11_pipe_spoof.py",
+      "sha256": "a20e861db7ac3c0ee721ee2c774bd8b6470c21a52f3a1df5bb69c1d0035aad74",
+      "size": 3176
+    },
+    {
+      "path": ".ai/scripts/tests/test_workflow_validation.py",
+      "sha256": "b5c1a7fdd979c5089eb7d6661c8b5aea3cafb4ae376ddba9ff0251fedfdc1bdc",
+      "size": 6411
+    },
+    {
+      "path": ".ai/scripts/tests/test_workstream_inventory.py",
+      "sha256": "aef73c17eb9e3b9e6da2d3e124ccf05e4aaa32920c0de5440baa288c7f59ba85",
+      "size": 4176
+    },
+    {
+      "path": ".ai/scripts/tests/test_workstream_inventory_edges.py",
+      "sha256": "7f62ea23aa684b74d5e451a14230067f79928bb51405a64ad26964376771087b",
+      "size": 3720
+    },
+    {
+      "path": ".ai/scripts/tests/test_workstream_transport.py",
+      "sha256": "142ab30ceff5a7763fbb33c8b26bdabc8d12f3431fe8d6da47df9a8cccbfbf8c",
+      "size": 2405
+    },
+    {
+      "path": ".ai/scripts/validate.py",
+      "sha256": "ab6a162a233affadb5d51810cb827fba8238c53015e89d0e32e5a7bc9feff547",
+      "size": 7208
+    },
+    {
+      "path": ".ai/scripts/validate_audit_plan.py",
+      "sha256": "b057038d0c6995f7e4ec5ee8eafb6e204deaef3931d113a61ce253e9448c9e71",
+      "size": 18195
+    },
+    {
+      "path": ".ai/scripts/validate_baseline.py",
+      "sha256": "090045c9765485ccf40dd3840f51c408280250f393d50e717e1a975bbc0a3cd5",
+      "size": 736
+    },
+    {
+      "path": ".ai/scripts/validate_contract_handoff.py",
+      "sha256": "84ff0546d52fddb1dea80ee6e6a077ea4d48b91f739e4bb3431b250d01c68147",
+      "size": 460
+    },
+    {
+      "path": ".ai/scripts/validate_cross_layer.py",
+      "sha256": "1bfb6ffd89c8206e50961ed3bba62852f5cff7e30ccbb27a985a4725afb1d76c",
+      "size": 2642
+    },
+    {
+      "path": ".ai/scripts/validate_execution_discipline.py",
+      "sha256": "70f9928ad58f8c5065f692e1e23cd72bad769b5b675d2afb73b29e9a7db9872e",
+      "size": 54927
+    },
+    {
+      "path": ".ai/scripts/validate_third_party_audit.py",
+      "sha256": "95fa9c68ab23c575330d8d946d8745fb8ae22824004167d284d4bf8802f7f557",
+      "size": 32330
+    },
+    {
+      "path": ".ai/scripts/validate_ui_adaptive.py",
+      "sha256": "9819d5f0445059a3dd9300d624f3c0ecd7612b49e24a96d24b39138582a8a5a9",
+      "size": 21991
+    },
+    {
+      "path": ".ai/scripts/validate_ui_capabilities.py",
+      "sha256": "b6d0fb22512127223e60f8f04d5d85d4cac303c3c44b54e9156aa0fecbf42336",
+      "size": 14498
+    },
+    {
+      "path": ".ai/scripts/validate_ui_design.py",
+      "sha256": "a5f041ab433f84aa03d2ddc38083088dd2a91e457c72d06947c0b933ecb42712",
+      "size": 1855
+    },
+    {
+      "path": ".ai/scripts/validate_ui_fidelity.py",
+      "sha256": "0d7b53345b440b5dbc8b74194480ea5d1f1bdd75b75778931c94137c7f0f5c60",
+      "size": 8489
+    },
+    {
+      "path": ".ai/scripts/validate_ui_gate.py",
+      "sha256": "7e858e3d3afd5853f526535d89ba2bc424af3cfaf619726391b4a74361b03e2f",
+      "size": 18171
+    },
+    {
+      "path": ".ai/scripts/validate_v41_package.py",
+      "sha256": "8d533c5b69da8a0de30ba813443b22be844429619152953874e482ea14429898",
+      "size": 1092
+    },
+    {
+      "path": ".ai/scripts/validate_v42_package.py",
+      "sha256": "ae93442345596482b13b641340617933d842943b9cdf2f903afae64d22cfec61",
+      "size": 1114
+    },
+    {
+      "path": ".ai/scripts/validate_v43_package.py",
+      "sha256": "87d321d75ea42b29482a4c91fec2896a74d6565e894ee4974c6cd2ff89ceb26e",
+      "size": 19494
+    },
+    {
+      "path": ".ai/scripts/validate_v4_package.py",
+      "sha256": "537538357210984407c91baec74a9efacd27b1140ed5fc89a2f6870e5f377e69",
+      "size": 1067
+    },
+    {
+      "path": ".ai/scripts/validate_work_item.py",
+      "sha256": "6ba4b21358f965215db1097d9c9a738ba66305d7cb50ae72ae356fcd7b71e780",
+      "size": 1412
+    },
+    {
+      "path": ".ai/scripts/validate_workflow_diagnosis.py",
+      "sha256": "c12ed0e5ae3e3c7aec8745980a6f2b45358385f9aa149a31915ed593957ddeed",
+      "size": 11174
+    },
+    {
+      "path": ".ai/scripts/validate_worktree_readiness.py",
+      "sha256": "43c7632e3880d03953a812f63f593501a06ed474c7abf0d07f30a15201694e0e",
+      "size": 15283
+    },
+    {
+      "path": ".ai/scripts/visual_diff.py",
+      "sha256": "9be7f0a0cc794dd2978fe58bd08866eb529a7ee626e10c61c997f6a25ea4ecc2",
+      "size": 2989
+    },
+    {
+      "path": ".ai/scripts/workflow_diagnose.py",
+      "sha256": "253a73a52021d903f1bc95e4eaf7b52ca2528c5aca852dcd6b7d21fce121870f",
+      "size": 19477
+    },
+    {
+      "path": ".ai/scripts/workstream.py",
+      "sha256": "8446a89050b2e8653a7a298adefba9d082c7a49d32a29bfc95c3711ef5f9dcc4",
+      "size": 23979
+    },
+    {
+      "path": ".ai/scripts/worktree_preflight.py",
+      "sha256": "abe1832f719cd44e0ddcdfa760a60936b9dc93bc5a08f839129ddb98b6224bbb",
+      "size": 11871
+    },
+    {
+      "path": ".ai/templates/ACCEPTANCE_REPORT.md",
+      "sha256": "64b039f38de18395f0e7e502249c937e0e95bf7d733946ce936c62d8670f5051",
+      "size": 1230
+    },
+    {
+      "path": ".ai/templates/ADAPTIVE_UI_CONTRACT.md",
+      "sha256": "2ff05b84099ec41124c2b54a51dc12fcddfab55b056c564b310f87821e04f545",
+      "size": 2694
+    },
+    {
+      "path": ".ai/templates/AGENT_DISPATCH_RECEIPT.md",
+      "sha256": "c84f1df90a3e55a9c176486f468dd27e9c7969c00e69af056c568d159ae86f99",
+      "size": 454
+    },
+    {
+      "path": ".ai/templates/AGENT_PLAN.md",
+      "sha256": "e88056cde693812ec7c5fc8c6dc6eab753116dd2c8c453829ec73dbe1508eb03",
+      "size": 1281
+    },
+    {
+      "path": ".ai/templates/AGENT_PROVIDER_READINESS.md",
+      "sha256": "c7dffa2ef2b751387b8ba6fa910108ee5da1f3bf3f0a86bb5d08887becd4280f",
+      "size": 620
+    },
+    {
+      "path": ".ai/templates/API_CONSUMER_HANDOFF.md",
+      "sha256": "8aae75ed77ad9d029fbb41ab8eea8d61a606192e3ea94ff60c466baa40beb838",
+      "size": 695
+    },
+    {
+      "path": ".ai/templates/ARCHITECTURE_MAP.md",
+      "sha256": "590bac809bfa71999d966bad797fcaf7a5d99af5fb0c852c0acae165edea29b7",
+      "size": 304
+    },
+    {
+      "path": ".ai/templates/ATOMIC_STEP.md",
+      "sha256": "200007b3fb7de554d67824363bc9f4d83c663a5aad5a1e07ba76001233b0e246",
+      "size": 337
+    },
+    {
+      "path": ".ai/templates/AUDIT_PACKET.md",
+      "sha256": "93c44ade29b48e831b7fc6d0fc180019a928e2912d64a490c4afc2c15b654e30",
+      "size": 1517
+    },
+    {
+      "path": ".ai/templates/AUDIT_PLAN.md",
+      "sha256": "2e9df5c6c050f9a3f9ce35e24c70bfcffc490f9e69ce8aaaecf205cbcc49b698",
+      "size": 714
+    },
+    {
+      "path": ".ai/templates/AUDIT_RECEIPT.md",
+      "sha256": "34ffe1b76a46a700a640447f1527fa665e1c6e2defbdaaf542fd8c3eac08e6d3",
+      "size": 1352
+    },
+    {
+      "path": ".ai/templates/AUDIT_REMEDIATION.md",
+      "sha256": "970180f68a9e87f9bae0d265f4f0e451bbd92b718888d427074fa1d91b8cb00a",
+      "size": 820
+    },
+    {
+      "path": ".ai/templates/BACKEND_CAPABILITY_REQUEST.md",
+      "sha256": "dfea863e2c2180c4d28629406eb37151e518a45e61b94b06f7f0beaf24f14745",
+      "size": 916
+    },
+    {
+      "path": ".ai/templates/BACKEND_COORDINATION_REPORT.md",
+      "sha256": "8e085720d6ef3ed953bbdf07531f10d5e54fb0ba5adcc869693cbc672c0d1544",
+      "size": 444
+    },
+    {
+      "path": ".ai/templates/BASELINE_REVIEW.md",
+      "sha256": "d1f84f9a0b2d914993cf0c5c436842db87137cc58b733f00e89a673f04172fa5",
+      "size": 334
+    },
+    {
+      "path": ".ai/templates/BOUNDARY_ANALYSIS.md",
+      "sha256": "e3e2444166cb1eaf1fe24f72babe56f6eae8fcc03c117bc0eeda0d1edb3a5fd0",
+      "size": 586
+    },
+    {
+      "path": ".ai/templates/BUG_REPORT.md",
+      "sha256": "8fe3d678eaf739a71da723f6a0d3e445eea2768363440b9a4c6e1dc741de67c6",
+      "size": 498
+    },
+    {
+      "path": ".ai/templates/BUSINESS_INVARIANTS.md",
+      "sha256": "61241d26913e6a085e42ee07aa2174e6f59791f1a35714f29e97cea4967ec2e2",
+      "size": 361
+    },
+    {
+      "path": ".ai/templates/CAPABILITY_MAP.md",
+      "sha256": "ae5c038a32dd4baa1785d98b3c8fa8a8e1b0fabee511f6f712274e89eb3500d4",
+      "size": 658
+    },
+    {
+      "path": ".ai/templates/CHANGE_SPEC.md",
+      "sha256": "7e636050d20deb3f0ac3008c4075c34bc9ca4ed8ac0d939462f78529f91aa1be",
+      "size": 593
+    },
+    {
+      "path": ".ai/templates/COMPLETION_EVIDENCE.md",
+      "sha256": "a5f48a155da71fc9e11b653f03edeaec9c080a25e515997bfd4dbc53d31700c8",
+      "size": 458
+    },
+    {
+      "path": ".ai/templates/COMPLEXITY_REVIEW.md",
+      "sha256": "9db9171792809c6e5619e49de09bad44436daf40da038fbdb62d0f9fc248b87d",
+      "size": 356
+    },
+    {
+      "path": ".ai/templates/COMPONENT_CAPABILITY_AUDIT.md",
+      "sha256": "242a636d71a3b640ca2b2869be8eee6c8fa09403eff0752bdee0f57fb5d79ec4",
+      "size": 365
+    },
+    {
+      "path": ".ai/templates/CONSUMER_COVERAGE.md",
+      "sha256": "0a4facf5073cf44c2de4cee05139f8a8f05e8b1515eb6827763867342cb9d4c6",
+      "size": 317
+    },
+    {
+      "path": ".ai/templates/CONTRACT_DELTA.md",
+      "sha256": "ed2e5b81dee00dbea31d9a390799211004a3973da4c67304f91cd6d5e60b331e",
+      "size": 506
+    },
+    {
+      "path": ".ai/templates/CONTRACT_HANDOFF.md",
+      "sha256": "aea55a009c4ba7cfd45105a7a4d49d68a9f0f221ff893d7fef2a55c06fbcfcb5",
+      "size": 324
+    },
+    {
+      "path": ".ai/templates/CONTRACT_SPEC.md",
+      "sha256": "239457d7a1ac09bbb69d96e92c907aa798a8849e1afb62540374a1668d42c310",
+      "size": 313
+    },
+    {
+      "path": ".ai/templates/DELIVERY_GATE.md",
+      "sha256": "d0871579cdf566aaa73ae20693262eaa6a6d7dfb4c6ebaa79056a6a63e0f49eb",
+      "size": 1120
+    },
+    {
+      "path": ".ai/templates/DESIGN_CRITIQUE.md",
+      "sha256": "8ba39704a9e471cd0f6d8f491d386135d1353c2196656fe29e5673c4d387d633",
+      "size": 445
+    },
+    {
+      "path": ".ai/templates/DESIGN_SYSTEM_PROFILE.md",
+      "sha256": "ddda2625b7ce8b8018f174ad63347c03d6a2dd0047cdf4b56c6274afa85b21a9",
+      "size": 570
+    },
+    {
+      "path": ".ai/templates/DEVICE_UX_VERIFICATION_REPORT.md",
+      "sha256": "9f1ca9c1dc6b1b3cfa904d48ea70cdb22543982f91dc270fd2638a86d07e4b88",
+      "size": 2172
+    },
+    {
+      "path": ".ai/templates/END_TO_END_DATA_FLOW.md",
+      "sha256": "19ceb0c3bbd07c1b573150b4cce8b6a267c11af40c5a9e76925a6804a3788e7d",
+      "size": 304
+    },
+    {
+      "path": ".ai/templates/EXECUTION_CONFIDENCE.md",
+      "sha256": "5658bfe3ea80c12f83ef37ac21f23aa658df93533f9c1785f7ace9fda648e519",
+      "size": 391
+    },
+    {
+      "path": ".ai/templates/EXECUTION_CURSOR.md",
+      "sha256": "6da99097b9fad62176bf19c68c566f5c287b97c7e943819cbe4879061181ef76",
+      "size": 515
+    },
+    {
+      "path": ".ai/templates/FEATURE_SPEC.md",
+      "sha256": "4d0f801cb0ff13cc02549390eeca110415bd64c24bf1312b0bcf7fa2a5930b0a",
+      "size": 734
+    },
+    {
+      "path": ".ai/templates/FRONTEND_CONSUMER_HANDOFF.md",
+      "sha256": "3ff7ad3379c99de550bac84ee139ee9e49e3fb62eeaf77a37ad762b6d85d6c3f",
+      "size": 564
+    },
+    {
+      "path": ".ai/templates/GIT_COMMIT.md",
+      "sha256": "f3adf049de1dbcf1ef28736061d557286d8cbbb25967b43be6c573d19f030584",
+      "size": 354
+    },
+    {
+      "path": ".ai/templates/GIT_INTEGRATION_EVIDENCE.md",
+      "sha256": "6a7623730ba5d59edac0940d37b6e57d983c597f0d9550c2d7c9004ee2d0ff07",
+      "size": 739
+    },
+    {
+      "path": ".ai/templates/HTML_PROTOTYPE_NOTES.md",
+      "sha256": "1bcbcb424b5daddf5dac3632ea25f0502ceaefc2ac6cb1207c415ff3c19baf67",
+      "size": 728
+    },
+    {
+      "path": ".ai/templates/IMPACT_ANALYSIS.md",
+      "sha256": "7066e7aacaf54e0317df281d4c46e2b75ea46c5eb083e27b0d2b1052c072984a",
+      "size": 602
+    },
+    {
+      "path": ".ai/templates/IMPACT_MAP.md",
+      "sha256": "94dcba09a79f9f4ddaf04d74c5eb16b37039f248f980dc5facdfe6b871ae46df",
+      "size": 1335
+    },
+    {
+      "path": ".ai/templates/IMPLEMENTATION_DESIGN.md",
+      "sha256": "093f52659dcaac0205ef73fe091bb49aef7f52aeec258d7bf8b2b71c078d3e57",
+      "size": 566
+    },
+    {
+      "path": ".ai/templates/IMPLEMENTATION_READY_REPORT.md",
+      "sha256": "46e0efed6d9f5bb465be98f883f8a3a2b75f488527779fe2ded749470bbbb930",
+      "size": 595
+    },
+    {
+      "path": ".ai/templates/INCIDENT_REPORT.md",
+      "sha256": "f2878ae6b924b412f0151f9d5b797bd545c5e9188448e1495aefe76c75b1b681",
+      "size": 246
+    },
+    {
+      "path": ".ai/templates/LAYER_IMPACT_MATRIX.md",
+      "sha256": "b6281ee8e5c3b96fd5897bee5ff5cb5ee0bfa52218386d2022d7e35d9cb08227",
+      "size": 569
+    },
+    {
+      "path": ".ai/templates/LAYOUT_BLUEPRINT.md",
+      "sha256": "e368958946b040a73b242964e7ac18dad808980021eeefdd8cc8ed043c0d3101",
+      "size": 613
+    },
+    {
+      "path": ".ai/templates/LEGACY_UI_DECOMPOSITION.md",
+      "sha256": "f5619971f0f6b813789825fb21eb81036af7d924f5a907da7170940848366fd5",
+      "size": 360
+    },
+    {
+      "path": ".ai/templates/MEASURED_UI_SPEC.md",
+      "sha256": "be5951b38e7ee1515ed87fdce57d556a9a89e1a6e9eb53e31f58d7bd6d094500",
+      "size": 2208
+    },
+    {
+      "path": ".ai/templates/NFR_ANALYSIS.md",
+      "sha256": "551159144d1c0d731f1ef6a871a2b79597162108a815d9bc4ba935863f9a8463",
+      "size": 797
+    },
+    {
+      "path": ".ai/templates/PERFORMANCE_REVIEW.md",
+      "sha256": "d51d0255b4bbd9cdd098dbb2080c8c35d849eec4b1be358ab5bfb418953a7621",
+      "size": 431
+    },
+    {
+      "path": ".ai/templates/PRD_APPROVAL.md",
+      "sha256": "a4a643f933b243f3515d963a137f932ac191b8df3e7626392fd714dca28957c6",
+      "size": 378
+    },
+    {
+      "path": ".ai/templates/PRODUCT_ANALYSIS.md",
+      "sha256": "4299b3f73609584c951914b214e9f1f9bba7eb8d72c055f151164a6d86c31244",
+      "size": 326
+    },
+    {
+      "path": ".ai/templates/PRODUCT_CONTEXT_AUDIT.md",
+      "sha256": "0f836b3da811245b85567f65213c8bf1329a77706da31db2d6766a0099892f35",
+      "size": 232
+    },
+    {
+      "path": ".ai/templates/PROJECT_CHARTER.md",
+      "sha256": "ea536332854a6275dfd13710cc6ed5cd440169636be76598982fb48a5236ec80",
+      "size": 203
+    },
+    {
+      "path": ".ai/templates/PROJECT_PROFILE.md",
+      "sha256": "d709b91eaa14daf09412244d42969c8b362852d137b6bbf3d3f404c0c81b9647",
+      "size": 530
+    },
+    {
+      "path": ".ai/templates/PROTOTYPE_APPROVAL.md",
+      "sha256": "f3360a317501c50d16cc94cd62a4beb8d0f73f1e75410fc96b432d0802a6f74d",
+      "size": 504
+    },
+    {
+      "path": ".ai/templates/PROTOTYPE_COVERAGE_MATRIX.md",
+      "sha256": "9d8aff5aa7dcc9f390e074b84e43430d3e8448efcb23a47915844e139fff2493",
+      "size": 755
+    },
+    {
+      "path": ".ai/templates/PROTOTYPE_INTERACTION_CONTRACT.md",
+      "sha256": "f48b44203cbdc807dd8c747783ecd371eefe3804b2bc5993d3ad444d815f94b0",
+      "size": 1868
+    },
+    {
+      "path": ".ai/templates/PROTOTYPE_TECHNICAL_PLAN.md",
+      "sha256": "0b8481bbb5b6a24a990cb66ceb84abad6cbdea270094fdcf477b1fb9a4ab2af0",
+      "size": 822
+    },
+    {
+      "path": ".ai/templates/RELEASE_EVIDENCE.md",
+      "sha256": "8ab1224fea39296dc0e4c660f1ac5d1e5609a3fbf5a797eb933978825f0a0cb9",
+      "size": 1001
+    },
+    {
+      "path": ".ai/templates/RELEASE_NOTES.md",
+      "sha256": "23862ed41b14d2daa1d08223b0ee67687a72f80e85209de0165dac7f46030bc4",
+      "size": 349
+    },
+    {
+      "path": ".ai/templates/RELEASE_PROFILE.json",
+      "sha256": "d3410d8b06ac0f260f1a2bfe6cd21788f64735bc0fccf602081ea24f307d66eb",
+      "size": 337
+    },
+    {
+      "path": ".ai/templates/REPAIR_PLAN.md",
+      "sha256": "2a7ace15707e5a3efee5c542d4afc7a41c9357f53151057a4a09a5ed2d47d552",
+      "size": 665
+    },
+    {
+      "path": ".ai/templates/REQUIREMENT_COVERAGE_MATRIX.md",
+      "sha256": "5aa3fee6bc646c8bd1f49ccec9da0ace51eb054d6328ffaccb94c82416f153ad",
+      "size": 299
+    },
+    {
+      "path": ".ai/templates/REQUIREMENT_TRACEABILITY.md",
+      "sha256": "e26691264ae9010ba4df6e46404b6e648dbec429d4e55c62a677a98c58f0decb",
+      "size": 374
+    },
+    {
+      "path": ".ai/templates/RESEARCH_BRIEF.md",
+      "sha256": "12813739589218b397fac14443db423f9a291a2dc080e6eb90699ca7e8c3144e",
+      "size": 357
+    },
+    {
+      "path": ".ai/templates/RESOURCE_LIFECYCLE_AUDIT.md",
+      "sha256": "777b55ed66eabc65a13f47b4fca262d95a83d61d632854f6ec174a6baafe8cf1",
+      "size": 368
+    },
+    {
+      "path": ".ai/templates/RESPONSIVE_UI_SPEC.md",
+      "sha256": "9e1653401a7b649b9c1810f75e6d09dc8d39123e64208c05bffd4684b69d8a91",
+      "size": 1444
+    },
+    {
+      "path": ".ai/templates/REVIEW_REPORT.md",
+      "sha256": "d0ebda66dd6e5d888c6ca10037466a0eaf44e15c063649a89e171c4d3e9cbd4d",
+      "size": 552
+    },
+    {
+      "path": ".ai/templates/SCENARIO_MATRIX.md",
+      "sha256": "7e70ffa27cd6fa353ffb923a8cbbc4ce681c92688caf745f7f02b35c6b34d862",
+      "size": 464
+    },
+    {
+      "path": ".ai/templates/SCREENSHOT_VISUAL_DIFF_REPORT.md",
+      "sha256": "1ca2166e7e1819d7c1acaeb0ff8b17b51f5c05f5a9f716db1bdfc3213c4c84aa",
+      "size": 2239
+    },
+    {
+      "path": ".ai/templates/SECURITY_AUDIT.md",
+      "sha256": "a8cfb4db803e64eff06b47bc6ab70dda82654ae7a72cbf7aeac73e885dec9ddf",
+      "size": 493
+    },
+    {
+      "path": ".ai/templates/SEMANTIC_UI_IMPACT.md",
+      "sha256": "2d41f1059297d8967fb220fc8dfe2bc0b6514d16274197a160952d192cbc917a",
+      "size": 393
+    },
+    {
+      "path": ".ai/templates/SOAK_TEST_REPORT.md",
+      "sha256": "f40a4780cc752fd737be8e8042930fdd310570e1c1c6743d8a9d10c53325cbb2",
+      "size": 504
+    },
+    {
+      "path": ".ai/templates/STRUCTURAL_DIFF.md",
+      "sha256": "c3a0330b75ba57abce5902cfa0ece3b95b0dbec455c45e608846ebebc1b12d3e",
+      "size": 1814
+    },
+    {
+      "path": ".ai/templates/TASK.md",
+      "sha256": "8dab239b4c67d2c63d90e2942dc50330e0a222238339703f1ae1edf3a53594f4",
+      "size": 1586
+    },
+    {
+      "path": ".ai/templates/TASK_AGENT_LEDGER.md",
+      "sha256": "e4319dedd54ea56bfb34dc6da7b64f30d05f8f3a1f001306c2e3449a6c25640a",
+      "size": 515
+    },
+    {
+      "path": ".ai/templates/TASK_IMPLEMENTATION_RECEIPT.md",
+      "sha256": "4d5ae82de69ae59ee41e2688e82f4c35c7fad45dbd687f5937b61c247e279c6a",
+      "size": 567
+    },
+    {
+      "path": ".ai/templates/TASK_REVIEW.md",
+      "sha256": "1c10954010f07d21b6429484ef3fde338b4c7e464309bd3a8867b1b6f01643ff",
+      "size": 543
+    },
+    {
+      "path": ".ai/templates/TDD_CYCLE_REPORT.md",
+      "sha256": "f664e459a169d2846c61f0b40b59646e18149f85760bafc469f17f3cd5de139e",
+      "size": 437
+    },
+    {
+      "path": ".ai/templates/TEST_REPORT.md",
+      "sha256": "0dc5fd717b8f8bf8fb8898dc358b02333897ccc1d2f7aee79d72834e71838a6e",
+      "size": 484
+    },
+    {
+      "path": ".ai/templates/THIRD_PARTY_AUDIT.md",
+      "sha256": "1e5573a29a7ae41e88cc767d3d314da69bc120b0d819fe321827910854a9b278",
+      "size": 2985
+    },
+    {
+      "path": ".ai/templates/UI_AUDIT.md",
+      "sha256": "50466139f0362ad2feb8963b763552a0c39e7df9021061c0fbfc5654e326c4be",
+      "size": 506
+    },
+    {
+      "path": ".ai/templates/UI_COMPATIBILITY_MATRIX.md",
+      "sha256": "d9896d204559d399862b7d34be54cef0f9d32de6ad37d7f0282916e895d243a7",
+      "size": 269
+    },
+    {
+      "path": ".ai/templates/UI_CONTENT_CONTRACT.md",
+      "sha256": "7d3e597143de8607420b09281ecd38c7a8a1128a23fe7069741f88f74b8a1dde",
+      "size": 229
+    },
+    {
+      "path": ".ai/templates/UI_DESIGN_STRATEGY.md",
+      "sha256": "ebe3528477d392b194109850453a1c839a351989d38b30f1c91678452cdfab5b",
+      "size": 630
+    },
+    {
+      "path": ".ai/templates/UI_DIFF.md",
+      "sha256": "0ffd830581c416b11ec107968554fffa1807fb7e5b18c9dfe54302d6fb904497",
+      "size": 972
+    },
+    {
+      "path": ".ai/templates/UI_ELEMENT_CONTRACT.md",
+      "sha256": "6c4b4c0728f3aaef547aa40661efa523f3622fd641d23045c823ac15c5b38fe1",
+      "size": 220
+    },
+    {
+      "path": ".ai/templates/UI_IMPLEMENTATION_MAP.md",
+      "sha256": "dd8ef1a2ca4ebb40824baeb9b7fae1f84da36ddbb52913444854603af9915bf1",
+      "size": 1480
+    },
+    {
+      "path": ".ai/templates/UI_LOCK_MANIFEST.md",
+      "sha256": "f584aea6f2505581287a3a8d8a4b58cace6b29737d3298d230216770f10f9ead",
+      "size": 333
+    },
+    {
+      "path": ".ai/templates/UI_MINOR_VERIFICATION.md",
+      "sha256": "164fde0ca1a25b5c9f4991bd28c11e69cbe549a9e665f56192ec328126a46af8",
+      "size": 2634
+    },
+    {
+      "path": ".ai/templates/VERTICAL_SLICE.md",
+      "sha256": "f3cc3610cd95eefdf472693eb8e57f7a5917c21210df5d0e3a42d21e79189c6a",
+      "size": 196
+    },
+    {
+      "path": ".ai/templates/VISUAL_COMPARISON.md",
+      "sha256": "1c7010205e37ff3dd284be2d5ac20d8181fae5019bc1fb0c67b5e087f98f34ce",
+      "size": 1560
+    },
+    {
+      "path": ".ai/templates/WORKFLOW_DIAGNOSIS.md",
+      "sha256": "a05d622528bf230ebcf426f66719a283d491fb56693a2142c404e46028ab92ba",
+      "size": 1192
+    },
+    {
+      "path": ".ai/templates/WORKSTREAM_STATE.md",
+      "sha256": "716f799a340950764c9774242ae64e14514f0e1658d3d44f48c26ff212ed922f",
+      "size": 962
+    },
+    {
+      "path": ".ai/templates/WORKTREE_READINESS.md",
+      "sha256": "3c508d5217aaedf7e9a16b6c2716c067aaf3872eb537bd6ea5993d4d3691e0d9",
+      "size": 949
+    },
+    {
+      "path": ".ai/templates/WORK_ITEM.md",
+      "sha256": "91cba2c996cb90dae63fca064af21aac77e188904baf024850c5101b2630f1a6",
+      "size": 1214
+    },
+    {
+      "path": ".gitignore",
+      "sha256": "edb024e10f8a49a42af61dac60ccebfd91cec51e2298d953ffb300e6522fa41e",
+      "size": 43
+    },
+    {
+      "path": "AGENTS.md",
+      "sha256": "7ad8af6375ec94fb89c88ff4dfd38268a83019ba627d4025647714a025c1790a",
+      "size": 8559
+    },
+    {
+      "path": "INSTALL.md",
+      "sha256": "453955932a82d2fbe0f0d72780ec3234b147d7195c111f6af2f228bc614704b1",
+      "size": 2730
+    },
+    {
+      "path": "README.md",
+      "sha256": "46cd50977173d3e06432ff16cf6e54a1f6ddef1ee7f8461d0cc44415e42e8823",
+      "size": 10890
+    },
+    {
+      "path": "USAGE.md",
+      "sha256": "dd9e1667e81ec4e5053cc8efa26f6b57155a9b6bc3d1a6f5cbbbe8c53a1ce7e8",
+      "size": 7937
+    },
+    {
+      "path": "VERSION.md",
+      "sha256": "bedcbed2c2dd4a919bc648397d4ae41f114e44d281bc00b1cb209af5427751c1",
+      "size": 1207
+    },
+    {
+      "path": "design/README.md",
+      "sha256": "cdad23b35309ca9f7aa6689d0047baa648cfa2af36788a34cd5a148df41b038b",
+      "size": 666
+    },
+    {
+      "path": "design/VISUAL_FIDELITY.md",
+      "sha256": "cd9e636b4fd4da768b38e54947f57a23a203f34905f01a4a9b7e3ad56bb9f73e",
+      "size": 847
+    },
+    {
+      "path": "design/approved/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "design/prototypes/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "design/visual-verification/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "docs/API.md",
+      "sha256": "d4fa262e217ab8bd8b7cde618d8e8c65bae6b61565a5ca10cce81be3c8b46853",
+      "size": 511
+    },
+    {
+      "path": "docs/API_CONSUMER_HANDOFF.md",
+      "sha256": "978bd1b5af4b763765c9aac06941a80458782e43a365ced7f86bdb6bf02c3cf9",
+      "size": 504
+    },
+    {
+      "path": "docs/ARCHITECTURE.md",
+      "sha256": "32110c51f25a4383ef763d01bcc3b7fe5da902696c99e0611f1c95582b522da9",
+      "size": 640
+    },
+    {
+      "path": "docs/CAPABILITY_INDEX.md",
+      "sha256": "0b7f9558d4c329b6fdb36df1f7f3aa91a5dd9cee7dc7cc88bdd8bdccc4f89f4c",
+      "size": 200
+    },
+    {
+      "path": "docs/CHANGELOG.md",
+      "sha256": "181a2be6392710e0eb5d1686817d45e4ae4eff4509785a530e507b69988ebcd2",
+      "size": 2550
+    },
+    {
+      "path": "docs/COMPLEXITY_BUDGET.md",
+      "sha256": "ce0e7a214c3babcc08140b0b4ad799b7074865a0b7272d6d2af29aa638930588",
+      "size": 391
+    },
+    {
+      "path": "docs/CONFIGURATION.md",
+      "sha256": "f3d55cd58578a5b63e30aec71a5af1156c4ce8d96f713e6f6af4964b6a245fcb",
+      "size": 275
+    },
+    {
+      "path": "docs/CONTRACT_COLLABORATION.md",
+      "sha256": "1cfa0ae8e47632d2b71395ccc343d9ed6bc233061ead1d639799376b53b6191b",
+      "size": 357
+    },
+    {
+      "path": "docs/CROSS_LAYER_CONSISTENCY.md",
+      "sha256": "feeecbbab8b4ca7d2c47b8fe0f8052aad55993f6ca372bf3a3d80b0bacb13f47",
+      "size": 2087
+    },
+    {
+      "path": "docs/DATABASE.md",
+      "sha256": "3584a31c168402c3a97537a82c2db303d9fa255dbbb04f3f38c8dbf9012afa6e",
+      "size": 745
+    },
+    {
+      "path": "docs/EXECUTION_CURSOR.md",
+      "sha256": "f9b0703ba7b0e5be1a8d6e97ebaf57c65a992e5b0e6cb8349edea902a11838f1",
+      "size": 715
+    },
+    {
+      "path": "docs/INTERFACE_CONTRACTS.md",
+      "sha256": "19ceb94acd05f0a33ea2600aa9a44be06b2d9fdf88c403f633e19fbdd83569a8",
+      "size": 250
+    },
+    {
+      "path": "docs/MIGRATION_FROM_V3_4.md",
+      "sha256": "41b54b1abf0565a0c12916e1069ff343776aa62b735836a3e68def4b22f5e26c",
+      "size": 476
+    },
+    {
+      "path": "docs/MIGRATION_TO_V4.md",
+      "sha256": "316cde84710c08a7c06e69b0a686624748d83c9d5f556987ed53715197cfa6ff",
+      "size": 1114
+    },
+    {
+      "path": "docs/MIGRATION_TO_V4_2.md",
+      "sha256": "0eb6aeaab72ff3ac6952904bc98b2bfa05a2b6eea2992a7c5e6314d162ac97a2",
+      "size": 615
+    },
+    {
+      "path": "docs/NON_FUNCTIONAL_REQUIREMENTS.md",
+      "sha256": "f7b3129c46e579e20e932ff18785ec977331310d15ad8405a55ad5f8fd55a16d",
+      "size": 850
+    },
+    {
+      "path": "docs/PERFORMANCE_BUDGET.md",
+      "sha256": "d5bbbae9919b21f6e0d786b6dfa46f7fd7e80c5a6c611ac6502788d33141875b",
+      "size": 725
+    },
+    {
+      "path": "docs/PRD.md",
+      "sha256": "ac730e11cd2fae4b2c5818bfa45b5ac308506e6d9491f86688e74ac026f651f6",
+      "size": 1229
+    },
+    {
+      "path": "docs/PROJECT_BASELINE.md",
+      "sha256": "8b5b4e36c310e8cef903d54ba073ab59c7cf82182b54dea2b7a0a763630a859a",
+      "size": 372
+    },
+    {
+      "path": "docs/PROJECT_STATE.md",
+      "sha256": "b1f8a13c52ec88842468b2b84812a51ba45eb24c68e7713457f4a1811d147e41",
+      "size": 3825
+    },
+    {
+      "path": "docs/RELEASE_BUILD_RUNBOOK.md",
+      "sha256": "6528c4759c9498a16cd7da2e93f2dce641722fbe371eb26b251c3bdc3ba8171d",
+      "size": 4817
+    },
+    {
+      "path": "docs/RELEASE_STRATEGY.md",
+      "sha256": "939e780ff235875f99507cae05c6dcdbad38573bf0ac918fa7730aeb37e6b90e",
+      "size": 1044
+    },
+    {
+      "path": "docs/SESSION_CHECKPOINT.md",
+      "sha256": "6dbf01bec83df041f42af19d0efcc6c0bb61a9db67cc296bdad2f031de637ea2",
+      "size": 896
+    },
+    {
+      "path": "docs/SLO.md",
+      "sha256": "0dfa8077b40d5f24615a1c31b2c0c6abc12badd584e021170f5b266078c93bf3",
+      "size": 238
+    },
+    {
+      "path": "docs/UI_ACCEPTANCE_STANDARD.md",
+      "sha256": "d670abf5bcf9bf3556a87258ad11f752a9288d3a59283ed289d5379dba1ae08a",
+      "size": 1989
+    },
+    {
+      "path": "docs/UI_DESIGN_METHODOLOGY.md",
+      "sha256": "cbb266a571492d5de4e6375df063aeb83e8f429e0a97969d268f49401670fe3d",
+      "size": 1192
+    },
+    {
+      "path": "docs/UI_PROTOTYPE_ENFORCEMENT.md",
+      "sha256": "b03d1474cbbf30c1f52dcbfb2c29ae1d46ab012eeadd73a74a0adcb8c4d94da5",
+      "size": 3238
+    },
+    {
+      "path": "docs/UI_REFACTOR_WORKFLOW.md",
+      "sha256": "66942242386b35fce73b946f3516580c8dbb70c279595ea79c6651056ed489ad",
+      "size": 1708
+    },
+    {
+      "path": "docs/VERIFICATION_POLICY.md",
+      "sha256": "1d57914f27242f74926d5425944bb04b5d9c602b27d9e95f92ee0b3495d86873",
+      "size": 630
+    },
+    {
+      "path": "docs/WORKFLOW_CORE.md",
+      "sha256": "4484b965d8c355e8906e4ffef60df1a49810d3b360956b9dd58e264575475bb1",
+      "size": 1752
+    },
+    {
+      "path": "docs/WORKFLOW_V4_1.md",
+      "sha256": "57cc53c78cb19c9b999786e93a843a4482d85584be9d176455a3b5b6d62969c4",
+      "size": 328
+    },
+    {
+      "path": "docs/WORKFLOW_V4_2.md",
+      "sha256": "3bff4d53df77389d2636d9b870ac7f854e248b0fc21723df6ecf9eb7c4648c7c",
+      "size": 1712
+    },
+    {
+      "path": "docs/WORKTREE_OPERATIONS.md",
+      "sha256": "645c7d886a3fe7d16175c7b6e417491476dd495c8130904376d1e4d7ebdcc304",
+      "size": 4026
+    },
+    {
+      "path": "docs/bugs/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "docs/changes/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "docs/config/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "docs/contracts/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "docs/diffs/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "docs/features/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "docs/history/diffs/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "docs/history/releases/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "docs/incidents/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "docs/project/ARCHITECTURE_MAP.md",
+      "sha256": "582825b16157d7559ae2e4cfc596b8ea36766e11716a418bf021f9ccf40847f8",
+      "size": 181
+    },
+    {
+      "path": "docs/project/BASELINE_HISTORY.md",
+      "sha256": "d50e436d3373b24cae30fbccbc5ce229ab9a6fd065e8760765708136575caa65",
+      "size": 132
+    },
+    {
+      "path": "docs/project/BUSINESS_RULES.md",
+      "sha256": "f5948f3bac7a8aca3e294a8a038f0e50fb8b55f3ba413f2e2e2ba2b8e6fbeb73",
+      "size": 729
+    },
+    {
+      "path": "docs/project/DESIGN_SYSTEM_PROFILE.md",
+      "sha256": "e803e1b6cc2c155e6d54eb6d8e6e1557126dac7d78b6232b1fa73844a0069d3c",
+      "size": 185
+    },
+    {
+      "path": "docs/project/PROJECT_PROFILE.md",
+      "sha256": "4f3ff7afbfce474fa77e77c76c605bc200cbeca405fd362d1dd05f9bce3fc734",
+      "size": 191
+    },
+    {
+      "path": "docs/work-items/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "docs/work-items/README.md",
+      "sha256": "138d5ae56455340f2b007eda31ffda658b1755e76b9d13773c407f155d58379c",
+      "size": 367
+    },
+    {
+      "path": "docs/work-items/WI-001/IMPACT_MAP.md",
+      "sha256": "a1f4722c3e7b79be6f2f3ecb1dd0f5a33a750c2e02258344b5df3e01af29a467",
+      "size": 3405
+    },
+    {
+      "path": "docs/work-items/WI-001/IMPLEMENTATION_DESIGN.md",
+      "sha256": "171e255624fb9fd073749ff4333e4fd5785bf524b58b620d6e3a57ee37d85e60",
+      "size": 3352
+    },
+    {
+      "path": "docs/work-items/WI-001/IMPLEMENTATION_READY_REPORT.md",
+      "sha256": "5441e3f2e21822d039aed50833aba54a652e13f5203fbcfb5991fc9c99d3b828",
+      "size": 972
+    },
+    {
+      "path": "docs/work-items/WI-001/SCENARIO_MATRIX.md",
+      "sha256": "ea1fd0bff0b533455c821598612ecab1d1b7fd7e96434a4deab1feacc1e78163",
+      "size": 1413
+    },
+    {
+      "path": "docs/work-items/WI-001/WORK_ITEM.md",
+      "sha256": "b1746e2115dc3688605c9265703a1b940936d0822ee1e6d3a4fd89be7127daa5",
+      "size": 4957
+    },
+    {
+      "path": "docs/work-items/WI-002/IMPACT_MAP.md",
+      "sha256": "f38bbfb27de4246a7816adf9944a0aa8ae0a95176f3421a7ffbee0259c034cba",
+      "size": 3094
+    },
+    {
+      "path": "docs/work-items/WI-002/IMPLEMENTATION_DESIGN.md",
+      "sha256": "57185b76e6d55abcdb61535456209b28153b38d5fe258118a97ad8e6187eacf5",
+      "size": 2412
+    },
+    {
+      "path": "docs/work-items/WI-002/IMPLEMENTATION_READY_REPORT.md",
+      "sha256": "ebeec7e37bccbe1023addc2d2d9c740823bb92d623089a00bdf834f871209bb5",
+      "size": 952
+    },
+    {
+      "path": "docs/work-items/WI-002/SCENARIO_MATRIX.md",
+      "sha256": "7e33d42c9e082efdc8e685e92d0ebdef53831349cfdf108f58c4a88dc17efd44",
+      "size": 1399
+    },
+    {
+      "path": "docs/work-items/WI-002/WORK_ITEM.md",
+      "sha256": "44cccdc9d241fbb00e49e2d23e90191eaf8a6fa9866daa7f1e35dbd803fbbb2a",
+      "size": 4340
+    },
+    {
+      "path": "docs/work-items/WI-003/IMPACT_MAP.md",
+      "sha256": "fda30ac550472f1ba2b795d195f0a6fc3617cfd7d237da88dfbffb126e5bfeec",
+      "size": 3164
+    },
+    {
+      "path": "docs/work-items/WI-003/IMPLEMENTATION_DESIGN.md",
+      "sha256": "6f319b43cb9b670aee479bb7d6de8c7082621d274174fab59c7009c22bcca523",
+      "size": 2368
+    },
+    {
+      "path": "docs/work-items/WI-003/IMPLEMENTATION_READY_REPORT.md",
+      "sha256": "4b731b439252797173803386d7dafe79de49dee8663a0c77d6e60bdc285f0b25",
+      "size": 809
+    },
+    {
+      "path": "docs/work-items/WI-003/SCENARIO_MATRIX.md",
+      "sha256": "4c19feec8e6b529d53b09f6d186d59fa0a855a5ff32be4eb76c2c5e999507d03",
+      "size": 1371
+    },
+    {
+      "path": "docs/work-items/WI-003/WORK_ITEM.md",
+      "sha256": "2cd6dd44a2b0ea3eb181c97eed175ba40a90f4aaf109bd8e426f31b60766b2b3",
+      "size": 4322
+    },
+    {
+      "path": "docs/work-items/WI-004/ACCEPTANCE_REPORT.md",
+      "sha256": "b22d33b2f4569e39cf47ce64b0648f19238848d13606957140aec8ad491b2644",
+      "size": 1199
+    },
+    {
+      "path": "docs/work-items/WI-004/DELIVERY_GATE.md",
+      "sha256": "a0aa8125bdfcff3e5514592702d59cd51f5a669567430ef77a98264de2e83c3d",
+      "size": 944
+    },
+    {
+      "path": "docs/work-items/WI-004/IMPACT_MAP.md",
+      "sha256": "84b9fe3f8de510bbabd5abaf43b92d5ec4c7517bc3e0675e622986836641ee45",
+      "size": 2475
+    },
+    {
+      "path": "docs/work-items/WI-004/IMPLEMENTATION_DESIGN.md",
+      "sha256": "b6a0c33b2d31177ac5ffdcf3fa0d6eae98ade3286673334006fb3a4a0243075e",
+      "size": 2504
+    },
+    {
+      "path": "docs/work-items/WI-004/IMPLEMENTATION_READY_REPORT.md",
+      "sha256": "30a28f5cc531e0cb18973c0e479a7580262888dc575759b7e121cbce07a329fa",
+      "size": 1019
+    },
+    {
+      "path": "docs/work-items/WI-004/REVIEW_REPORT.md",
+      "sha256": "6280cb43f3939852e1faf03760559191c57248bd93e6d9fb91c859023c1f9156",
+      "size": 1505
+    },
+    {
+      "path": "docs/work-items/WI-004/SCENARIO_MATRIX.md",
+      "sha256": "37992177ab286aca0db9fef33b4722d01722f080e5501a70263ec38435712cef",
+      "size": 929
+    },
+    {
+      "path": "docs/work-items/WI-004/SECURITY_AUDIT.md",
+      "sha256": "7f70f18223e0a31b61f8ba340ca3054d05de1553b0bf46b98ed845fd408d925e",
+      "size": 1964
+    },
+    {
+      "path": "docs/work-items/WI-004/TEST_REPORT.md",
+      "sha256": "b9a070354588f44626ba72ae9573426a5c1b12d2c4b3240e40eef342a13c5c25",
+      "size": 1543
+    },
+    {
+      "path": "docs/work-items/WI-004/WORK_ITEM.md",
+      "sha256": "a106a4233fad11237686c903cab88178f4bbe1264e57b155d8d4f9dceb985bf6",
+      "size": 4378
+    },
+    {
+      "path": "docs/work-items/WI-005/ACCEPTANCE_REPORT.md",
+      "sha256": "8977770cbb00859c3186b91f6f8907b92fd890013aa31b98e391a859dbde153e",
+      "size": 1408
+    },
+    {
+      "path": "docs/work-items/WI-005/DELIVERY_GATE.md",
+      "sha256": "dd77d75c5e33951c73986834af5dff02f71bbe1ced7a72d805be177424b4e7a0",
+      "size": 416
+    },
+    {
+      "path": "docs/work-items/WI-005/IMPACT_MAP.md",
+      "sha256": "4beaf014f485d4fe3d76c4c9c94df54f19844073966b8f70e5896ffcf8aa20ec",
+      "size": 2243
+    },
+    {
+      "path": "docs/work-items/WI-005/IMPLEMENTATION_DESIGN.md",
+      "sha256": "38620694612beed848f004244026133d08e6bc77c20e7a6eff5de39a6f37d429",
+      "size": 1885
+    },
+    {
+      "path": "docs/work-items/WI-005/IMPLEMENTATION_READY_REPORT.md",
+      "sha256": "db0630cbb47395624c13b4eff6b17ebc0492355a39f0a29e01230ed99a2a76f9",
+      "size": 868
+    },
+    {
+      "path": "docs/work-items/WI-005/REVIEW_REPORT.md",
+      "sha256": "45f1a8755cad4c08fc27230777b006b7f0fc7d9ee973a2854dbda5128c8f1998",
+      "size": 1704
+    },
+    {
+      "path": "docs/work-items/WI-005/SCENARIO_MATRIX.md",
+      "sha256": "3dc1001a685bcc47002e52310ccf795b6a5aea99420ab8507f53f4ccf35e3374",
+      "size": 926
+    },
+    {
+      "path": "docs/work-items/WI-005/SECURITY_AUDIT.md",
+      "sha256": "41ccb554d045b0b31b6d5b8510f705b6631ab662329c4d7f46c0834750f3a71b",
+      "size": 1749
+    },
+    {
+      "path": "docs/work-items/WI-005/TEST_REPORT.md",
+      "sha256": "21d3981fc205a5b8eb99be47965c911a0b927ce3723851d72c0952a7733d48a4",
+      "size": 1573
+    },
+    {
+      "path": "docs/work-items/WI-005/WORK_ITEM.md",
+      "sha256": "1e4f6fbffca09cebeea34ce680622a8b36b272c8edc6e52ac93053b66a596193",
+      "size": 3998
+    },
+    {
+      "path": "docs/work-items/WI-006/ACCEPTANCE_REPORT.md",
+      "sha256": "565ae3c4c91a4e30f7508819c9d1b68c4f341b0e259852ff618bd0d9567ffbdd",
+      "size": 2410
+    },
+    {
+      "path": "docs/work-items/WI-006/DELIVERY_GATE.md",
+      "sha256": "95d3540c9cb071c77b1eab50f49d0f90d3b9128360061a0e42a475a216461548",
+      "size": 1409
+    },
+    {
+      "path": "docs/work-items/WI-006/IMPACT_MAP.md",
+      "sha256": "ba6c233746ef3f5e8cdc0f50912f924eaa3372d98f1c88e188a3055ba807e57c",
+      "size": 2059
+    },
+    {
+      "path": "docs/work-items/WI-006/IMPLEMENTATION_DESIGN.md",
+      "sha256": "2e0cf0fc6e86513e089e983d5ee57ff01f888e0b418f6284774dd1c199d783af",
+      "size": 2899
+    },
+    {
+      "path": "docs/work-items/WI-006/IMPLEMENTATION_READY_REPORT.md",
+      "sha256": "fd11da9bad990c0f9701f729b18646171d6c7328a1404bb58d6a29330c4107ab",
+      "size": 617
+    },
+    {
+      "path": "docs/work-items/WI-006/REVIEW_REPORT.md",
+      "sha256": "82f08efb1a4db6e8afc432e1e4c906cb1f6274f821ba1015949b110f724c9389",
+      "size": 2057
+    },
+    {
+      "path": "docs/work-items/WI-006/SCENARIO_MATRIX.md",
+      "sha256": "49e66e8e778ca64b4b5a7f5e7a2fe2e96f95b57881198c10d24d8e00bd874240",
+      "size": 2426
+    },
+    {
+      "path": "docs/work-items/WI-006/SECURITY_AUDIT.md",
+      "sha256": "ded719a7694a77efd7b7db51056d8394888c0757bdd31ddc6964c6f3d0a42f2a",
+      "size": 1675
+    },
+    {
+      "path": "docs/work-items/WI-006/TEST_REPORT.md",
+      "sha256": "2b31a36c773a7fa6ca86d2d144f0c77a9aefa01c7c3a43df7e2433dd27b82926",
+      "size": 2044
+    },
+    {
+      "path": "docs/work-items/WI-006/WORK_ITEM.md",
+      "sha256": "362ea59d6d1d12059a2a552cd50e42caca3ff5fd3391e138418dd0eb8a61cf14",
+      "size": 4973
+    },
+    {
+      "path": "docs/work-items/WI-007/ACCEPTANCE_REPORT.md",
+      "sha256": "5165e2b2434ceb9121eff6d066e0b9dd273433efe33e475c2fe136ce5b91e228",
+      "size": 1715
+    },
+    {
+      "path": "docs/work-items/WI-007/AUDIT_PACKET.md",
+      "sha256": "2391f1196a78a05cde0edca9dde169c7e47e1d4eadb30e19b78b4033748c1377",
+      "size": 4661
+    },
+    {
+      "path": "docs/work-items/WI-007/AUDIT_RECEIPT.md",
+      "sha256": "9a18cc09d760b5f3598c6710f64b6741f93ea52b40728e15f94c0e9d31b8345a",
+      "size": 1208
+    },
+    {
+      "path": "docs/work-items/WI-007/AUDIT_REMEDIATION.md",
+      "sha256": "c133420094887ee79c3a72ee2aed2f8c9d94ac548608618b91614cb7857b970e",
+      "size": 3740
+    },
+    {
+      "path": "docs/work-items/WI-007/DELIVERY_GATE.md",
+      "sha256": "b7cbc37ceeed6cb13da5204cc1442f10ac513c823c77b9f248a6daaff65898b7",
+      "size": 1204
+    },
+    {
+      "path": "docs/work-items/WI-007/IMPACT_MAP.md",
+      "sha256": "894178f4d11189c3d2c62345439965df95cce67c49e67556ea5921bbf41da8f3",
+      "size": 2247
+    },
+    {
+      "path": "docs/work-items/WI-007/IMPLEMENTATION_DESIGN.md",
+      "sha256": "19ac822836a2f9cb144aab60ef30a433974de2f6e855a6aa7a91666545901767",
+      "size": 3872
+    },
+    {
+      "path": "docs/work-items/WI-007/IMPLEMENTATION_READY_REPORT.md",
+      "sha256": "336eaecb8ed0cdd31caf6031cddb1aee5bd517c3a1f328973c4605b1a1e6ae9a",
+      "size": 548
+    },
+    {
+      "path": "docs/work-items/WI-007/REVIEW_REPORT.md",
+      "sha256": "a4ccfe14076e3ace3c35257d95ca9c760d36a904ccb06a79ecb5a4788222a525",
+      "size": 3052
+    },
+    {
+      "path": "docs/work-items/WI-007/SCENARIO_MATRIX.md",
+      "sha256": "b73890bf99d0114a195c6a3a88a5e7b766bf331fc806196031729ada8b5eedf5",
+      "size": 2382
+    },
+    {
+      "path": "docs/work-items/WI-007/SECURITY_AUDIT.md",
+      "sha256": "72a9bc37a6a7e3f7781782d8c873b214a34b721983e16716780c31b3490402e9",
+      "size": 2093
+    },
+    {
+      "path": "docs/work-items/WI-007/TEST_REPORT.md",
+      "sha256": "13f8b513c7812657a60372ec670360d9972cbe3857afce5f2fc1605d7fe964ee",
+      "size": 3290
+    },
+    {
+      "path": "docs/work-items/WI-007/THIRD_PARTY_AUDIT.md",
+      "sha256": "b0bee256f505ec3cd1daa3242b9da94f19728a3976761007cee18093595de3c4",
+      "size": 4729
+    },
+    {
+      "path": "docs/work-items/WI-007/WORK_ITEM.md",
+      "sha256": "192a0e9a5f6277b0400ec6eaf848a2ac0f69945e0ab909c6aa061505bf33ba32",
+      "size": 5366
+    },
+    {
+      "path": "docs/work-items/WI-008/ACCEPTANCE_REPORT.md",
+      "sha256": "2b9be3a0db499363228fffff805c9085843553f6f244dbeb127d5c64ab8cc0f2",
+      "size": 2014
+    },
+    {
+      "path": "docs/work-items/WI-008/AUDIT_PACKET.md",
+      "sha256": "255ffd69982d52aa44f0ceacb699eacf449d4c5c36ccb140a0e170dcffd295d3",
+      "size": 4764
+    },
+    {
+      "path": "docs/work-items/WI-008/AUDIT_RECEIPT.md",
+      "sha256": "4e2c725a677eee94411ea6d7d5e1e5e2ada12bd636fa50c32b9d96f2f4c77b89",
+      "size": 1129
+    },
+    {
+      "path": "docs/work-items/WI-008/AUDIT_REMEDIATION.md",
+      "sha256": "d4abd5020760462d6f1716987157b07f96e70b6d2261244c31d0091f8fdd84bd",
+      "size": 1346
+    },
+    {
+      "path": "docs/work-items/WI-008/DELIVERY_GATE.md",
+      "sha256": "06e3dcfa0efa066da6a307f17f3a9630d3909687cc58746baa8edee6e2deebd0",
+      "size": 1434
+    },
+    {
+      "path": "docs/work-items/WI-008/IMPACT_MAP.md",
+      "sha256": "376287cac09620e67ad412ea75178ad3c7612c5dabdc579994bee78a85ff2d18",
+      "size": 2352
+    },
+    {
+      "path": "docs/work-items/WI-008/IMPLEMENTATION_DESIGN.md",
+      "sha256": "faba8c58980e35e18cdbc58b99496bfcabbab130dbcd5ad77172547f8ea3061d",
+      "size": 4557
+    },
+    {
+      "path": "docs/work-items/WI-008/IMPLEMENTATION_READY_REPORT.md",
+      "sha256": "5954d3b1e7228cc66d64a6c8cb21858303ce66ec8406bed5a3ab6dc5264566b0",
+      "size": 656
+    },
+    {
+      "path": "docs/work-items/WI-008/REVIEW_REPORT.md",
+      "sha256": "10b0afc05c1e78a6f39dddad265dfcd522fc54d05c99cd4676e04cfc6271f3b6",
+      "size": 2685
+    },
+    {
+      "path": "docs/work-items/WI-008/SCENARIO_MATRIX.md",
+      "sha256": "4407c24ec0564d4a0c960e084d6bad7f0a1e824dc5caf6e339a7865263bca561",
+      "size": 2278
+    },
+    {
+      "path": "docs/work-items/WI-008/SECURITY_AUDIT.md",
+      "sha256": "2c8d4750345859567df9a63f8e76cb16794d6c65f626322504851b4226b37b36",
+      "size": 2682
+    },
+    {
+      "path": "docs/work-items/WI-008/TEST_REPORT.md",
+      "sha256": "58a41f90e96b1141defde1f2384a83bc4617c0d61716880569372f8ec6c59440",
+      "size": 2025
+    },
+    {
+      "path": "docs/work-items/WI-008/THIRD_PARTY_AUDIT.md",
+      "sha256": "4c379a8447adfb4cd2e5efa46cdde374050a3b036c0c01410915c513c1b71062",
+      "size": 6680
+    },
+    {
+      "path": "docs/work-items/WI-008/WORK_ITEM.md",
+      "sha256": "cc4f2c16e20b1692508c20457acd3e9b947a8fa335d5fee906cd184e1ceeb755",
+      "size": 5372
+    },
+    {
+      "path": "docs/work-items/WI-009/ACCEPTANCE_REPORT.md",
+      "sha256": "f24066251cfbf1c014d81f5c42602acb0b289b4d3bcd89c6caff111fb48ef9c1",
+      "size": 2318
+    },
+    {
+      "path": "docs/work-items/WI-009/AUDIT_PACKET.md",
+      "sha256": "b62b94708bfe5ff912b54f162d0c81b3f7f64ab67b3e090b69899b8c372319d4",
+      "size": 7193
+    },
+    {
+      "path": "docs/work-items/WI-009/AUDIT_PLAN.md",
+      "sha256": "05b6c7acfcbc3147e570cf6bf1ac0cb1ee86af60de0a00c35beefac5bce0532e",
+      "size": 586
+    },
+    {
+      "path": "docs/work-items/WI-009/AUDIT_RECEIPT.md",
+      "sha256": "2ecf776ae6c1acd13dd72a75a44b611b6af787ecb8bb45343a2f8bbe6e9529f0",
+      "size": 1339
+    },
+    {
+      "path": "docs/work-items/WI-009/AUDIT_REMEDIATION.md",
+      "sha256": "d52c295f63aa9e9ac5b9937d5590f2488cad49ffff8625f2d798a3920e3ffbc3",
+      "size": 2053
+    },
+    {
+      "path": "docs/work-items/WI-009/DELIVERY_GATE.md",
+      "sha256": "fa817b492dd1d4df9ee795104fe0f1905453863bc2af063aa2b04ac0d4569da6",
+      "size": 1299
+    },
+    {
+      "path": "docs/work-items/WI-009/GIT_INTEGRATION_EVIDENCE.md",
+      "sha256": "2780b30e63a769c8388307a5a528e1e8ac43e496b8e3b7038c1424ef531bd3ec",
+      "size": 2442
+    },
+    {
+      "path": "docs/work-items/WI-009/IMPACT_MAP.md",
+      "sha256": "72f68683fb87148186e5ae31d728d1b9bfeca243596187995742de388db0f00f",
+      "size": 732
+    },
+    {
+      "path": "docs/work-items/WI-009/IMPLEMENTATION_DESIGN.md",
+      "sha256": "bf00965f91d024371f540c4bdf0ff5c9e410221f635f34baff7e7e8fa4468750",
+      "size": 1570
+    },
+    {
+      "path": "docs/work-items/WI-009/IMPLEMENTATION_READY_REPORT.md",
+      "sha256": "0fdaa936b8ca655dd7d6d060659c5c7db9bc662b20695196f9bd2b8b0ea88a5f",
+      "size": 318
+    },
+    {
+      "path": "docs/work-items/WI-009/REVIEW_REPORT.md",
+      "sha256": "5a1e284c82d2fa9e06cb7b773ccf63a21fa2f028fd01a5cc3e047fa7808b7fc5",
+      "size": 3178
+    },
+    {
+      "path": "docs/work-items/WI-009/SCENARIO_MATRIX.md",
+      "sha256": "0ad5f76da28a643e0b746edb54c581b3e039f215b87a0bf6a0bdcae8a3845382",
+      "size": 1760
+    },
+    {
+      "path": "docs/work-items/WI-009/SECURITY_AUDIT.md",
+      "sha256": "29fcfc9cfe3ef5a02dc1784fd68009cf0772faacd266d7a7cee2511a822def12",
+      "size": 1754
+    },
+    {
+      "path": "docs/work-items/WI-009/TEST_REPORT.md",
+      "sha256": "9bacb0b91f35c00734af19899b18528bbf9460b283e15fe57e5477ad55e825d0",
+      "size": 1844
+    },
+    {
+      "path": "docs/work-items/WI-009/THIRD_PARTY_AUDIT.md",
+      "sha256": "de43f4e3fbcd86ec2eabd043a980279a39dd16517077b15f9261b9d64a8a3be2",
+      "size": 8364
+    },
+    {
+      "path": "docs/work-items/WI-009/WORK_ITEM.md",
+      "sha256": "09ac8b577597b0791726c26b91ece685f65fe81bc5a4a5fbaac93456ebe3d56e",
+      "size": 4007
+    },
+    {
+      "path": "docs/work-items/WI-009/audit-history/wi009-final-reaudit-20261028-001/AUDIT_RECEIPT.md",
+      "sha256": "24d18a0c8055f166378c2045a42aba1142478daaed37527405e728ff81de64a1",
+      "size": 1219
+    },
+    {
+      "path": "docs/work-items/WI-009/audit-history/wi009-final-reaudit-20261028-001/THIRD_PARTY_AUDIT.md",
+      "sha256": "c5b10f52dc374a55f5e33e029a9b798d6e5ed65920dfa7a7d00af5f0b32d0fa1",
+      "size": 9575
+    },
+    {
+      "path": "docs/work-items/WI-009/audit-history/wi009-independent-audit-20261027-001/AUDIT_RECEIPT.md",
+      "sha256": "96a08ef35c11def21d8cb30779a6961460461ff31fdc5b8af6db3846d23f2b4b",
+      "size": 933
+    },
+    {
+      "path": "docs/work-items/WI-009/audit-history/wi009-independent-audit-20261027-001/THIRD_PARTY_AUDIT.md",
+      "sha256": "1d6534bea8cda98ecb7369e3fe2a0f93cb9cd56abb7cd8ba8ea86779b9ef78af",
+      "size": 7620
+    },
+    {
+      "path": "docs/work-items/WI-009/audit-history/wi009-independent-reaudit-20261028-001/AUDIT_RECEIPT.md",
+      "sha256": "f1bac2785a09f20fed1cec794cecbee16648f9b5c495f094dfef871bb81dc8d5",
+      "size": 1204
+    },
+    {
+      "path": "docs/work-items/WI-009/audit-history/wi009-independent-reaudit-20261028-001/THIRD_PARTY_AUDIT.md",
+      "sha256": "03f9a1e4eb6157b7445189d596821169c944f7965de913d05e2c2a3b51a9db06",
+      "size": 10106
+    },
+    {
+      "path": "docs/work-items/WI-010/AUDIT_PLAN.md",
+      "sha256": "b8460a62724c36166997f879234e84345cf35ee9c0971720fec55516206a7fff",
+      "size": 709
+    },
+    {
+      "path": "docs/work-items/WI-010/DELIVERY_GATE.md",
+      "sha256": "762ca462102c59c3f8253dd458d1775b31ff91a274b16d6144d6228bde38105b",
+      "size": 1843
+    },
+    {
+      "path": "docs/work-items/WI-010/EXECUTION_JOURNAL.jsonl",
+      "sha256": "51d1d6eb9635925e298219551bb872a4fec16d7f125c9d8d02c7b1d25ad287b3",
+      "size": 18022
+    },
+    {
+      "path": "docs/work-items/WI-010/IMPACT_MAP.md",
+      "sha256": "b4e39c730be53c339e78c3703fd01050b821bf215d6abbe3ed9bb51e4282db56",
+      "size": 2030
+    },
+    {
+      "path": "docs/work-items/WI-010/IMPLEMENTATION_DESIGN.md",
+      "sha256": "979e3b84c1c386b47d280a2bd2a48b64c700c376081709a15cd0906b66d9ca40",
+      "size": 4165
+    },
+    {
+      "path": "docs/work-items/WI-010/IMPLEMENTATION_READY_REPORT.md",
+      "sha256": "ad197fdf308dc705a348ea8421ca2385c8c13ddfcfd0247ae5c841d4894fc464",
+      "size": 637
+    },
+    {
+      "path": "docs/work-items/WI-010/PRIMARY_CHECKOUT_AUTHORIZATION.md",
+      "sha256": "77daedf15fbb4fd7ad09fe341ed916400e61c9fa742dc8caca3dbd3ce28a743c",
+      "size": 675
+    },
+    {
+      "path": "docs/work-items/WI-010/SCENARIO_MATRIX.md",
+      "sha256": "b26b9d50ccece356679769fa9b872550ad9c10e2a64debc1681f505fb70b8484",
+      "size": 1845
+    },
+    {
+      "path": "docs/work-items/WI-010/SOURCE_RESEARCH.md",
+      "sha256": "116ac6401673e5483ba003a553c0c16e4740933eaf03a04376d590c545643d5f",
+      "size": 1940
+    },
+    {
+      "path": "docs/work-items/WI-010/TASK_AGENT_LEDGER.md",
+      "sha256": "9e0b45638e570361466f02bd8ed6e137a105e28de5fabcd63fed4f3904b83074",
+      "size": 669
+    },
+    {
+      "path": "docs/work-items/WI-010/TDD_CYCLE_REPORT.md",
+      "sha256": "4de7515820840a74fe06cd143177fd1c34855c1f7bfeec1a25d4581424784eee",
+      "size": 739
+    },
+    {
+      "path": "docs/work-items/WI-010/WORKFLOW_DIAGNOSIS.md",
+      "sha256": "df4f87fda455ca6f0dc9065fb267e02c9b1b8d6d9f606c0a72cf843e1fbda80d",
+      "size": 2385
+    },
+    {
+      "path": "docs/work-items/WI-010/WORKTREE_READINESS.md",
+      "sha256": "e4176352c94e7db1675afe5f05a0f9615b621f4b2dab1a9c6a32e5024e8f364d",
+      "size": 1832
+    },
+    {
+      "path": "docs/work-items/WI-010/WORK_ITEM.md",
+      "sha256": "b51aeac465c3a9497a3d718c072f586901ba86099a30125b3c9a3920d8e03a4c",
+      "size": 5567
+    },
+    {
+      "path": "docs/work-items/WI-010/execution-logs/001-T01-RED.log",
+      "sha256": "6066a52de841667e19caeab8fde273b63396ef0cfd93ef6765344eb0a4d99bd2",
+      "size": 691
+    },
+    {
+      "path": "docs/work-items/WI-010/execution-logs/002-T02-RED.log",
+      "sha256": "6c6076ee8c0cc63734a4bb9229a48750e8b7edb69d33c8be41fb45ed0a772abf",
+      "size": 670
+    },
+    {
+      "path": "docs/work-items/WI-010/execution-logs/003-T03-RED.log",
+      "sha256": "f417b73ec1a17e7bb6323143ff9aafed537f86771d474b2b748cff5ac68411df",
+      "size": 746
+    },
+    {
+      "path": "docs/work-items/WI-010/execution-logs/004-T04-RED.log",
+      "sha256": "51c45220e9ef07f1cf7e058e823225e95e8ed430ca9d21f49aa221884e8bf2cc",
+      "size": 667
+    },
+    {
+      "path": "docs/work-items/WI-010/execution-logs/005-T01-GREEN.log",
+      "sha256": "1a52ff93b2b7c8bc576900f70c9062f5baedb573cf55507ec33070c999cd9b12",
+      "size": 103
+    },
+    {
+      "path": "docs/work-items/WI-010/execution-logs/006-T01-REFACTOR.log",
+      "sha256": "1a52ff93b2b7c8bc576900f70c9062f5baedb573cf55507ec33070c999cd9b12",
+      "size": 103
+    },
+    {
+      "path": "docs/work-items/WI-010/execution-logs/007-T01-REGRESSION.log",
+      "sha256": "1a52ff93b2b7c8bc576900f70c9062f5baedb573cf55507ec33070c999cd9b12",
+      "size": 103
+    },
+    {
+      "path": "docs/work-items/WI-010/execution-logs/008-T02-GREEN.log",
+      "sha256": "1a52ff93b2b7c8bc576900f70c9062f5baedb573cf55507ec33070c999cd9b12",
+      "size": 103
+    },
+    {
+      "path": "docs/work-items/WI-010/execution-logs/009-T02-REFACTOR.log",
+      "sha256": "1a52ff93b2b7c8bc576900f70c9062f5baedb573cf55507ec33070c999cd9b12",
+      "size": 103
+    },
+    {
+      "path": "docs/work-items/WI-010/execution-logs/010-T02-REGRESSION.log",
+      "sha256": "1a52ff93b2b7c8bc576900f70c9062f5baedb573cf55507ec33070c999cd9b12",
+      "size": 103
+    },
+    {
+      "path": "docs/work-items/WI-010/execution-logs/011-T03-GREEN.log",
+      "sha256": "1a52ff93b2b7c8bc576900f70c9062f5baedb573cf55507ec33070c999cd9b12",
+      "size": 103
+    },
+    {
+      "path": "docs/work-items/WI-010/execution-logs/012-T03-REFACTOR.log",
+      "sha256": "1a52ff93b2b7c8bc576900f70c9062f5baedb573cf55507ec33070c999cd9b12",
+      "size": 103
+    },
+    {
+      "path": "docs/work-items/WI-010/execution-logs/013-T03-REGRESSION.log",
+      "sha256": "1a52ff93b2b7c8bc576900f70c9062f5baedb573cf55507ec33070c999cd9b12",
+      "size": 103
+    },
+    {
+      "path": "docs/work-items/WI-010/execution-logs/014-T04-GREEN.log",
+      "sha256": "1a52ff93b2b7c8bc576900f70c9062f5baedb573cf55507ec33070c999cd9b12",
+      "size": 103
+    },
+    {
+      "path": "docs/work-items/WI-010/execution-logs/015-T04-REFACTOR.log",
+      "sha256": "1a52ff93b2b7c8bc576900f70c9062f5baedb573cf55507ec33070c999cd9b12",
+      "size": 103
+    },
+    {
+      "path": "docs/work-items/WI-010/execution-logs/016-T04-REGRESSION.log",
+      "sha256": "1a52ff93b2b7c8bc576900f70c9062f5baedb573cf55507ec33070c999cd9b12",
+      "size": 103
+    },
+    {
+      "path": "docs/work-items/WI-010/implementation.diff",
+      "sha256": "c1ae201cf32b38f131ed0a2e505bbc26b11dcdfe3761a1fec53f9136b6a7cabd",
+      "size": 237298
+    },
+    {
+      "path": "docs/work-items/WI-010/task-briefs/T01.md",
+      "sha256": "6818193996bbe85d47170a214e05c9631b5f88095279fa709adfad668bd02916",
+      "size": 531
+    },
+    {
+      "path": "docs/work-items/WI-010/task-briefs/T02.md",
+      "sha256": "ee641f333cf51ec94a81b43e5708c260258099ff7bff98ff1da3877a2f60e550",
+      "size": 621
+    },
+    {
+      "path": "docs/work-items/WI-010/task-briefs/T03.md",
+      "sha256": "8e83e4b649daa4355090adbc5c1b27f32867cda2e6f3cbc3cf527fb279e338f7",
+      "size": 524
+    },
+    {
+      "path": "docs/work-items/WI-010/task-briefs/T04.md",
+      "sha256": "c725e85a2bdba32bcc6d144f96cf24929efc069a1f1f3644d0c8be7392485b1b",
+      "size": 549
+    },
+    {
+      "path": "docs/work-items/WI-010/task-receipts/T01-IMPLEMENTER.md",
+      "sha256": "5382fca2e9558939d73713fd9204ff354ca24766b8203bdd5c75a14b033f6f12",
+      "size": 1432
+    },
+    {
+      "path": "docs/work-items/WI-010/task-receipts/T02-IMPLEMENTER.md",
+      "sha256": "81b89eba6e8d9b9330a82c71088048c9f2c359a6d13b33c453c26c32a586e398",
+      "size": 1470
+    },
+    {
+      "path": "docs/work-items/WI-010/task-receipts/T03-IMPLEMENTER.md",
+      "sha256": "d1624043d2b44e2132930219a0cd5a93fb71d4fa45a5f0e8849f764d8317641f",
+      "size": 1468
+    },
+    {
+      "path": "docs/work-items/WI-010/tdd-tests/test_t01.py",
+      "sha256": "60437b5624679a9eb51d46fbcc2b026397c105f980101fc1cf394eb73ba3cad9",
+      "size": 523
+    },
+    {
+      "path": "docs/work-items/WI-010/tdd-tests/test_t02.py",
+      "sha256": "75b8705ebd1645a6f10fdff167cf4293d862e2d9bd811c00f9cd41ee9a2ce19a",
+      "size": 483
+    },
+    {
+      "path": "docs/work-items/WI-010/tdd-tests/test_t03.py",
+      "sha256": "9fda9ee25b79480bf6e196adaa023ce7e84eecd2480b9c431543ba43008ef21c",
+      "size": 428
+    },
+    {
+      "path": "docs/work-items/WI-010/tdd-tests/test_t04.py",
+      "sha256": "4680732c16c34b60746048837929dfe799d31b6bf4c270d5554c42095c5fce69",
+      "size": 498
+    },
+    {
+      "path": "docs/work-items/WI-011/ACCEPTANCE_REPORT.md",
+      "sha256": "d53c92f3116d1797f49f12f625b218eb5ffc5a30bdc379b6ba19072660901959",
+      "size": 713
+    },
+    {
+      "path": "docs/work-items/WI-011/AUDIT_PLAN.md",
+      "sha256": "f97825ba958f897dd0964c0bb6173e253b979f4c442ae8c1bea2ccf59b48943b",
+      "size": 595
+    },
+    {
+      "path": "docs/work-items/WI-011/DELIVERY_GATE.md",
+      "sha256": "e0ed6c8f09c2f5c917f5b2d7d6737dc97aa1111b2b9d6b189cd90087404b8414",
+      "size": 1070
+    },
+    {
+      "path": "docs/work-items/WI-011/EXECUTION_JOURNAL.jsonl",
+      "sha256": "608a75e5867d8489e74d3d6d1066fe8f1f6f6fa2215a0129f493c8a8f1ed89f4",
+      "size": 66479
+    },
+    {
+      "path": "docs/work-items/WI-011/IMPACT_MAP.md",
+      "sha256": "10f1e33a7d9c7847c84802b181c956ebd47cacf71fe7e9ffc45f4d28c44daeac",
+      "size": 1098
+    },
+    {
+      "path": "docs/work-items/WI-011/IMPLEMENTATION_DESIGN.md",
+      "sha256": "c41e767b5c580c7bd915464ac93d9ab956cb1cf2601b5a8375c2df7a628016b1",
+      "size": 1927
+    },
+    {
+      "path": "docs/work-items/WI-011/IMPLEMENTATION_READY_REPORT.md",
+      "sha256": "63f26d5d02acbb8a0403bc91e8cb67349a905eadc27ffd60e4439819cfcf39f2",
+      "size": 565
+    },
+    {
+      "path": "docs/work-items/WI-011/REVIEW_REPORT.md",
+      "sha256": "8080ac4acb97db144f75b3a11b115298452964cd27ee5f7a7d91ca2ccf9a1869",
+      "size": 1164
+    },
+    {
+      "path": "docs/work-items/WI-011/SCENARIO_MATRIX.md",
+      "sha256": "a8e18db5b300bde050732744f61eaa44748befdeb57e2b99e01420150b0887e4",
+      "size": 1742
+    },
+    {
+      "path": "docs/work-items/WI-011/SECURITY_AUDIT.md",
+      "sha256": "3721bb005589fc286a8f2b64ab59ba322ecf65bffe54fca0d328ec7691bba995",
+      "size": 1508
+    },
+    {
+      "path": "docs/work-items/WI-011/TASK_AGENT_LEDGER.md",
+      "sha256": "3307fdf69844d2977b94e26f6caefe3863f91557503b85c39b725a8c08c43d58",
+      "size": 1405
+    },
+    {
+      "path": "docs/work-items/WI-011/TDD_CYCLE_REPORT.md",
+      "sha256": "0607d78dae2ce477e39f8675f3945a5f1c4d02795562c4076e5023eeae494e88",
+      "size": 1627
+    },
+    {
+      "path": "docs/work-items/WI-011/TEST_REPORT.md",
+      "sha256": "64a3f2e8bda42df8e4f9e658ec100b42aa2911e76f77f061a9bb50da8404919b",
+      "size": 1100
+    },
+    {
+      "path": "docs/work-items/WI-011/WORKFLOW_DIAGNOSIS.md",
+      "sha256": "2feec475b6823b5f86ff0c06257367f18eed9e2ccc5f33a454ace3c42c5c0d15",
+      "size": 3210
+    },
+    {
+      "path": "docs/work-items/WI-011/WORKTREE_READINESS.md",
+      "sha256": "bbd5c5632647406d1af04c9e978d578edc498c469d6d9d19e582761e606a0ad2",
+      "size": 1549
+    },
+    {
+      "path": "docs/work-items/WI-011/WORK_ITEM.md",
+      "sha256": "1b4ac51de6c780a0eb42177482bffacc869ed86bbdbe52af5422a27f61a67074",
+      "size": 4815
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-attempts/T04-invalid-selector/013-T04-RED.log",
+      "sha256": "71384fb8daa1fcd968eb89e4d84ef5290c4d8126963cc58b315b4f4453440feb",
+      "size": 773
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-attempts/T04-invalid-selector/EXECUTION_JOURNAL.jsonl",
+      "sha256": "ddd038dab234c111dcbd414608357ae19eba79c23c45dbd898b5878df5355fac",
+      "size": 1506
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-attempts/T04-source-drift/EXECUTION_JOURNAL.jsonl",
+      "sha256": "916eb1c82994c4161774f1a0ae3b58703256bce0a77ec30a672c1d6595dd282f",
+      "size": 5507
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-attempts/precommit-red/001-T01-RED.log",
+      "sha256": "145fb1242d4f0aca4acdddc621a7378a65a87d4a2c0ebb9f0dd3be8cb88a2ec1",
+      "size": 4010
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-attempts/precommit-red/EXECUTION_JOURNAL.jsonl",
+      "sha256": "77a2dd4048eec2211b07943e6277e6ae6864d277e275c83b7c69acf30aebee0a",
+      "size": 1331
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/001-T01-RED.log",
+      "sha256": "0711f614fa8091ac9bc23c5b73618e26dc2457dbf6354ae3f0f457ce0693a5d0",
+      "size": 3549
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/002-T01-GREEN.log",
+      "sha256": "7719dacf8c55139b3b10d3b655588a8e9472aaa8ced0df35bccf418087eb0fce",
+      "size": 108
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/003-T01-REFACTOR.log",
+      "sha256": "8c0a74df0406498058d3e7b4732808e68712dfe21c583e9f5b10066680e5d517",
+      "size": 108
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/004-T01-REGRESSION.log",
+      "sha256": "93954e76c50b8e0405c3d60cdcee86778693ecd97eb9fd685b4be072f15ed63f",
+      "size": 152
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/005-T02-RED.log",
+      "sha256": "d26124c00ae55aa360b12ae9c4589aab9528be754c0ca18bb3e19b9097efb82f",
+      "size": 2165
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/006-T02-GREEN.log",
+      "sha256": "3bf1ef3689d94be807d3f870d1c307da8ddbe1b8b30cdaeb5b21c657f13576dd",
+      "size": 111
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/007-T02-REFACTOR.log",
+      "sha256": "84dfd723f381523e30ccae64fdc58ccc16b69906e2609f40a4c66f6711d6bf0d",
+      "size": 111
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/008-T02-REGRESSION.log",
+      "sha256": "9894e34137a96fdbdf5a76dd8706684291a06cc5cb8f838725ec217c3fcf9973",
+      "size": 378
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/009-T03-RED.log",
+      "sha256": "8104afff2e3b27857427c23ed564a3a29b6891f97ac2aa0e11a7fd898380e2ac",
+      "size": 1451
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/010-T03-GREEN.log",
+      "sha256": "107299dc139ee76c406ef0985a4413751f59c1884ff3ee865e84cab81e8bbde5",
+      "size": 112
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/011-T03-REFACTOR.log",
+      "sha256": "cabea68b17b696b65169cd7deb1e58570b4b4fddce456ee8a99c56751ffc15de",
+      "size": 112
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/012-T03-REGRESSION.log",
+      "sha256": "75cea5dc84cb87931ffbbe457eb29dd773ebf2fd057c38f0ae0ebd33a81f987e",
+      "size": 156
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/013-T04-RED.log",
+      "sha256": "1b2b58a1b6179af05db55096054f0edcf73a7730f65ab8e6bfa79e7234da37a7",
+      "size": 773
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/014-T04-GREEN.log",
+      "sha256": "d771823a533115269e04af3cee2993816378e7ee5d9bda0dd2ab04f321d1b6f6",
+      "size": 103
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/015-T04-REFACTOR.log",
+      "sha256": "f5d4aad68f3bcb2ad8d57b9e98d35290113a07ad9dd135e71bf90d9da99e8c7f",
+      "size": 103
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/016-T04-REGRESSION.log",
+      "sha256": "2b835134c01eda48f6a27f48a63eaf4669cbc1966a7559a2fe85f7f15bfe0c1a",
+      "size": 103
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/017-T05-RED.log",
+      "sha256": "5ffca5240caedeb8f7a8a759d9ce15c02f9f28cb89487b4a616438310a670ba7",
+      "size": 3461
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/018-T05-GREEN.log",
+      "sha256": "ceeb65eb3dd00e55a898e6220941d54ed8a06e6bdb45d81f3b76f6b22adabf4a",
+      "size": 108
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/019-T05-REFACTOR.log",
+      "sha256": "b82aa2271e9efb5dea50961dc9e6749a924a68c4d622e3e22b64324f028bcd38",
+      "size": 110
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/020-T05-REGRESSION.log",
+      "sha256": "d5d5ee3501f134ac484f1a7c46967834da54ecc8a7e0c19a39a3712dab32acdc",
+      "size": 110
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/021-T06-RED.log",
+      "sha256": "e67151f4908eb39cd2a7622c4e914c61d2a9d7213e0e7a44d0b8e5538936c848",
+      "size": 2724
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/022-T06-GREEN.log",
+      "sha256": "8b9e730fb9714109feb94739b13f79f4cf90c4718b32c9d97a81b070f989e12c",
+      "size": 317
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/023-T06-REFACTOR.log",
+      "sha256": "4c061e4923f0126d0601cd4d136db7ca9b173778cceb3cb9b7bfafa65a5c40ec",
+      "size": 317
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/024-T06-REGRESSION.log",
+      "sha256": "fe8c46b0393cb58f941256eecca9485e9d95871fdcb5363bc200c75bbab9e18d",
+      "size": 317
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/025-T07-RED.log",
+      "sha256": "e7e16a31d846d31512500b878902d955b3d094cda5dadf567a51b2d34cd49207",
+      "size": 1431
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/026-T07-GREEN.log",
+      "sha256": "dc1f8b127f6f15b3cc24397d2931e9f7ddca788527db9251b3604691f27cc521",
+      "size": 473
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/027-T07-REFACTOR.log",
+      "sha256": "f261e5d5b0e3cd9e6ee9b5a58de46618a72ac780cee6f877b27f983960cc4153",
+      "size": 473
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/028-T07-REGRESSION.log",
+      "sha256": "42a08323366c2423936258962b61d92396c770aabc10a239441775e8b4bb04b2",
+      "size": 11680
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/029-T08-RED.log",
+      "sha256": "4d66cc023eaf636b2c2316a512d8867f8bbd65157d6b45185eb8fbab9129c06b",
+      "size": 1059
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/030-T08-GREEN.log",
+      "sha256": "18e5340b7206617fc1ecd31489ab82625479ffcab5998f3cb6dbc8471cbb3f57",
+      "size": 293
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/031-T08-REFACTOR.log",
+      "sha256": "4f49439528114ff1d09b30d557a91d7e148d3719e738208ebe8bc8681cc20327",
+      "size": 293
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/032-T08-REGRESSION.log",
+      "sha256": "5fe15ae7f343b2231f03daa8dd91e53a600cf67216ec1ad72bf606bba08da8c8",
+      "size": 293
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/033-T09-RED.log",
+      "sha256": "f62abbe6c71aefa8f3c8faa1b85610523a5ee6d69f7fb03166abacda2dad06ef",
+      "size": 3424
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/034-T09-GREEN.json",
+      "sha256": "fdec0f8199cb5f35fa10a2e41d37e8e935cb91380b275cdd0ef6c5a69b770be0",
+      "size": 740
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/034-T09-GREEN.log",
+      "sha256": "6af44f4162a25f8bbdee168db31a1929384249501f83f2f181c097b03028ad95",
+      "size": 793
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/035-T09-REFACTOR.json",
+      "sha256": "40bec3f4969769ccd3ce64b2d3c448558af555216575c7f5007edb3c85d96646",
+      "size": 1054
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/035-T09-REFACTOR.log",
+      "sha256": "c548eebb1b2c61a9aee080b71ff5e520afb668ecf1ac8fa3b0da3fdce625489a",
+      "size": 1127
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/036-T09-REGRESSION.json",
+      "sha256": "40bec3f4969769ccd3ce64b2d3c448558af555216575c7f5007edb3c85d96646",
+      "size": 1054
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/036-T09-REGRESSION.log",
+      "sha256": "20c64cb0b9b82a012e856119f43a37f81b65fa23d42bd01e8519f7c524ab88e1",
+      "size": 1127
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/037-T10-RED.json",
+      "sha256": "a561ea0f4b4f3591f2ad863a9770cc595ff01041a03bcc60c64144cfc59de12d",
+      "size": 542
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/037-T10-RED.log",
+      "sha256": "183a2b4faa95f9145936e4a07624b94173ad08b9f13923bd35467caea1337ed1",
+      "size": 2301
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/038-T10-GREEN.json",
+      "sha256": "5c0a08dcf663b82052dcd92b95c14f987b681f6377464b347d5d9431b1bbe045",
+      "size": 544
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/038-T10-GREEN.log",
+      "sha256": "99294e62fe0415295374599f893217a42eb5a5b15185ce438303c67ac02a9f76",
+      "size": 560
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/039-T10-REFACTOR.json",
+      "sha256": "5c0a08dcf663b82052dcd92b95c14f987b681f6377464b347d5d9431b1bbe045",
+      "size": 544
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/039-T10-REFACTOR.log",
+      "sha256": "2738fe3fbe37de30cbb4192cfc7bfc3630300c46dd8bee7eb2630d8268d225b3",
+      "size": 560
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/040-T10-REGRESSION.json",
+      "sha256": "5c0a08dcf663b82052dcd92b95c14f987b681f6377464b347d5d9431b1bbe045",
+      "size": 544
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/040-T10-REGRESSION.log",
+      "sha256": "09726bcb9bda45be06034f5c61701ebba34becc117b22f365d19a19f37b137d9",
+      "size": 560
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/041-T11-RED.json",
+      "sha256": "ab1ca15190fd911a1f215ab9b26ebb70d1c687cfef18083dd32fcf5565d8050e",
+      "size": 407
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/041-T11-RED.log",
+      "sha256": "8649d385d571be61c06ecd94d42785e2317313615caa35d7fcc2e760a15f5424",
+      "size": 2226
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/042-T11-GREEN.json",
+      "sha256": "3bb63f9ff7198ef270974a8fd02454b62c222ae1d2f93087475f5b6a5883f0f5",
+      "size": 409
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/042-T11-GREEN.log",
+      "sha256": "e6369cce861ab1b33c5bbd7945c014f249a4a48f88052dbff77d20fb0db0f732",
+      "size": 437
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/043-T11-REFACTOR.json",
+      "sha256": "3bb63f9ff7198ef270974a8fd02454b62c222ae1d2f93087475f5b6a5883f0f5",
+      "size": 409
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/043-T11-REFACTOR.log",
+      "sha256": "2c61eeafdc8972b4d480f0afc7598dc6c4ae2575c887b481b0beaa99c8d84568",
+      "size": 437
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/044-T11-REGRESSION.json",
+      "sha256": "3bb63f9ff7198ef270974a8fd02454b62c222ae1d2f93087475f5b6a5883f0f5",
+      "size": 409
+    },
+    {
+      "path": "docs/work-items/WI-011/execution-logs/044-T11-REGRESSION.log",
+      "sha256": "29f69ba77668ddcfd9d91002a26dbdbd4fe774b34331663ce9dcd5f031aa10a2",
+      "size": 437
+    },
+    {
+      "path": "docs/work-items/WI-011/preflight-logs/baseline.log",
+      "sha256": "2e0e06638d73c4449aefc953136babdb8f12451bf6bb7cf94c0e229e4ba59896",
+      "size": 370
+    },
+    {
+      "path": "docs/work-items/WI-011/snapshots/T01-implementation.diff",
+      "sha256": "224754837a956907dcfd168f0b3d36c958aec53eed6b5ed1aa4efd2e1aa8d644",
+      "size": 58824
+    },
+    {
+      "path": "docs/work-items/WI-011/snapshots/T02-implementation.diff",
+      "sha256": "824e3855e21ffc7207a3a9e8fcb3330f2b8a8a93c0352fdfd28aa28d5bbe08a4",
+      "size": 29582
+    },
+    {
+      "path": "docs/work-items/WI-011/snapshots/T03-implementation.diff",
+      "sha256": "0cb639fefaf4fe861307e25df2a0ec33df8456d7d673bbcea119df1537aa6256",
+      "size": 12830
+    },
+    {
+      "path": "docs/work-items/WI-011/snapshots/T04-implementation.diff",
+      "sha256": "eb87ca2940ee206c80148aa7564e52527bd242883c6f34a45b6c6069289f1573",
+      "size": 4392
+    },
+    {
+      "path": "docs/work-items/WI-011/snapshots/T05-implementation.diff",
+      "sha256": "43af1a537a9b4af3b8e004eeeb5f02a5c727203aab901ce01b2be86622451ca5",
+      "size": 21704
+    },
+    {
+      "path": "docs/work-items/WI-011/snapshots/T06-implementation.diff",
+      "sha256": "9a4ebcf76926a64c1ad4c4e2342e4847b565e12bf9a43594c7828b4275f5c373",
+      "size": 7474
+    },
+    {
+      "path": "docs/work-items/WI-011/snapshots/T07-implementation.diff",
+      "sha256": "de36d3b91e26e65317907937300f87cc525f6994f597245408a363ff78569c3c",
+      "size": 19194
+    },
+    {
+      "path": "docs/work-items/WI-011/snapshots/T08-implementation.diff",
+      "sha256": "8a25f0b2f72a79869212aa983b6e3166c2df5a789430bf1f24009a2f077c1fb3",
+      "size": 25937
+    },
+    {
+      "path": "docs/work-items/WI-011/snapshots/T09-implementation.diff",
+      "sha256": "4845f005b82b919ad2de2ea67b6c57a5754202e7d6c1337ec606a8340ce6b5d0",
+      "size": 33578
+    },
+    {
+      "path": "docs/work-items/WI-011/snapshots/T10-implementation.diff",
+      "sha256": "4d76e0b1234df9770848b6c414e051492389ae7585bd5b7231d9554dd76544d6",
+      "size": 4205
+    },
+    {
+      "path": "docs/work-items/WI-011/snapshots/T11-implementation.diff",
+      "sha256": "7485dee0fd74206b993e4bf957992a6f42170e5aaa221ed106eab5885612f982",
+      "size": 4289
+    },
+    {
+      "path": "docs/work-items/WI-011/task-briefs/T01.md",
+      "sha256": "852dfe0412182ad630cad6332b416443e4d387efb276a90d540642dbbf902f9d",
+      "size": 662
+    },
+    {
+      "path": "docs/work-items/WI-011/task-briefs/T02.md",
+      "sha256": "9e003147b9a11ab82e37bb1b76dee8083e893d7b2def3ef252a28002e9cec062",
+      "size": 669
+    },
+    {
+      "path": "docs/work-items/WI-011/task-briefs/T03.md",
+      "sha256": "6a7f23fe18346e99adb34e03e15b4905805a5e721132c29a3a83c1c36814e120",
+      "size": 706
+    },
+    {
+      "path": "docs/work-items/WI-011/task-briefs/T04.md",
+      "sha256": "6215f9aa0abf69a3c359a0d54e6c1e47e7dd7153dc22d1aa7bb2b1062932ae54",
+      "size": 769
+    },
+    {
+      "path": "docs/work-items/WI-011/task-briefs/T05.md",
+      "sha256": "d6b334a7cc24f03113d9124ff4be7c7e50143fef8f27f1ca12711c11f34946cf",
+      "size": 774
+    },
+    {
+      "path": "docs/work-items/WI-011/task-briefs/T06.md",
+      "sha256": "360cfb54462060cd358a7f549bc4fbc070e44fbc441b9a0597b0c67af987df7a",
+      "size": 746
+    },
+    {
+      "path": "docs/work-items/WI-011/task-briefs/T07.md",
+      "sha256": "8473d59b8a7f5b8a27a87c32a401da461d27c6fcf619b82c0859b44ec8ee9bf5",
+      "size": 803
+    },
+    {
+      "path": "docs/work-items/WI-011/task-briefs/T08.md",
+      "sha256": "75420364d36b227cc680701c2f1165f5fd446eaf413a8460ae2fec7b03b13969",
+      "size": 790
+    },
+    {
+      "path": "docs/work-items/WI-011/task-briefs/T09.md",
+      "sha256": "8c39d87cbff02cda492047f910484e56eed8a9fb3709a2f3386615b0087bc53f",
+      "size": 653
+    },
+    {
+      "path": "docs/work-items/WI-011/task-briefs/T10.md",
+      "sha256": "4bfe4965b20f10129334b85a2472a7dec5b9d9d48f61d21c340dcb15db0683d1",
+      "size": 655
+    },
+    {
+      "path": "docs/work-items/WI-011/task-briefs/T11.md",
+      "sha256": "36b6062baac9e59637a102356eba16b7b377e434d5a2e3fba61959efe404c2b1",
+      "size": 648
+    },
+    {
+      "path": "docs/work-items/WI-011/task-receipts/T01-IMPLEMENTER.md",
+      "sha256": "fb1f1297f9f64a2cc036fc2c669f8a1b37f5239251daab9348dcecf2f8753dcd",
+      "size": 2218
+    },
+    {
+      "path": "docs/work-items/WI-011/task-receipts/T02-IMPLEMENTER.md",
+      "sha256": "446a4bf0b3691ae3dc6b76c7fd545ce97d4b422b8c5029279eab8414325bdbfd",
+      "size": 2406
+    },
+    {
+      "path": "docs/work-items/WI-011/task-receipts/T03-IMPLEMENTER.md",
+      "sha256": "3dad9717cb004cb401e6ab21cee1aa1fdd81680172feb5e9c739c4d326e78638",
+      "size": 2198
+    },
+    {
+      "path": "docs/work-items/WI-011/task-receipts/T04-IMPLEMENTER.md",
+      "sha256": "f2a54c49b2231203f0bebbb16681ebb9f82a52abee9cadaa9376e3f26832fae8",
+      "size": 1745
+    },
+    {
+      "path": "docs/work-items/WI-011/task-receipts/T05-IMPLEMENTER.md",
+      "sha256": "cc1fc588b64ee158b1b059cf1af7c4ac3c721a464e1d5af944fd47219e674f2f",
+      "size": 2624
+    },
+    {
+      "path": "docs/work-items/WI-011/task-receipts/T06-IMPLEMENTER.md",
+      "sha256": "0f20ebae2fba11fd4e472ca8a0bf7ea51311e2400e69a16274d55c3e78db970d",
+      "size": 3171
+    },
+    {
+      "path": "docs/work-items/WI-011/task-receipts/T07-IMPLEMENTER.md",
+      "sha256": "31b1f61233eedc6d1bb7dfc17562bc23c72b4531fde697553b2df540a33427d1",
+      "size": 2082
+    },
+    {
+      "path": "docs/work-items/WI-011/task-receipts/T08-IMPLEMENTER.md",
+      "sha256": "e14abeb9874a35906527f002ff0fb0be532b1df5355cd2f51a541e8e84ccadf8",
+      "size": 1660
+    },
+    {
+      "path": "docs/work-items/WI-011/task-receipts/T09-IMPLEMENTER.md",
+      "sha256": "22a702c82ec0ed188189e0d2770c6e9d8cd5cf366fd02a77f6edc2590ddf6c4f",
+      "size": 1967
+    },
+    {
+      "path": "docs/work-items/WI-011/task-receipts/T10-IMPLEMENTER.md",
+      "sha256": "0787073b740e09dd61e7b7b7c2b092ebde9c25c1afd392e5353ef111c655c43f",
+      "size": 1822
+    },
+    {
+      "path": "docs/work-items/WI-011/task-receipts/T11-IMPLEMENTER.md",
+      "sha256": "99e661f01090a8376ce68fa6ad8eccf30ae9c73651992939f2cce175f7b50e59",
+      "size": 2391
+    },
+    {
+      "path": "docs/work-items/WI-011/task-reviews/T01-SPEC.md",
+      "sha256": "b4d45498c33ccb403475a8ed560673674d12c4f1f8af9780d25c3137908866b8",
+      "size": 2986
+    },
+    {
+      "path": "docs/work-items/WI-011/task-reviews/T02-SPEC.md",
+      "sha256": "628358e0399049a4c9483baa6d2d7fecdf2e458e0ad855e31980f325727f0ea2",
+      "size": 3624
+    },
+    {
+      "path": "docs/work-items/WI-011/task-reviews/T03-SPEC.md",
+      "sha256": "70fd16ea65b7ac3ff8271a4c65a4483320148abf8dee6ff0c68a79ceb3254427",
+      "size": 2438
+    },
+    {
+      "path": "docs/work-items/WI-012/ACCEPTANCE_REPORT.md",
+      "sha256": "c03265d99e1521a932a93ceec1843ac19b6b48992ea4980b4f321ff926a1903a",
+      "size": 253
+    },
+    {
+      "path": "docs/work-items/WI-012/AUDIT_PLAN.md",
+      "sha256": "c0bf3b2b84205fcb02fda687531bb43265eee31e667bd69ab23dd34afe705074",
+      "size": 399
+    },
+    {
+      "path": "docs/work-items/WI-012/REVIEW_REPORT.md",
+      "sha256": "95a3fb9204292890f3addb87d662af69112197b45604a3241748d15c582f3a29",
+      "size": 310
+    },
+    {
+      "path": "docs/work-items/WI-012/SECURITY_AUDIT.md",
+      "sha256": "6690ebf7f8d25ab8be9b4fb8343f375cb82554ef826ba1ca929ed2798cfed765",
+      "size": 361
+    },
+    {
+      "path": "docs/work-items/WI-012/TEST_REPORT.md",
+      "sha256": "fd63cac4c38c9550d24e31de620ffbd4ada7c7683efd14799264003fc62d7d51",
+      "size": 236
+    },
+    {
+      "path": "docs/work-items/WI-012/WORK_ITEM.md",
+      "sha256": "d4a98e6eb7f596e42a26796de44873d1ee3b3382a269c1560a8eb0389e5a26f0",
+      "size": 1691
+    },
+    {
+      "path": "docs/work-items/WI-013/WORK_ITEM.md",
+      "sha256": "4ef08f2d59bb2af51ae5a2f97667dffb31ca80140d22de7ec5746bef006fb6f6",
+      "size": 1927
+    },
+    {
+      "path": "docs/work-items/WI-014/AGENT_PLAN.md",
+      "sha256": "9b76d019d8546f6aa62971ce56c98b34256cfb0e764eca6faada36c5467ec170",
+      "size": 484
+    },
+    {
+      "path": "docs/work-items/WI-014/AUDIT_PLAN.md",
+      "sha256": "5d5f612e4fbb5c38e6d47c03242f127980298a47eaf8e5a2dc57f0d6cadb0bd3",
+      "size": 654
+    },
+    {
+      "path": "docs/work-items/WI-014/DELIVERY_GATE.md",
+      "sha256": "e4ac3cfcb15dc42133a0131a3ff2ecccbaf420fc2b9130c784ae51ce58303a4e",
+      "size": 713
+    },
+    {
+      "path": "docs/work-items/WI-014/EXECUTION_JOURNAL.jsonl",
+      "sha256": "81175fbd53180690148e1095cca17ba93bbabd69df4c029f17126cd4966487c0",
+      "size": 10496
+    },
+    {
+      "path": "docs/work-items/WI-014/IMPACT_MAP.md",
+      "sha256": "3118ab5f5fa43ca4f662bc6db71faf89aac4311a31c23b82330e9530c5ed161f",
+      "size": 932
+    },
+    {
+      "path": "docs/work-items/WI-014/IMPLEMENTATION_DESIGN.md",
+      "sha256": "ed9e2a265c5b847f4fd269bd42fb117a4dbb7f27373ef1e63bf6001e146e9b2d",
+      "size": 945
+    },
+    {
+      "path": "docs/work-items/WI-014/IMPLEMENTATION_EVIDENCE.md",
+      "sha256": "9b81572383614634a6c15be0f582456a81aba907bdd1387bfe0a7a1434096752",
+      "size": 2167
+    },
+    {
+      "path": "docs/work-items/WI-014/IMPLEMENTATION_READY_REPORT.md",
+      "sha256": "60f54be876429808e95e56a8cbe9c73c7eb8d28264df89d61df868c700803ded",
+      "size": 682
+    },
+    {
+      "path": "docs/work-items/WI-014/REVIEW_REPORT.md",
+      "sha256": "235311e22caf90f64612a1ba11102c5657918d6d2c0933da8f7c711d43f5a689",
+      "size": 870
+    },
+    {
+      "path": "docs/work-items/WI-014/SCENARIO_MATRIX.md",
+      "sha256": "ae23c4cd718cc077d520091ccee53b27644cf966b3206cdd3ff60d5945561943",
+      "size": 696
+    },
+    {
+      "path": "docs/work-items/WI-014/TASK_AGENT_LEDGER.md",
+      "sha256": "79738da0af2730ac7018007e21e776b0a589b237f48b3359f9c9d538cb875b46",
+      "size": 645
+    },
+    {
+      "path": "docs/work-items/WI-014/TDD_CYCLE_REPORT.md",
+      "sha256": "2f2991aec375db1b4a0613cf69a76caffdde04d1e843ca581521b420490a7a82",
+      "size": 417
+    },
+    {
+      "path": "docs/work-items/WI-014/WORKTREE_READINESS.md",
+      "sha256": "2088baee49f752c5c782f3c93a4cb9b93ca58cd44a9b311e00f979a529387fdc",
+      "size": 1686
+    },
+    {
+      "path": "docs/work-items/WI-014/WORK_ITEM.md",
+      "sha256": "f5de9a42c90c7a455b4bd79c5c63ac9ba8c02dc6b840db753a0dc95e8e4c421c",
+      "size": 2106
+    },
+    {
+      "path": "docs/work-items/WI-014/execution-logs/001-T01-RED.json",
+      "sha256": "dbe46decf4cf73987fc4e5f2c0852dfbeafe3d72089839ad5cac1eb8a5639ac6",
+      "size": 555
+    },
+    {
+      "path": "docs/work-items/WI-014/execution-logs/001-T01-RED.log",
+      "sha256": "eeca6f9f2c0b0b733049cd6dedb5caac355197687a555735cfaa271ce5d7d66b",
+      "size": 3132
+    },
+    {
+      "path": "docs/work-items/WI-014/execution-logs/002-T01-RED.json",
+      "sha256": "dbe46decf4cf73987fc4e5f2c0852dfbeafe3d72089839ad5cac1eb8a5639ac6",
+      "size": 555
+    },
+    {
+      "path": "docs/work-items/WI-014/execution-logs/002-T01-RED.log",
+      "sha256": "e3387f8a3900e6da91f1589e5c7bd008ca07aa0600af59ce5d386d9c1a5512ca",
+      "size": 2890
+    },
+    {
+      "path": "docs/work-items/WI-014/execution-logs/003-T01-GREEN.json",
+      "sha256": "0b52a9f409b80c09058c310ac9e8b9369ff8b3fc9e34a23e647bfb561cd7d142",
+      "size": 558
+    },
+    {
+      "path": "docs/work-items/WI-014/execution-logs/003-T01-GREEN.log",
+      "sha256": "0c47339e833ea6913f8da7fb690b1f102b26c0926f878254098cb100c353d2c4",
+      "size": 585
+    },
+    {
+      "path": "docs/work-items/WI-014/execution-logs/004-T01-REFACTOR.json",
+      "sha256": "0b52a9f409b80c09058c310ac9e8b9369ff8b3fc9e34a23e647bfb561cd7d142",
+      "size": 558
+    },
+    {
+      "path": "docs/work-items/WI-014/execution-logs/004-T01-REFACTOR.log",
+      "sha256": "9f89218441f5f2befbca11df4e208f6470a19ef7a0fa12953603c32c3c137331",
+      "size": 585
+    },
+    {
+      "path": "docs/work-items/WI-014/execution-logs/005-T01-REGRESSION.json",
+      "sha256": "52aefa6536fbc751891d91ef327897fe7d6b8ff01f2a3e3e8e21dc3cf4f9bca4",
+      "size": 4317
+    },
+    {
+      "path": "docs/work-items/WI-014/execution-logs/005-T01-REGRESSION.log",
+      "sha256": "e739c4c33b42dcb5d16f08d23adbbed85ce21f00c88be350fd24e29a93e03c7a",
+      "size": 4750
+    },
+    {
+      "path": "docs/work-items/WI-014/execution-logs/006-T01-REGRESSION.json",
+      "sha256": "0b52a9f409b80c09058c310ac9e8b9369ff8b3fc9e34a23e647bfb561cd7d142",
+      "size": 558
+    },
+    {
+      "path": "docs/work-items/WI-014/execution-logs/006-T01-REGRESSION.log",
+      "sha256": "e158b998bc68867b4825f49abb0afb6880ada5a7affb48efefb9b882e83e4655",
+      "size": 585
+    },
+    {
+      "path": "docs/work-items/WI-014/preflight-logs/baseline.log",
+      "sha256": "8317b54550f2063e6b74d4c6f0975ebb11168a984ff7a088e83da639df8c0def",
+      "size": 234
+    },
+    {
+      "path": "docs/work-items/WI-014/task-briefs/T01.md",
+      "sha256": "b63c7d2c8e0241dc799658e19551bdfee9e75889a3c6cb57ef4fa13e415f9677",
+      "size": 1137
+    },
+    {
+      "path": "docs/work-items/WI-014/worktree-command-profile.json",
+      "sha256": "a357c29ffe9ad7fba81d2fcc1c69089228e82e49442ee680ceea5d4ca7bb16a5",
+      "size": 201
+    },
+    {
+      "path": "docs/work-items/WI-015/AGENT_PLAN.md",
+      "sha256": "6716dc462580ab300349e60b57983998d1c3553ecf86551a6f1904b4b339275b",
+      "size": 408
+    },
+    {
+      "path": "docs/work-items/WI-015/AUDIT_PLAN.md",
+      "sha256": "5251bd7c446c8d1087461dc03598a21ca06bc3802db8f4ba1f5b551f0a6bb254",
+      "size": 611
+    },
+    {
+      "path": "docs/work-items/WI-015/DELIVERY_GATE.md",
+      "sha256": "d9063a569e2a51e5941885801fa2cb0cb49c7d38e6d31abc604a3f385b99b493",
+      "size": 653
+    },
+    {
+      "path": "docs/work-items/WI-015/EXECUTION_JOURNAL.jsonl",
+      "sha256": "1c1d5d6ec25b0b73776997b61728aee7ffae8bfa0b53ffc5d7a60755ba1e4e97",
+      "size": 16597
+    },
+    {
+      "path": "docs/work-items/WI-015/IMPACT_MAP.md",
+      "sha256": "de5863a6e01bb667ed934cf10ba87e5a811100c6956d9d0657376c917ad59abd",
+      "size": 765
+    },
+    {
+      "path": "docs/work-items/WI-015/IMPLEMENTATION_DESIGN.md",
+      "sha256": "e4fa275cec80f8b822554f3c5f3050a0cec34b231908d436d2b30714fff2b825",
+      "size": 980
+    },
+    {
+      "path": "docs/work-items/WI-015/IMPLEMENTATION_EVIDENCE.md",
+      "sha256": "e385af2a156defc72488b8d1a27c068fd302e29a0a383afc8ef07bd38711ad73",
+      "size": 4328
+    },
+    {
+      "path": "docs/work-items/WI-015/IMPLEMENTATION_READY_REPORT.md",
+      "sha256": "53ce845a4cb26799e684c29fa0c85c79ee9e85cb3b19ca39f1e26f5771a79166",
+      "size": 339
+    },
+    {
+      "path": "docs/work-items/WI-015/REVIEW_REPORT.md",
+      "sha256": "e1c40ada4cecc4f872c31c7af20808c1ac964a44dce5600b5f673eff4f7c4c62",
+      "size": 1117
+    },
+    {
+      "path": "docs/work-items/WI-015/SCENARIO_MATRIX.md",
+      "sha256": "d09f49807ea3fd033bb80e19afeeb8701d53b97e6a7f80ac3de50eaa9d43ad2c",
+      "size": 770
+    },
+    {
+      "path": "docs/work-items/WI-015/TASK_AGENT_LEDGER.md",
+      "sha256": "118b42d893345022eefb396eb0538e815b57014d1a651b9ebcc7f96d11818591",
+      "size": 420
+    },
+    {
+      "path": "docs/work-items/WI-015/TDD_CYCLE_REPORT.md",
+      "sha256": "05930068c622192824985a8d07303fdca745fd7170bbde9b97fbf854e614c6d9",
+      "size": 740
+    },
+    {
+      "path": "docs/work-items/WI-015/WORKTREE_READINESS.md",
+      "sha256": "b3fcaa636b4574869df4788c24303a7194ae1047ea0f96dbe3e891b6507765b7",
+      "size": 1691
+    },
+    {
+      "path": "docs/work-items/WI-015/WORK_ITEM.md",
+      "sha256": "0213871f303eaee03c50d16bd86e1fda25af4910a345466c79b0c32d190207d7",
+      "size": 1780
+    },
+    {
+      "path": "docs/work-items/WI-015/execution-logs/001-T01-RED.json",
+      "sha256": "9aba9f95bc8e7266cedbd94ba3c97af6decc7028ac887e9eda98ff17c41f0813",
+      "size": 222
+    },
+    {
+      "path": "docs/work-items/WI-015/execution-logs/001-T01-RED.log",
+      "sha256": "f0f9873a6c68d1b32e53469d53e247052376da160c47a4196b59f5349116770d",
+      "size": 882
+    },
+    {
+      "path": "docs/work-items/WI-015/execution-logs/002-T01-GREEN.json",
+      "sha256": "32c0b18cd3dea83995ec50ad5ac5dfda781e6da0957362737e45a01e43c2aacd",
+      "size": 223
+    },
+    {
+      "path": "docs/work-items/WI-015/execution-logs/002-T01-GREEN.log",
+      "sha256": "d0aca6ea1aae730c8dba2c666cf57c979dfe2b5851b6e760f8db677851730778",
+      "size": 203
+    },
+    {
+      "path": "docs/work-items/WI-015/execution-logs/003-T01-REFACTOR.json",
+      "sha256": "32c0b18cd3dea83995ec50ad5ac5dfda781e6da0957362737e45a01e43c2aacd",
+      "size": 223
+    },
+    {
+      "path": "docs/work-items/WI-015/execution-logs/003-T01-REFACTOR.log",
+      "sha256": "6c81fc242f3813a3f36b872359ab1a82bd93e31f65e58a8e37cbaa701820cbe8",
+      "size": 203
+    },
+    {
+      "path": "docs/work-items/WI-015/execution-logs/004-T01-REGRESSION.json",
+      "sha256": "a5a377a3b788ef7488ed472a6a29cf47e31dab2db19985f8b84fab275076c77f",
+      "size": 1596
+    },
+    {
+      "path": "docs/work-items/WI-015/execution-logs/004-T01-REGRESSION.log",
+      "sha256": "9364e6f23cb5072ac0684b81fc450ad1cac82c12250645bd015d040228c838d8",
+      "size": 1653
+    },
+    {
+      "path": "docs/work-items/WI-015/execution-logs/005-T01-REGRESSION.json",
+      "sha256": "32c0b18cd3dea83995ec50ad5ac5dfda781e6da0957362737e45a01e43c2aacd",
+      "size": 223
+    },
+    {
+      "path": "docs/work-items/WI-015/execution-logs/005-T01-REGRESSION.log",
+      "sha256": "5a7fc7a526d52478034ead47e72a6f28977caf6bee2e797776d4b8d8aa91b609",
+      "size": 203
+    },
+    {
+      "path": "docs/work-items/WI-015/execution-logs/006-T01-RED.json",
+      "sha256": "4966af9b1075bb7cb3587dbae33a57fcfab9cf38af1568b7734377bcd7eebdb4",
+      "size": 545
+    },
+    {
+      "path": "docs/work-items/WI-015/execution-logs/006-T01-RED.log",
+      "sha256": "2128eb527c328989226d9c052e51dcc4996c9f456cc2aa770215464bd00c1328",
+      "size": 3159
+    },
+    {
+      "path": "docs/work-items/WI-015/execution-logs/007-T01-RED.json",
+      "sha256": "4966af9b1075bb7cb3587dbae33a57fcfab9cf38af1568b7734377bcd7eebdb4",
+      "size": 545
+    },
+    {
+      "path": "docs/work-items/WI-015/execution-logs/007-T01-RED.log",
+      "sha256": "1734a8c5c4a216224688538c2f36aebe54de7b7ffbbc1f4708cc975b32c4a344",
+      "size": 3163
+    },
+    {
+      "path": "docs/work-items/WI-015/execution-logs/008-T01-GREEN.json",
+      "sha256": "64a8b06aa88245dc9894760a0f04d89238ad77a12e2fd98fbc06c55856dab338",
+      "size": 548
+    },
+    {
+      "path": "docs/work-items/WI-015/execution-logs/008-T01-GREEN.log",
+      "sha256": "928d25ef6f128a4b84e22e967867d0dbaa514b8a0a094ccbe0fbbe85420057e2",
+      "size": 583
+    },
+    {
+      "path": "docs/work-items/WI-015/execution-logs/009-T01-REFACTOR.json",
+      "sha256": "64a8b06aa88245dc9894760a0f04d89238ad77a12e2fd98fbc06c55856dab338",
+      "size": 548
+    },
+    {
+      "path": "docs/work-items/WI-015/execution-logs/009-T01-REFACTOR.log",
+      "sha256": "31429cd54e713a43e334b45d4374db820f430fb559f749e8ae4f0dd511fe2267",
+      "size": 583
+    },
+    {
+      "path": "docs/work-items/WI-015/execution-logs/010-T01-REGRESSION.json",
+      "sha256": "64a8b06aa88245dc9894760a0f04d89238ad77a12e2fd98fbc06c55856dab338",
+      "size": 548
+    },
+    {
+      "path": "docs/work-items/WI-015/execution-logs/010-T01-REGRESSION.log",
+      "sha256": "69d49d6ab64ce1fdefea76c97dbdd4c5c00ee8b8d68bb53eb0fafc8bfc93a2c8",
+      "size": 583
+    },
+    {
+      "path": "docs/work-items/WI-015/preflight-logs/baseline.log",
+      "sha256": "dcb5273b38d22df1272aa14648b1fd588f8f83bd04fa9cd2854e3b87695d2308",
+      "size": 110
+    },
+    {
+      "path": "docs/work-items/WI-015/worktree-command-profile.json",
+      "sha256": "2928422f82978ea7a00c395f74f185d79be919a34b4ca48610d76ee679a4fe6f",
+      "size": 182
+    },
+    {
+      "path": "docs/work-items/WI-016/AGENT_PLAN.md",
+      "sha256": "ea34de30784ecff7108cf50ff975310cfb69f63fadf153ef2245aad97d5a6fa8",
+      "size": 341
+    },
+    {
+      "path": "docs/work-items/WI-016/AUDIT_PLAN.md",
+      "sha256": "83b75b7b2662ac6a839b26b61400e80f5ed88c01a649f6c4685d186f107c6d40",
+      "size": 680
+    },
+    {
+      "path": "docs/work-items/WI-016/DELIVERY_GATE.md",
+      "sha256": "8f6e8c2c1db1039f0d17ea188017d0959827fa18b60dfce7dc46e1a9528970fa",
+      "size": 653
+    },
+    {
+      "path": "docs/work-items/WI-016/EXECUTION_JOURNAL.jsonl",
+      "sha256": "0cdbd6765bccdaa8a1bade51faaab597479d205bbd34232caf84da8af1a02b3c",
+      "size": 17481
+    },
+    {
+      "path": "docs/work-items/WI-016/IMPACT_MAP.md",
+      "sha256": "34fc3a138d5519b5319ee6b38d745225ae887b5fdce7e8e4d51c177f452545d6",
+      "size": 671
+    },
+    {
+      "path": "docs/work-items/WI-016/IMPLEMENTATION_DESIGN.md",
+      "sha256": "1cdfb507f82475eceb7ea39aa07e1f8b0abd43a0e6b4894a74ee3e3d6fb76df9",
+      "size": 834
+    },
+    {
+      "path": "docs/work-items/WI-016/IMPLEMENTATION_EVIDENCE.md",
+      "sha256": "a38c7e423ab8b1c2665027a6cbbecb19f555560873ce6c94582c08d9bc447751",
+      "size": 3629
+    },
+    {
+      "path": "docs/work-items/WI-016/IMPLEMENTATION_READY_REPORT.md",
+      "sha256": "01e15d81397542e9d8b70c87ab3489beac47ec977f6cfffdfbe3ba68dcbb2de4",
+      "size": 509
+    },
+    {
+      "path": "docs/work-items/WI-016/REVIEW_REPORT.md",
+      "sha256": "7001ba7b007c16d3ece62866def32624ea6dcb6d0f291a792f423388dd3ab0d0",
+      "size": 846
+    },
+    {
+      "path": "docs/work-items/WI-016/SCENARIO_MATRIX.md",
+      "sha256": "9a841ead7702b708e5aa4bec39198f5ccb5dbf785e78867994e0ca48ee921db0",
+      "size": 723
+    },
+    {
+      "path": "docs/work-items/WI-016/TASK_AGENT_LEDGER.md",
+      "sha256": "4550eb1ae41c6aadbe6f3d8fb0aa583a1a29642f89ace82de2eec88fe9d82a8d",
+      "size": 420
+    },
+    {
+      "path": "docs/work-items/WI-016/TDD_CYCLE_REPORT.md",
+      "sha256": "781189821219ad86afe8bd67cf72297ff3189f4456e979ccab75ccc0f121c3c9",
+      "size": 1452
+    },
+    {
+      "path": "docs/work-items/WI-016/WORKTREE_READINESS.md",
+      "sha256": "644edf41920aeace63346bcf3f58d2666f3eaf27396a9207ff28c5b6e533ff09",
+      "size": 1691
+    },
+    {
+      "path": "docs/work-items/WI-016/WORK_ITEM.md",
+      "sha256": "641295912c99adba49058446a6dee00416558c8514c5ee2a518fd75041fdbf2d",
+      "size": 1337
+    },
+    {
+      "path": "docs/work-items/WI-016/execution-logs/001-T01-RED.json",
+      "sha256": "b04a9c63d27f6df6bdb00e27e637991074855d2b36a815b51e4fca4e7a6d39f6",
+      "size": 229
+    },
+    {
+      "path": "docs/work-items/WI-016/execution-logs/001-T01-RED.log",
+      "sha256": "63e572df1d8a9be138fde3810290666284a8819e9e7feede5788a98b264aeedd",
+      "size": 783
+    },
+    {
+      "path": "docs/work-items/WI-016/execution-logs/002-T01-RED.json",
+      "sha256": "b04a9c63d27f6df6bdb00e27e637991074855d2b36a815b51e4fca4e7a6d39f6",
+      "size": 229
+    },
+    {
+      "path": "docs/work-items/WI-016/execution-logs/002-T01-RED.log",
+      "sha256": "adeb8ca0036c522f0432940a8885363bdab8073e3a630bbcb32a3ebcb286a25b",
+      "size": 783
+    },
+    {
+      "path": "docs/work-items/WI-016/execution-logs/003-T01-RED.json",
+      "sha256": "b04a9c63d27f6df6bdb00e27e637991074855d2b36a815b51e4fca4e7a6d39f6",
+      "size": 229
+    },
+    {
+      "path": "docs/work-items/WI-016/execution-logs/003-T01-RED.log",
+      "sha256": "adeb8ca0036c522f0432940a8885363bdab8073e3a630bbcb32a3ebcb286a25b",
+      "size": 783
+    },
+    {
+      "path": "docs/work-items/WI-016/execution-logs/004-T01-GREEN.json",
+      "sha256": "c4ae9c607071fdc8364b1f09f554b42c8c861faeb68f62004e7b1100b3a94eb9",
+      "size": 230
+    },
+    {
+      "path": "docs/work-items/WI-016/execution-logs/004-T01-GREEN.log",
+      "sha256": "1a52ff93b2b7c8bc576900f70c9062f5baedb573cf55507ec33070c999cd9b12",
+      "size": 103
+    },
+    {
+      "path": "docs/work-items/WI-016/execution-logs/005-T01-REFACTOR.json",
+      "sha256": "c4ae9c607071fdc8364b1f09f554b42c8c861faeb68f62004e7b1100b3a94eb9",
+      "size": 230
+    },
+    {
+      "path": "docs/work-items/WI-016/execution-logs/005-T01-REFACTOR.log",
+      "sha256": "1a52ff93b2b7c8bc576900f70c9062f5baedb573cf55507ec33070c999cd9b12",
+      "size": 103
+    },
+    {
+      "path": "docs/work-items/WI-016/execution-logs/006-T01-RED.json",
+      "sha256": "fbda5fb9c7c6f7ffdd1a6647147788889acc2f2d91743c15e6f92ef075ee7d6f",
+      "size": 103
+    },
+    {
+      "path": "docs/work-items/WI-016/execution-logs/006-T01-RED.log",
+      "sha256": "9ac74f782e4b5cb8e944156f0d42413ff52ec2e518b4659d0c71c0d72ddc02ca",
+      "size": 1362
+    },
+    {
+      "path": "docs/work-items/WI-016/execution-logs/007-T01-RED.json",
+      "sha256": "ebb36ceaef6ae9f3bf8556d5a2f9c411a606488a8e0874c947166fb5c9867b3d",
+      "size": 237
+    },
+    {
+      "path": "docs/work-items/WI-016/execution-logs/007-T01-RED.log",
+      "sha256": "5c303082a4e089ef3376fbe34767e3de35f87cc0d629e3d14c2dade855c0a277",
+      "size": 700
+    },
+    {
+      "path": "docs/work-items/WI-016/execution-logs/008-T01-GREEN.json",
+      "sha256": "4f59520617295a5f0049afd55af75483d091acc5e6859142067deefd8827ea3e",
+      "size": 238
+    },
+    {
+      "path": "docs/work-items/WI-016/execution-logs/008-T01-GREEN.log",
+      "sha256": "223e06d17dfb6c32bd67ca7c62b915cb03e0a1189bad193f723662e346b75b55",
+      "size": 103
+    },
+    {
+      "path": "docs/work-items/WI-016/execution-logs/009-T01-REFACTOR.json",
+      "sha256": "4f59520617295a5f0049afd55af75483d091acc5e6859142067deefd8827ea3e",
+      "size": 238
+    },
+    {
+      "path": "docs/work-items/WI-016/execution-logs/009-T01-REFACTOR.log",
+      "sha256": "223e06d17dfb6c32bd67ca7c62b915cb03e0a1189bad193f723662e346b75b55",
+      "size": 103
+    },
+    {
+      "path": "docs/work-items/WI-016/execution-logs/010-T01-REGRESSION.json",
+      "sha256": "c4ae9c607071fdc8364b1f09f554b42c8c861faeb68f62004e7b1100b3a94eb9",
+      "size": 230
+    },
+    {
+      "path": "docs/work-items/WI-016/execution-logs/010-T01-REGRESSION.log",
+      "sha256": "1a52ff93b2b7c8bc576900f70c9062f5baedb573cf55507ec33070c999cd9b12",
+      "size": 103
+    },
+    {
+      "path": "docs/work-items/WI-016/execution-logs/011-T01-REGRESSION.json",
+      "sha256": "4f59520617295a5f0049afd55af75483d091acc5e6859142067deefd8827ea3e",
+      "size": 238
+    },
+    {
+      "path": "docs/work-items/WI-016/execution-logs/011-T01-REGRESSION.log",
+      "sha256": "223e06d17dfb6c32bd67ca7c62b915cb03e0a1189bad193f723662e346b75b55",
+      "size": 103
+    },
+    {
+      "path": "docs/work-items/WI-016/preflight-logs/baseline.log",
+      "sha256": "bcf7ba8d20e233d6e835089b48472331b81d8c3cbdc63c45de8fb0d974888088",
+      "size": 111
+    },
+    {
+      "path": "docs/work-items/WI-016/worktree-command-profile.json",
+      "sha256": "2928422f82978ea7a00c395f74f185d79be919a34b4ca48610d76ee679a4fe6f",
+      "size": 182
+    },
+    {
+      "path": "docs/work-items/WI-017/AGENT_PLAN.md",
+      "sha256": "e566e36462e27932bae41b5541cfe156406961bd5b3e026c47d4676b9edc7088",
+      "size": 281
+    },
+    {
+      "path": "docs/work-items/WI-017/AUDIT_PLAN.md",
+      "sha256": "fdc07a6dd168a7ad9093d83959b04aa459a85bcc08c251559c1ee3b7447cfd8d",
+      "size": 645
+    },
+    {
+      "path": "docs/work-items/WI-017/DELIVERY_GATE.md",
+      "sha256": "86747309b199079febcd4bf6479c40db8cfa32ffa63745d2cdb31d0a86237074",
+      "size": 653
+    },
+    {
+      "path": "docs/work-items/WI-017/EXECUTION_JOURNAL.jsonl",
+      "sha256": "a114753bdf67d62d4a7208195c60602fcbb454a71d6cf7f1bb15cb08b3d02ec9",
+      "size": 6738
+    },
+    {
+      "path": "docs/work-items/WI-017/IMPACT_MAP.md",
+      "sha256": "7709c8cd8dd80db102b647a085f5a1d8a8023247534514e8b31c77a28df086a2",
+      "size": 582
+    },
+    {
+      "path": "docs/work-items/WI-017/IMPLEMENTATION_DESIGN.md",
+      "sha256": "c97e0acdb8d3dfbd789a30ab3c6e35ebb91508afad2c5d8434c35d71f8f88066",
+      "size": 986
+    },
+    {
+      "path": "docs/work-items/WI-017/IMPLEMENTATION_EVIDENCE.md",
+      "sha256": "ef13b309f3d92b6ddffb50208dcebb65a99486c2fb985d737f167c18be54207a",
+      "size": 3240
+    },
+    {
+      "path": "docs/work-items/WI-017/IMPLEMENTATION_READY_REPORT.md",
+      "sha256": "6b65537bf55d0cfa18973ca9491664166e9ac2f23fb2357465a24a35c55de568",
+      "size": 215
+    },
+    {
+      "path": "docs/work-items/WI-017/REVIEW_REPORT.md",
+      "sha256": "dd1845ed31970c4606bdceaa6a8979e975cc7a286ce8f36e10066917951d691a",
+      "size": 1259
+    },
+    {
+      "path": "docs/work-items/WI-017/SCENARIO_MATRIX.md",
+      "sha256": "66e57bd66fd603a7a0029053d3563aaee5f9c70e4db7252c1e8ce0569cff5d47",
+      "size": 604
+    },
+    {
+      "path": "docs/work-items/WI-017/TASK_AGENT_LEDGER.md",
+      "sha256": "c7b2a8554d8d1c99149e2793b5b153a96f68c227e1ad6232afb00bbd8f3a63af",
+      "size": 416
+    },
+    {
+      "path": "docs/work-items/WI-017/TDD_CYCLE_REPORT.md",
+      "sha256": "33ba4bd582108b7d8fe1e82ea27e0f155d85851e5f86a8bc307a5e6fea24e974",
+      "size": 1049
+    },
+    {
+      "path": "docs/work-items/WI-017/WORKTREE_READINESS.md",
+      "sha256": "9298857abb70e2342e29abbb346891fe3f4d5f48c3ba6807888cb5ac2cc54a5c",
+      "size": 1691
+    },
+    {
+      "path": "docs/work-items/WI-017/WORK_ITEM.md",
+      "sha256": "4467ecf26a584a86d7d3aee4bebb728236ecc7a229fc58834825e0c5fde62a13",
+      "size": 1166
+    },
+    {
+      "path": "docs/work-items/WI-017/execution-logs/001-T01-RED.json",
+      "sha256": "9cbfd1c78c958d91e80ab30c50f8b47a714b41714780effc2c5b9896ad125107",
+      "size": 208
+    },
+    {
+      "path": "docs/work-items/WI-017/execution-logs/001-T01-RED.log",
+      "sha256": "f7286a674399ebd6b99c0be2b8f014dd3010a249cf3cd225912ba4a04e1779a5",
+      "size": 79
+    },
+    {
+      "path": "docs/work-items/WI-017/execution-logs/002-T01-RED.json",
+      "sha256": "9cbfd1c78c958d91e80ab30c50f8b47a714b41714780effc2c5b9896ad125107",
+      "size": 208
+    },
+    {
+      "path": "docs/work-items/WI-017/execution-logs/002-T01-RED.log",
+      "sha256": "ea4d8e847e1bc2fe283f2e71b835317a6ff55f7349d4b0205ff272683df12672",
+      "size": 692
+    },
+    {
+      "path": "docs/work-items/WI-017/execution-logs/003-T01-GREEN.json",
+      "sha256": "d117bf9b7c0aab6abf00f983fae17de234cb1bc5cec9f64b11b73eddb7082194",
+      "size": 209
+    },
+    {
+      "path": "docs/work-items/WI-017/execution-logs/003-T01-GREEN.log",
+      "sha256": "62723e4bfb8d751fa32aacd00a991f4d9deaaad3cca8c3d4d9a07aa0f808c8a8",
+      "size": 103
+    },
+    {
+      "path": "docs/work-items/WI-017/execution-logs/004-T01-REFACTOR.json",
+      "sha256": "d117bf9b7c0aab6abf00f983fae17de234cb1bc5cec9f64b11b73eddb7082194",
+      "size": 209
+    },
+    {
+      "path": "docs/work-items/WI-017/execution-logs/004-T01-REFACTOR.log",
+      "sha256": "8459be2b7dceedf0a851e70b30b5aef892853feb36cc5f4a2be45d834c2fe45a",
+      "size": 103
+    },
+    {
+      "path": "docs/work-items/WI-017/execution-logs/005-T01-REGRESSION.json",
+      "sha256": "d117bf9b7c0aab6abf00f983fae17de234cb1bc5cec9f64b11b73eddb7082194",
+      "size": 209
+    },
+    {
+      "path": "docs/work-items/WI-017/execution-logs/005-T01-REGRESSION.log",
+      "sha256": "6f92919f81109c890a95c4280d3452fa353a1355b6b6dc5738e0a18c9629d71e",
+      "size": 103
+    },
+    {
+      "path": "docs/work-items/WI-017/preflight-logs/baseline.log",
+      "sha256": "78bbe5ef8d359b9499f606152fac8b5469408607b8f260412607b9edf958c3bb",
+      "size": 111
+    },
+    {
+      "path": "docs/work-items/WI-017/review-remediation-green.log",
+      "sha256": "66248ccc5255acf229c99f6c501b32f0d8e6cd1832f1f47e3e5cc1681f4ee1d8",
+      "size": 107
+    },
+    {
+      "path": "docs/work-items/WI-017/review-remediation-red.log",
+      "sha256": "4cbebdb48860eff9b618ad63fe53c017711dacd1518e9ccc7cede1516871a5f6",
+      "size": 2199
+    },
+    {
+      "path": "docs/work-items/WI-017/review-remediation-regression.log",
+      "sha256": "a6fd688f8bf0cc7eecc107cb27af76226e1813b76ed590ae6929526861219269",
+      "size": 121
+    },
+    {
+      "path": "docs/work-items/WI-017/worktree-command-profile.json",
+      "sha256": "d15e4f9b52db60b8ef2eaa72a17448c4d4a35fcdef67f3d170f661e9e67e1531",
+      "size": 192
+    },
+    {
+      "path": "skills/hallmark/LICENSE",
+      "sha256": "261674bd5e8ef95af5d30b85253bc13842eccf26121f4683fdb7e3a7153e4925",
+      "size": 1099
+    },
+    {
+      "path": "skills/hallmark/SKILL.md",
+      "sha256": "5731b20816831042fa96edb96e6424da9856df6212e139cf2840be25be6668f1",
+      "size": 18393
+    },
+    {
+      "path": "skills/hallmark/agents/openai.yaml",
+      "sha256": "221c5aa086e6f65b5a6d671f8c82d8b87844c2f8850b8e7131a538f75154c486",
+      "size": 399
+    },
+    {
+      "path": "skills/hallmark/references/anatomy.md",
+      "sha256": "1d3d86ae6148dbe58683435dcab0dfd6014cfe65acb3ba877d8405d720c69236",
+      "size": 7108
+    },
+    {
+      "path": "skills/hallmark/references/brand-truth.md",
+      "sha256": "f0959ceb76eb2a4b441eaa5d632acd23df5ff2ea9ded33a3184d2f4903bf9f4f",
+      "size": 3725
+    },
+    {
+      "path": "skills/hallmark/references/comp.md",
+      "sha256": "5d2275c522a1d6aacbb5feb19f926c05a21dc7a03a3eceff3e7f9a95bc0caf8f",
+      "size": 7773
+    },
+    {
+      "path": "skills/hallmark/references/craft.md",
+      "sha256": "ababeb006f5703ee020bb96e797b7c163945b1d9a0b7e354a922fd8105826a5c",
+      "size": 19395
+    },
+    {
+      "path": "skills/hallmark/references/dark-mode.md",
+      "sha256": "b39afe3a322c4577eb2b0ef5600767192396cb5731d0abcce0548328a0e665ed",
+      "size": 3968
+    },
+    {
+      "path": "skills/hallmark/references/data-viz.md",
+      "sha256": "8ebdebdf45c5646875ecd1572f43b1f1a2d8c1e2c941d702331e73312b0efa24",
+      "size": 3446
+    },
+    {
+      "path": "skills/hallmark/references/design-md.md",
+      "sha256": "82006d1fb3a00e93ec673a897dde2a51ad89aa74d3dfc59aade9bd6c3a65572b",
+      "size": 3114
+    },
+    {
+      "path": "skills/hallmark/references/direction.md",
+      "sha256": "c9aa72ff5bbfa53faf3ec360f4df223707b59817d617343509f4eb325dd4fc57",
+      "size": 7577
+    },
+    {
+      "path": "skills/hallmark/references/export-formats.md",
+      "sha256": "da3e198a68e48a44e477d212c8e1afc67cc39339e82a0e9854e3892048c40873",
+      "size": 6374
+    },
+    {
+      "path": "skills/hallmark/references/flow.md",
+      "sha256": "7e69113a27491939b07a5820b10a856036282afedafa159b27ed0039f7bc32c4",
+      "size": 16870
+    },
+    {
+      "path": "skills/hallmark/references/fonts.md",
+      "sha256": "e2863aabc2e34d11003b71b94c15d698bad6ecacfcbf703b75a1129dac8c7bbf",
+      "size": 5360
+    },
+    {
+      "path": "skills/hallmark/references/gates.md",
+      "sha256": "18530857f4704fe96d4f07b16c3b49a4f68167add81c125da8c11a42ba66cb19",
+      "size": 39304
+    },
+    {
+      "path": "skills/hallmark/references/genres/atmospheric.md",
+      "sha256": "91a6d31cb2e3dfa5703fb04871f4cd792ea2075d1959184d67e9462bbb710695",
+      "size": 1688
+    },
+    {
+      "path": "skills/hallmark/references/genres/editorial.md",
+      "sha256": "86872e886a4d03e80ebf7f90d6d0acc49d47722a1605b7831fe86088c29ebe78",
+      "size": 1396
+    },
+    {
+      "path": "skills/hallmark/references/genres/modern-minimal.md",
+      "sha256": "b3fa99565e095db6261e2c14674bb57f51151a5746ef9bd5fd65e12472c40706",
+      "size": 1575
+    },
+    {
+      "path": "skills/hallmark/references/genres/playful.md",
+      "sha256": "75e8c46b61b386ac64374780fd91e010de347b925ea66fd9e7d80fae3489c272",
+      "size": 1634
+    },
+    {
+      "path": "skills/hallmark/references/imagery.md",
+      "sha256": "d6e2103eab928428e16a60063ddc03c00f2356cf45314b28eb418fdfc0563e50",
+      "size": 14442
+    },
+    {
+      "path": "skills/hallmark/references/interaction-and-states.md",
+      "sha256": "5bbb8424e19f70da064e0ae2fdf409e4bcd65ca0560bf07ea708c73ced1fd1ab",
+      "size": 6123
+    },
+    {
+      "path": "skills/hallmark/references/layout.md",
+      "sha256": "b9a7ac03b06566255f4bff3e8bb6701d3e7e835db8d720f29f168dfe71bbb1a4",
+      "size": 16362
+    },
+    {
+      "path": "skills/hallmark/references/macrostructures.md",
+      "sha256": "520213c457ad746d2d9768a48afcbc7729bcf5cf2021d561ae0fb92b9c7c8c25",
+      "size": 14733
+    },
+    {
+      "path": "skills/hallmark/references/macrostructures/01-bento-grid.md",
+      "sha256": "303e1ebfcd090d7ad062949dc06780be352f1c352dfb1969920829e8aa07af63",
+      "size": 1575
+    },
+    {
+      "path": "skills/hallmark/references/macrostructures/02-long-document.md",
+      "sha256": "40228d89d83948cfedebf9e2701c44fcb4a0c230538a872f4b4c96275aa93afc",
+      "size": 1868
+    },
+    {
+      "path": "skills/hallmark/references/macrostructures/03-marquee-hero.md",
+      "sha256": "4d8b08387b49c7c9fb761e7e6c63666bd669e565808ce7e230dd2960ac91126f",
+      "size": 1670
+    },
+    {
+      "path": "skills/hallmark/references/macrostructures/04-stat-led.md",
+      "sha256": "dd9b7b9bef3cca59c72d7f483b47dc9d91cf5730403a61baf49475deccd99a53",
+      "size": 1944
+    },
+    {
+      "path": "skills/hallmark/references/macrostructures/05-workbench.md",
+      "sha256": "e135f8458307a68f6b3e397969fbd6efdfbe17393cd16a34c2bf36e7b696c5b9",
+      "size": 1692
+    },
+    {
+      "path": "skills/hallmark/references/macrostructures/06-conversational-faq.md",
+      "sha256": "b5ec3aa78d95a1fa8b76bd6cc89851d848a1f3715e579d923eb3a85494b2a5c6",
+      "size": 1558
+    },
+    {
+      "path": "skills/hallmark/references/macrostructures/07-manifesto.md",
+      "sha256": "2ee3bc2639edd6fd690f21946c6a1e98572d0fb0be3a38bfe89f1f7d7a28a74b",
+      "size": 1959
+    },
+    {
+      "path": "skills/hallmark/references/macrostructures/08-photographic.md",
+      "sha256": "2ad18e63404008340dba02e219787d70313b7a436d1b25890f067085ab05f013",
+      "size": 1575
+    },
+    {
+      "path": "skills/hallmark/references/macrostructures/09-quote-led.md",
+      "sha256": "da5f9f62a68ac94cb27d4f04e0a7aac26a489e3d37a30065ef3360083800875a",
+      "size": 1687
+    },
+    {
+      "path": "skills/hallmark/references/macrostructures/10-specimen.md",
+      "sha256": "46ba19e9e51d04ca862f6f1ec2d95fe780b9a95e2b87f15399f4f087eba48823",
+      "size": 1548
+    },
+    {
+      "path": "skills/hallmark/references/macrostructures/11-catalogue.md",
+      "sha256": "948cc1397fb842b08e8133d38c33add366238199c98e058f7d205670045d5266",
+      "size": 1516
+    },
+    {
+      "path": "skills/hallmark/references/macrostructures/12-letter.md",
+      "sha256": "738212d5e9f0e5af5b22015284bb298734ea549e801a5e13bc8c50bb8d99112c",
+      "size": 1303
+    },
+    {
+      "path": "skills/hallmark/references/macrostructures/13-index-first.md",
+      "sha256": "c5cf51daf2987f503dde322621d4ce7a7c5da949898dfca708ad0cdb58edb1cd",
+      "size": 1258
+    },
+    {
+      "path": "skills/hallmark/references/macrostructures/14-narrative-workflow.md",
+      "sha256": "96a5aea2b5b7d27d6e4c1a26583d2a2825afd51c8b04b2c8dc202c6fee427daa",
+      "size": 2117
+    },
+    {
+      "path": "skills/hallmark/references/macrostructures/15-split-studio.md",
+      "sha256": "f90cfa68197a58dd0f6b27bcc4cfa275d40f124c322598e0922819fa1b86b571",
+      "size": 1447
+    },
+    {
+      "path": "skills/hallmark/references/macrostructures/16-feature-stack.md",
+      "sha256": "7532e4271d83b53df7cb2d89804172db011212e6aa508194ed01bb1d018d9020",
+      "size": 1776
+    },
+    {
+      "path": "skills/hallmark/references/macrostructures/17-type-specimen.md",
+      "sha256": "c21e749cf57fa88b44bef4504c92bf8e03093b3e2e6a16e3a3bb15f15558b99c",
+      "size": 1230
+    },
+    {
+      "path": "skills/hallmark/references/macrostructures/18-portfolio-grid.md",
+      "sha256": "8c350409f082ec128fbf86763ba95d2be19eb8e2062467dbb54171f9a863e971",
+      "size": 1198
+    },
+    {
+      "path": "skills/hallmark/references/macrostructures/19-map-diagram.md",
+      "sha256": "8183a7f4d2984f3cd7b2a47f022078b51088ff3badac913933c0fe33c596518e",
+      "size": 1518
+    },
+    {
+      "path": "skills/hallmark/references/macrostructures/20-ecosystem-index.md",
+      "sha256": "0df92e7e45990dcfdc8d2467466ea8ea2463cd5fe3eb9baaace85fee00683404",
+      "size": 1334
+    },
+    {
+      "path": "skills/hallmark/references/macrostructures/21-component-playground.md",
+      "sha256": "526a21dd8f01e0f7073e289b4a70a42fe60fede7ff96a8b86c3ee1766a9f4bb9",
+      "size": 1336
+    },
+    {
+      "path": "skills/hallmark/references/microinteractions.md",
+      "sha256": "f43cc31f9f7cb56bd00a0f8992d0343ed34d4226e01404773a383c765cd49eeb",
+      "size": 6564
+    },
+    {
+      "path": "skills/hallmark/references/patterns.md",
+      "sha256": "7ffb95c5db451cc6719918732d853a949a48eccefd1066274f999402a0e87f43",
+      "size": 11130
+    },
+    {
+      "path": "skills/hallmark/references/redesign.md",
+      "sha256": "ef61c34a0972d4f238abf191c53d64c6e680a856dc3cc39308eda7c707262812",
+      "size": 12319
+    },
+    {
+      "path": "skills/hallmark/references/responsive.md",
+      "sha256": "1c8d51365e3c57c6d56b9016a0fe59147b108b8af30b421f4c7eaf9fc750ff94",
+      "size": 3550
+    },
+    {
+      "path": "skills/hallmark/references/review-finish.md",
+      "sha256": "936f2aef6b58fdf9ef316567df817a1dfbcf99f9b8740ab6d7ce824acba14581",
+      "size": 3884
+    },
+    {
+      "path": "skills/hallmark/references/review-hero.md",
+      "sha256": "c46f9345c86b43b27a058c2e2c2fb2b99d0d8dd3dc0aaeb6e12366d82661ade3",
+      "size": 2568
+    },
+    {
+      "path": "skills/hallmark/references/scroll-choreography.md",
+      "sha256": "7993bf6b514874853f51960c00d14695063ec0c77f8c50e7f6b89dd1c2dac170",
+      "size": 6209
+    },
+    {
+      "path": "skills/hallmark/references/texture.md",
+      "sha256": "0126ff78892535af5f20e205b21d3cdfcdb478cefc78f03374251fa0d760d554",
+      "size": 6172
+    },
+    {
+      "path": "skills/hallmark/references/themes/README.md",
+      "sha256": "cbf413bf2e87772422c6eea58fedc6f5453149fb51254cf9a0db8d5f806cf792",
+      "size": 7707
+    },
+    {
+      "path": "skills/hallmark/references/themes/almanac.jpg",
+      "sha256": "a78b5a78a662ebd6a54be31b581bfd7447d391cff549c503025f0f762f4bddb5",
+      "size": 99885
+    },
+    {
+      "path": "skills/hallmark/references/themes/almanac.md",
+      "sha256": "23df31957defcf82fd1a0e8bef74a63746c41f06a5912b044a0c1426ffa68071",
+      "size": 7594
+    },
+    {
+      "path": "skills/hallmark/references/themes/arcade.jpg",
+      "sha256": "dad3bbcf4cc25bf8e97e03d034ceed2f2bf0f8a9ea308afe60b559f04bb40f04",
+      "size": 101185
+    },
+    {
+      "path": "skills/hallmark/references/themes/arcade.md",
+      "sha256": "4c34828c3afdfd909cb98201b89ecffae2e1ab6050e08b6f239e6b92170c3dec",
+      "size": 7606
+    },
+    {
+      "path": "skills/hallmark/references/themes/atelier.jpg",
+      "sha256": "1f7d16373c8ab9d949084599c87777060c24b298fec9fd382fe7cc0066d6ec03",
+      "size": 91926
+    },
+    {
+      "path": "skills/hallmark/references/themes/atelier.md",
+      "sha256": "6975bb2589929c381a7f2192a7af93dc8e0525126c18c83f42aab5b7f99da464",
+      "size": 7949
+    },
+    {
+      "path": "skills/hallmark/references/themes/bloom.jpg",
+      "sha256": "6dcda211f142627c455ec800442038475341cfcbdae83c529753283427066081",
+      "size": 82847
+    },
+    {
+      "path": "skills/hallmark/references/themes/bloom.md",
+      "sha256": "a339ab3aa6e3e099d5cea08508ed1a17b6466e4e0c820a7d2292202436137d4a",
+      "size": 8097
+    },
+    {
+      "path": "skills/hallmark/references/themes/blueprint.jpg",
+      "sha256": "dec761657594b854635572f498e6d7428068b132e314df782b07d31e7e06d777",
+      "size": 101363
+    },
+    {
+      "path": "skills/hallmark/references/themes/blueprint.md",
+      "sha256": "66d914a5a49d06a800ecdd9644b12869e9d186f07d418c86830573bde1c5c8fc",
+      "size": 7664
+    },
+    {
+      "path": "skills/hallmark/references/themes/broadside.jpg",
+      "sha256": "86e56076fb37223a448c354ea1148890167e85036b3189c51296a176c97bc978",
+      "size": 131008
+    },
+    {
+      "path": "skills/hallmark/references/themes/broadside.md",
+      "sha256": "ad5901f4707c8ccf3e5f6233d0016628a9325ada73d5d69def7c7e2b52ffa95a",
+      "size": 7468
+    },
+    {
+      "path": "skills/hallmark/references/themes/brutal.jpg",
+      "sha256": "cafd8a53eb83fe09efb0250f2006fd517c3218959afc337024bfe775e4bc7bbf",
+      "size": 114728
+    },
+    {
+      "path": "skills/hallmark/references/themes/brutal.md",
+      "sha256": "ed0a09bd35254243dac8f62a92d872e7923b312b923c6d750378cf766752a172",
+      "size": 7160
+    },
+    {
+      "path": "skills/hallmark/references/themes/carnival.jpg",
+      "sha256": "9a0a139afb7f1ca0ac65d55157432c5ed91e23371b7b6116e3e6937b675712a5",
+      "size": 132812
+    },
+    {
+      "path": "skills/hallmark/references/themes/carnival.md",
+      "sha256": "25d5336ea971a648f33954ec29fddfa8271559c28aef0f98b736e6816a29d0f0",
+      "size": 7692
+    },
+    {
+      "path": "skills/hallmark/references/themes/cobalt.jpg",
+      "sha256": "695cf419c3cc734c8fa9e6d23e0692385990bcd55349bb689300431392d0e3cd",
+      "size": 103331
+    },
+    {
+      "path": "skills/hallmark/references/themes/cobalt.md",
+      "sha256": "96fb7c8abf8723efa7a2b53c396a78c0f13d1c2ec3293e5a27db21b12c0bf10d",
+      "size": 8091
+    },
+    {
+      "path": "skills/hallmark/references/themes/console.jpg",
+      "sha256": "665f07532303613d55c3832ac7141c2b007cb3a34bb245882bef3ab74e6e1cf1",
+      "size": 70036
+    },
+    {
+      "path": "skills/hallmark/references/themes/console.md",
+      "sha256": "bbfaf8c425f1097bbb6a80923169eba4e808929cfbe422454dba84b669d671b5",
+      "size": 7697
+    },
+    {
+      "path": "skills/hallmark/references/themes/coral.jpg",
+      "sha256": "dbb7596586c0563122935ab602e627cc621fe6939013619b6a1c552d5f25a03e",
+      "size": 81948
+    },
+    {
+      "path": "skills/hallmark/references/themes/coral.md",
+      "sha256": "1d4bb9637104e01ffec863fcad0e56a521425f27a32d6ec0992079ce2dbed47b",
+      "size": 8068
+    },
+    {
+      "path": "skills/hallmark/references/themes/darkroom.jpg",
+      "sha256": "d8a7136d01223a7b6d2193d30c0c2e549e2967da65fb69fd33eee55df9f149c1",
+      "size": 154305
+    },
+    {
+      "path": "skills/hallmark/references/themes/darkroom.md",
+      "sha256": "880a9c5ec32ddc4e04316c016d1c4f52caf3d421637928f4171694b2cad5a97e",
+      "size": 7690
+    },
+    {
+      "path": "skills/hallmark/references/themes/dose.jpg",
+      "sha256": "7bdf523555d21e8c89b04ab77af15a816a3c7bf84055c7c780b77d891cd4c735",
+      "size": 79672
+    },
+    {
+      "path": "skills/hallmark/references/themes/dose.md",
+      "sha256": "f397a99496b1737b6f745652901aa1d5015e51e8fea3a97399b2122d714e980c",
+      "size": 8010
+    },
+    {
+      "path": "skills/hallmark/references/themes/dusk.jpg",
+      "sha256": "f38be2c20d3d2183dfdb127fc2a9df71e3f16e413b8fda56146567a05e5a9514",
+      "size": 93157
+    },
+    {
+      "path": "skills/hallmark/references/themes/dusk.md",
+      "sha256": "f7a4c5c4afd4204c6152a49d7ec8d08ebb98c549c4461609fa3919327a986ee9",
+      "size": 8060
+    },
+    {
+      "path": "skills/hallmark/references/themes/editorial.jpg",
+      "sha256": "a5f3ecdbe561cfbe06374706beac154bc47a77b12ac964c742b412eec6a3e0df",
+      "size": 111404
+    },
+    {
+      "path": "skills/hallmark/references/themes/editorial.md",
+      "sha256": "1da2078330d6054c95704143bcbe77811cf8a0d8f2e670fba3712e315294914d",
+      "size": 7648
+    },
+    {
+      "path": "skills/hallmark/references/themes/formwork.jpg",
+      "sha256": "dc52b44d0dd300d54d0fad5f18b032e7b29f0288da546fbfa4dd73baa0d4e255",
+      "size": 116193
+    },
+    {
+      "path": "skills/hallmark/references/themes/formwork.md",
+      "sha256": "b5e59664f575fd517759941943b2f59da5da379069d931e12597d489988db502",
+      "size": 7551
+    },
+    {
+      "path": "skills/hallmark/references/themes/furrow.jpg",
+      "sha256": "2f6decb95504070eaf484c051da77a4ec0713d2b2cc55eabdc7d99ce740acc99",
+      "size": 148449
+    },
+    {
+      "path": "skills/hallmark/references/themes/furrow.md",
+      "sha256": "096fd934e6369ee5b2991b4ec41e511c05210551aaa0e917e7c4b8648b7ad9ae",
+      "size": 8012
+    },
+    {
+      "path": "skills/hallmark/references/themes/garden.jpg",
+      "sha256": "a0d649ed96f7462dbef00047685151a3ca3e8a72e9672f240b21a82d798a9740",
+      "size": 149502
+    },
+    {
+      "path": "skills/hallmark/references/themes/garden.md",
+      "sha256": "04d70881887b41148b6126b71ace0ef3e87122c3e6c72fb9146d1b7191d4aa1c",
+      "size": 7138
+    },
+    {
+      "path": "skills/hallmark/references/themes/grid.jpg",
+      "sha256": "511ed8d58f8abb1fe86d53166c3966c4046c1000ccc7075d6c312ba3efc67f70",
+      "size": 73542
+    },
+    {
+      "path": "skills/hallmark/references/themes/grid.md",
+      "sha256": "6a03c7324968d084c02bfa5871279c861f6dce1c3baf4a427727b87edba5e821",
+      "size": 7904
+    },
+    {
+      "path": "skills/hallmark/references/themes/halftone.jpg",
+      "sha256": "a84cb1876366b5e1070ce1a70b22f263a7a963372587ff92076c0492c7f2d9db",
+      "size": 104490
+    },
+    {
+      "path": "skills/hallmark/references/themes/halftone.md",
+      "sha256": "6ae1ed452554fb354499d970b8c15deeeb19ec0456b605d98a2c3c334f8d314c",
+      "size": 7604
+    },
+    {
+      "path": "skills/hallmark/references/themes/hedgerow.jpg",
+      "sha256": "ac564eb0f3c8553cd5a077b8f5da38a1bb1d2c7a78e4e8ebb8aafe91ee448f95",
+      "size": 123319
+    },
+    {
+      "path": "skills/hallmark/references/themes/hedgerow.md",
+      "sha256": "d7111fcc2b7bbb4b3ad6482818b3f049eab26b2645306bee2ab41459ee1e986f",
+      "size": 7285
+    },
+    {
+      "path": "skills/hallmark/references/themes/hum.jpg",
+      "sha256": "22c73e8bdb16fd96165cc4d003a82cf321e1d274f6c3c538015e0d3ae823802e",
+      "size": 130495
+    },
+    {
+      "path": "skills/hallmark/references/themes/hum.md",
+      "sha256": "e40daed7ade26c94cc1b153e71c2426bf9a9adff356e2ead9f1065283d8e37c9",
+      "size": 7584
+    },
+    {
+      "path": "skills/hallmark/references/themes/index.json",
+      "sha256": "c5fbc9e5d1bb38a410db27ac2823953e4340df1a54e01e737c2e2ef9b70dc410",
+      "size": 53339
+    },
+    {
+      "path": "skills/hallmark/references/themes/ink.jpg",
+      "sha256": "18802cca6d7428c50a0e9d3051f7aa321f0f4749e14dd941107b30266346c62e",
+      "size": 75097
+    },
+    {
+      "path": "skills/hallmark/references/themes/ink.md",
+      "sha256": "cd8984d96619f11d771413f81fd7ed6d0d99a78abefeede867ea10221e71aa49",
+      "size": 7453
+    },
+    {
+      "path": "skills/hallmark/references/themes/kiln.jpg",
+      "sha256": "2ef6da1860464f7d189d6e0e371b97b1e17b4ee107e1e68b7555aafc96685123",
+      "size": 91613
+    },
+    {
+      "path": "skills/hallmark/references/themes/kiln.md",
+      "sha256": "b7344a386aa951b3aca62c8140fbc64dcf8d6a2152927ff2c902e1d1aadb87b5",
+      "size": 7575
+    },
+    {
+      "path": "skills/hallmark/references/themes/loom.jpg",
+      "sha256": "a71f16f59ec0c9710d5f6cd4f3eec0fbe3536e31b194b1e25dbb924618765f64",
+      "size": 132303
+    },
+    {
+      "path": "skills/hallmark/references/themes/loom.md",
+      "sha256": "dff990b8d748e51140908c7fb85b2e5669e411050b9d804f8728a8b017e2c98d",
+      "size": 7684
+    },
+    {
+      "path": "skills/hallmark/references/themes/lumen.jpg",
+      "sha256": "d7f66625e11d7d495c89748c6f43db49b5542040d1c091a109802a7098d1cc84",
+      "size": 106712
+    },
+    {
+      "path": "skills/hallmark/references/themes/lumen.md",
+      "sha256": "0c7cef44a3cf7cc850b796f21aba40142334aecfc163aa3f81fe883119a06f28",
+      "size": 7707
+    },
+    {
+      "path": "skills/hallmark/references/themes/manifesto.jpg",
+      "sha256": "c900e70ac48d01d133acdcbda0310d9c0fd53a0474d7a1b1344291a70b3c89bd",
+      "size": 85855
+    },
+    {
+      "path": "skills/hallmark/references/themes/manifesto.md",
+      "sha256": "6813cd8d1712d0dd3bf63c4500252e10104c272b4e8f9c0a72b80dae9ffc3e7e",
+      "size": 7313
+    },
+    {
+      "path": "skills/hallmark/references/themes/midnight.jpg",
+      "sha256": "6f49568b885ba74035faa5a2608c51a079cd7a2eebe7e1967fa0225958b0c82e",
+      "size": 86091
+    },
+    {
+      "path": "skills/hallmark/references/themes/midnight.md",
+      "sha256": "98ad0831ba90149b5ea800d5d8ed919ceab96d2ab075cf08b46fcaa17351245f",
+      "size": 7095
+    },
+    {
+      "path": "skills/hallmark/references/themes/newsprint.jpg",
+      "sha256": "fdac566be09a8ea6891f79ccb70f1f2c47abe12a3fb476c3874031eece6e0fe6",
+      "size": 154148
+    },
+    {
+      "path": "skills/hallmark/references/themes/newsprint.md",
+      "sha256": "ecdaa7f64f729cb83955b15de5938e5163f8acf231425ba735db49b5b8705ffa",
+      "size": 7475
+    },
+    {
+      "path": "skills/hallmark/references/themes/overprint.jpg",
+      "sha256": "415342811cfecc22d267d93afb07c12dfa12d8823a2e2c5852c9a587d9f462de",
+      "size": 84649
+    },
+    {
+      "path": "skills/hallmark/references/themes/overprint.md",
+      "sha256": "55b51975fdc34cec7a351589c2744aabfa9558bd52d367f6b3160b73ae6a2a4d",
+      "size": 7698
+    },
+    {
+      "path": "skills/hallmark/references/themes/pasteup.jpg",
+      "sha256": "664423a43e4906e63ab9610b8c327af1baddb611a14109b453a7ed04505ba0c2",
+      "size": 111056
+    },
+    {
+      "path": "skills/hallmark/references/themes/pasteup.md",
+      "sha256": "f9f1e17aec9ed3fc43927c82a09c657af638aa206ae7f2172ed226d4a14f7c77",
+      "size": 7668
+    },
+    {
+      "path": "skills/hallmark/references/themes/piste.jpg",
+      "sha256": "39c73cb56040dc5ab13b6bb7927d0dfdacfc7802ef1d22d9c1c13f39faf1500b",
+      "size": 118882
+    },
+    {
+      "path": "skills/hallmark/references/themes/piste.md",
+      "sha256": "5c1abe44c71e140344cf739f961c1b7f81fb00e713dca715e03f8e285f59e078",
+      "size": 7181
+    },
+    {
+      "path": "skills/hallmark/references/themes/refract.jpg",
+      "sha256": "43b0c7245536dc7f83608b3881221a90e68f78a6c7223006b75e47cc86b1a719",
+      "size": 84000
+    },
+    {
+      "path": "skills/hallmark/references/themes/refract.md",
+      "sha256": "2b7b2a8ce2148fbc0faf860029b36bfa1af6d2922c9fa686ec5be119ab1b0f59",
+      "size": 8054
+    },
+    {
+      "path": "skills/hallmark/references/themes/ribbon.jpg",
+      "sha256": "a5848452f358eb7e8f7fae3b1592fe04b9f1fb09c92551c372def878529512d0",
+      "size": 67143
+    },
+    {
+      "path": "skills/hallmark/references/themes/ribbon.md",
+      "sha256": "52be8a026543943de738ec8667835afad34b505b69eb9cfaf04b8407efbe9b6a",
+      "size": 8012
+    },
+    {
+      "path": "skills/hallmark/references/themes/rim.jpg",
+      "sha256": "bbc6f916316da6f6d03b01dfc798efd0c8f8b94d80155049f0a1a497a3560811",
+      "size": 115325
+    },
+    {
+      "path": "skills/hallmark/references/themes/rim.md",
+      "sha256": "66457cbd2516c07f9ca89411ff21d71dd645f530d993da3a4cacc4519d42aaf9",
+      "size": 7114
+    },
+    {
+      "path": "skills/hallmark/references/themes/riso.jpg",
+      "sha256": "b02f0c68760cab70cf971cacc2669fe32472f1f3eb2998f8c7706c4fafb678ca",
+      "size": 113102
+    },
+    {
+      "path": "skills/hallmark/references/themes/riso.md",
+      "sha256": "1fe54f2f176537388484bf05c0b9c6cef74a080378d6c9ed6b1d4d638c13b4ed",
+      "size": 7683
+    },
+    {
+      "path": "skills/hallmark/references/themes/solstice.jpg",
+      "sha256": "5d6bcf025a79c4b117ccc2ede5cc69f5334bfc65ed8107b1068a9689cfff7abf",
+      "size": 100411
+    },
+    {
+      "path": "skills/hallmark/references/themes/solstice.md",
+      "sha256": "1e00af79beedc8cc9cd218a1fd15555eec5ae5e18b63f6a42c9b862f7e5fb5e0",
+      "size": 7450
+    },
+    {
+      "path": "skills/hallmark/references/themes/specimen.jpg",
+      "sha256": "9735716ddda7bba0f62d1d35743256ad1b718038fbd6924e341bceb3dfa62150",
+      "size": 64586
+    },
+    {
+      "path": "skills/hallmark/references/themes/specimen.md",
+      "sha256": "52946f5742e918491287b1f2d5aa98539b9c36fc5258963f33139b69e7f51a06",
+      "size": 6980
+    },
+    {
+      "path": "skills/hallmark/references/themes/spore.jpg",
+      "sha256": "b2493347715fb49d6d30040ae3ea85885571709bd588f2222722a1af317a704a",
+      "size": 70176
+    },
+    {
+      "path": "skills/hallmark/references/themes/spore.md",
+      "sha256": "768b93c933f7daa0382a4f0bd4c7f2092b49587c78a7d5bfa2b6812e5023f782",
+      "size": 7416
+    },
+    {
+      "path": "skills/hallmark/references/themes/sport.jpg",
+      "sha256": "51a51694055ef122de7e6be01f5d881fec696d86df5192557aefd90d12bb1b84",
+      "size": 109685
+    },
+    {
+      "path": "skills/hallmark/references/themes/sport.md",
+      "sha256": "1bc9ea764dc12d21926ece31ba0663d3669b1daa33454534162fd99c6d9b7b7d",
+      "size": 7526
+    },
+    {
+      "path": "skills/hallmark/references/themes/squeeze.jpg",
+      "sha256": "570529d5d842ca14a60d9689d3c4997eac31e463c5a9df3d386d39f36091224b",
+      "size": 105257
+    },
+    {
+      "path": "skills/hallmark/references/themes/squeeze.md",
+      "sha256": "f420b92433953d1d888b1ad2f95d8a9a3c1f607986e4b30b369446b3d45ff018",
+      "size": 7678
+    },
+    {
+      "path": "skills/hallmark/references/themes/sticker.jpg",
+      "sha256": "ccbf946b230eae35f8ba35b7ceb362bd082b0c6240e1ff3695a07f9e948d6320",
+      "size": 90110
+    },
+    {
+      "path": "skills/hallmark/references/themes/sticker.md",
+      "sha256": "b355590562c21525b23d57c84d5a02ff3c3fbaf7262eace709efe174cfb59a70",
+      "size": 7660
+    },
+    {
+      "path": "skills/hallmark/references/themes/studio.jpg",
+      "sha256": "d4b8670539d50ebc17c64ad5f13fbd01dbf6bf47cc3421baf688a496112d6daf",
+      "size": 113815
+    },
+    {
+      "path": "skills/hallmark/references/themes/studio.md",
+      "sha256": "becd6b9a5024ffe54bbbd3c7df28f1962010799adb9d1ab972b37d942b2fe45c",
+      "size": 7728
+    },
+    {
+      "path": "skills/hallmark/references/themes/terminal.jpg",
+      "sha256": "0843a7120876a7e4f89acbd122fe7f6d4dab72caad99746c5a574eb8f5a8552e",
+      "size": 89868
+    },
+    {
+      "path": "skills/hallmark/references/themes/terminal.md",
+      "sha256": "8b182fa6e9e3b087e8b32877435b5aa3e4360e5ed0c3379d54e6859f6b6264b0",
+      "size": 7660
+    },
+    {
+      "path": "skills/hallmark/references/themes/terrazzo.jpg",
+      "sha256": "8f22ce7fac3fed6479bac56a0061477491c9055398b5bc7d7d856d66188f357d",
+      "size": 146188
+    },
+    {
+      "path": "skills/hallmark/references/themes/terrazzo.md",
+      "sha256": "6dcfb2005fad0941173c7bcfde74425d0329df18c87d0408eb7d802d7047ab53",
+      "size": 7140
+    },
+    {
+      "path": "skills/hallmark/references/themes/ultraviolet.jpg",
+      "sha256": "66cb4ad24a61fb16f5cf0e97f4d81be67993e3d237d4af0b67e71e4f0e6961db",
+      "size": 72491
+    },
+    {
+      "path": "skills/hallmark/references/themes/ultraviolet.md",
+      "sha256": "601445a15f0ed5c59e1f48996db2024dd231cde679c5bc6f6ea390ce433459be",
+      "size": 7465
+    },
+    {
+      "path": "skills/hallmark/references/themes/vantage.jpg",
+      "sha256": "d64768e186ad62d32f1546c5c97ce55f4e97d1879686a0bbfdf394de353916a4",
+      "size": 112234
+    },
+    {
+      "path": "skills/hallmark/references/themes/vantage.md",
+      "sha256": "15e439a63291c752d9f8acf9427eb6bd059f583cc481ba8106c8c17a820ab935",
+      "size": 7394
+    },
+    {
+      "path": "skills/hallmark/references/themes/vellum.jpg",
+      "sha256": "4b4116033ad5ea3a65e0ec720f43e0e9cd1c7494e4ae95c09610782240b9a48d",
+      "size": 175505
+    },
+    {
+      "path": "skills/hallmark/references/themes/vellum.md",
+      "sha256": "c0b4472e5209cd51be8cfcb6c2de50888922afe290b37acbc7c3604e6a9f42e9",
+      "size": 7711
+    },
+    {
+      "path": "skills/hallmark/references/themes/wayfind.jpg",
+      "sha256": "3fc6e32cd77b7455a10237ba7424048bd2fb94bdc955bdd5395da173d9b3b574",
+      "size": 101995
+    },
+    {
+      "path": "skills/hallmark/references/themes/wayfind.md",
+      "sha256": "c52922bb4069ac96770e495662e61e4c50e430dd5115e7eff616046ecf09c298",
+      "size": 7456
+    },
+    {
+      "path": "skills/hallmark/references/themes/werkstatt.jpg",
+      "sha256": "5cd183720988973306ff568fa7f21a7c7cb345621dfa1d288a33d22f785aac20",
+      "size": 114968
+    },
+    {
+      "path": "skills/hallmark/references/themes/werkstatt.md",
+      "sha256": "210544f9148d2de84772bea77595ff417bbfb691365b9bdb384e7cd43f299dc2",
+      "size": 7546
+    },
+    {
+      "path": "skills/hallmark/scripts/capture.mjs",
+      "sha256": "f279dc3ee679ef0e4d8942e4911f484789c388e37e29e00055c35fb1261e5909",
+      "size": 9412
+    },
+    {
+      "path": "skills/hallmark/scripts/fixtures/exemplars/atmospheric.html",
+      "sha256": "97609c21570d904e8c6b5f7c7ef04699c3c1955ddde21a5a39151d5bf6b7386a",
+      "size": 25394
+    },
+    {
+      "path": "skills/hallmark/scripts/fixtures/exemplars/editorial.html",
+      "sha256": "dc81a9b8f3cf7c2787fbf8cb02f24365ccb908fc2a5695d8e4bbf41068401a1e",
+      "size": 27622
+    },
+    {
+      "path": "skills/hallmark/scripts/fixtures/exemplars/modern-minimal.html",
+      "sha256": "94b73c76a8f21d34609784bd1c70e891b7e63f063850af2fbd8895a9b238c47d",
+      "size": 42560
+    },
+    {
+      "path": "skills/hallmark/scripts/fixtures/exemplars/playful.html",
+      "sha256": "ff67fdb13b4d54172d5593fd0e2e29c88f8f7e46a626c043ee4afde4b866d461",
+      "size": 28137
+    },
+    {
+      "path": "skills/hallmark/scripts/fixtures/eyebrow-fail/index.html",
+      "sha256": "3b1b99ab46a067c2818fab0142b77dee3ba6c2e86e5f0a7d644bc7b3a6545be6",
+      "size": 4126
+    },
+    {
+      "path": "skills/hallmark/scripts/fixtures/eyebrow-pass/index.html",
+      "sha256": "7ed03c79e6c1ffa0d77359dd4e7d6dad672c1aff08d01dc5c346cff6bdf8f01f",
+      "size": 5114
+    },
+    {
+      "path": "skills/hallmark/scripts/fixtures/kept/after.html",
+      "sha256": "fc90b77d147edecd9c064c622ec6b416c87e835c074045af98a1f85a32b29a8d",
+      "size": 1182
+    },
+    {
+      "path": "skills/hallmark/scripts/fixtures/kept/before.html",
+      "sha256": "146898a9275114ffc443464df2331b7a4c4ba126228393c6f225b468a63c66d5",
+      "size": 1095
+    },
+    {
+      "path": "skills/hallmark/scripts/fixtures/slopped.html",
+      "sha256": "11b6bdcb20b42fe53a94404fd13611415df476ed8769fe3395f336084801a527",
+      "size": 5010
+    },
+    {
+      "path": "skills/hallmark/scripts/fixtures/tailwind-fail/Feature.vue",
+      "sha256": "401815fcc7cd576b9b61bc91509ce945902648e05c955e7d70c00257b6bc67ae",
+      "size": 712
+    },
+    {
+      "path": "skills/hallmark/scripts/fixtures/tailwind-fail/Hero.tsx",
+      "sha256": "4fae30c5bd1409340fa8d33774309253a1544e5432b37ed39dbb4de44295c373",
+      "size": 1323
+    },
+    {
+      "path": "skills/hallmark/scripts/fixtures/tailwind-fail/index.html",
+      "sha256": "4c7e3a5e07bef5cf97729629cac078d578aa6fb4cb97ecde59c80c97b7cb6970",
+      "size": 3871
+    },
+    {
+      "path": "skills/hallmark/scripts/fixtures/tailwind-fail/style.css",
+      "sha256": "c19ac225c0410ad5d274513f9a74e9df064e4e620d3bb0dddff0ae018eb5d1fa",
+      "size": 213
+    },
+    {
+      "path": "skills/hallmark/scripts/fixtures/tailwind-pass/Hero.tsx",
+      "sha256": "6cd9699dfffacaccec90bdbb816910076cdd3e692fca9e71da487fec0285e025",
+      "size": 1387
+    },
+    {
+      "path": "skills/hallmark/scripts/fixtures/tailwind-pass/index.html",
+      "sha256": "d6059cc66214a97b02e8cd19c78446b91438f2d10825eeaa4e2880eca2b636cb",
+      "size": 3896
+    },
+    {
+      "path": "skills/hallmark/scripts/fixtures/tailwind-pass/style.css",
+      "sha256": "be1739473aeb4f2175ae8ce64293209fe81fedeeb316f655049477d5302234f3",
+      "size": 591
+    },
+    {
+      "path": "skills/hallmark/scripts/fixtures/waiver/index.html",
+      "sha256": "68c81782a33792c3509695557ec0f0bb709361d47de34a740c20f7e1e3e3f0a6",
+      "size": 2924
+    },
+    {
+      "path": "skills/hallmark/scripts/imagegen.mjs",
+      "sha256": "be219cea8022c82a11db75df85283f8bd2952a557b0b3b7f4ced184ff54ff7de",
+      "size": 3901
+    },
+    {
+      "path": "skills/hallmark/scripts/install-hook.mjs",
+      "sha256": "d7790e68d8d219687620d3853d377d5076a770d10b1d5bc1c4bc9579285c91aa",
+      "size": 3145
+    },
+    {
+      "path": "skills/hallmark/scripts/install.mjs",
+      "sha256": "ee6b86e99ddd0e1f97c2b34caa20782b1cef68dd400b1436a9985feae7c4a851",
+      "size": 6214
+    },
+    {
+      "path": "skills/hallmark/scripts/lint-hook.mjs",
+      "sha256": "8081d1b948c6816ced266f2fcc5b6566eecc4caee238f537255b4317c202611b",
+      "size": 2652
+    },
+    {
+      "path": "skills/hallmark/scripts/photos.json",
+      "sha256": "1ee6836583e8048400876351c0605bc3f08515fecfe68aca3712b9e75498bc65",
+      "size": 452868
+    },
+    {
+      "path": "skills/hallmark/scripts/picture.mjs",
+      "sha256": "44c16171671d59e2c539c585cb168a7caedd663e66c6e2d60cfdcea50e821c43",
+      "size": 6494
+    },
+    {
+      "path": "skills/hallmark/scripts/refcheck.mjs",
+      "sha256": "b43eb0efcf441ed8a0beb84a13515b9783152f2b697f2b9be6893fb35ba0bbff",
+      "size": 22783
+    },
+    {
+      "path": "skills/hallmark/scripts/sloplint-render.mjs",
+      "sha256": "05335124020fcb73b3dc32fab7a0b091679b4625bd6a26ded6887987742b20d8",
+      "size": 100416
+    },
+    {
+      "path": "skills/hallmark/scripts/sloplint.mjs",
+      "sha256": "adfe081f4381b04ec743d29a28464d84c66217d6c7f30ecd4a365105892fb4f6",
+      "size": 236128
+    },
+    {
+      "path": "skills/hallmark/scripts/theme.mjs",
+      "sha256": "da8b2f1c84c1299d0d14b657b6a4a3dca659374cd320484abd36ac6e575ccf31",
+      "size": 59590
+    },
+    {
+      "path": "skills/hallmark/scripts/theme.test.mjs",
+      "sha256": "70c6254c175cd40f2cdaafc3bb10901c907e7f7d7377f4775158262238de23ad",
+      "size": 1248
+    },
+    {
+      "path": "tasks/active/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "tasks/completed/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "tasks/plan.md",
+      "sha256": "9784fd0f572db6c47781b3e0a2d84ae21152188c04ba90c83254dd37905d5a05",
+      "size": 1521
+    },
+    {
+      "path": "tasks/todo.md",
+      "sha256": "da0e3dc6e6ef63c7ba70056bbe57dcb4187c5db905414d6bba3adbfc308b2679",
+      "size": 383
+    },
+    {
+      "path": "workstreams/.gitkeep",
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "size": 0
+    },
+    {
+      "path": "workstreams/README.md",
+      "sha256": "847a141fc508f8979cdd5dea1181800babbd51250ceb7a423093b6ea3c2e297b",
+      "size": 334
+    },
+    {
+      "path": "workstreams/REGISTRY.md",
+      "sha256": "a5c339f934b125c81a38bfa175917adfb4cda93d58763901c6fa0ff01cc9ee9e",
+      "size": 440
+    }
+  ]
+}

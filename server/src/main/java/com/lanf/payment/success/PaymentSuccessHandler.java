@@ -99,7 +99,10 @@ public class PaymentSuccessHandler {
         // 但桌台实体属于堂食场景，不应被打包单的支付回调清台。
         // Bug 场景：20号桌堂食未结账 → 顾客扫20号桌码下打包单结账 → 原代码把桌台清台，
         // 堂食单仍 unsettled 但桌台已显示"已结账"。
-        if ("堂食".equals(latestOrder.getDineInOrTakeOut())) {
+        if (latestOrder.isReservationOrder()) {
+            orderPaymentBridge.lockReservationStockOnPaid(latestOrder);
+        }
+        if ("堂食".equals(latestOrder.getDineInOrTakeOut()) && !latestOrder.isReservationOrder()) {
             QueryWrapper<Table> tableQw = new QueryWrapper<Table>()
                     .eq("number", latestOrder.getTable_number());
             PaymentTableScopeUtil.appendTableShopScope(tableQw, paidOrderShopId);
@@ -134,15 +137,19 @@ public class PaymentSuccessHandler {
             log.debug("非堂食订单支付成功，跳过桌台状态更新: order_no={}, type={}, table_number={}",
                     latestOrder.getOrder_no(), latestOrder.getDineInOrTakeOut(), latestOrder.getTable_number());
         }
+        boolean isPrepayDineInAwaitingKitchen = Objects.equals(latestOrder.getDineInOrTakeOut(), "堂食")
+                && !latestOrder.isReservationOrder()
+                && "mis_order".equalsIgnoreCase(latestOrder.getOrder_receiving());
         if (shouldAutoAcceptForOrder(latestOrder)
-                && PaymentDiningTypeUtil.isPackOrDeliveryType(latestOrder.getDineInOrTakeOut())) {
+                && (PaymentDiningTypeUtil.isPackOrDeliveryType(latestOrder.getDineInOrTakeOut())
+                    || isPrepayDineInAwaitingKitchen)) {
             orderPaymentBridge.doAutoAcceptAndPrint(latestOrder);
             try {
                 kdsOrderHook.afterOrderCommitted(latestOrder, null, KdsOrderHook.Trigger.PAID);
             } catch (Exception ex) {
                 log.warn("支付成功后 KDS 推送异常，订单号：{}，{}", latestOrder.getOrder_no(), ex.getMessage());
             }
-        } else if (Objects.equals(latestOrder.getDineInOrTakeOut(), "堂食")) {
+        } else if (Objects.equals(latestOrder.getDineInOrTakeOut(), "堂食") && !latestOrder.isReservationOrder()) {
             printDineInTicket(latestOrder);
         }
         try {
@@ -177,7 +184,7 @@ public class PaymentSuccessHandler {
     }
 
     private boolean shouldAutoAcceptForOrder(Order order) {
-        if (order == null) {
+        if (order == null || order.isReservationOrder()) {
             return false;
         }
         Integer shopId = order.getShop_id() != null ? order.getShop_id() : 1;

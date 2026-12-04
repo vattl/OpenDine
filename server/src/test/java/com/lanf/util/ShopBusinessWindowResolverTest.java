@@ -216,6 +216,100 @@ class ShopBusinessWindowResolverTest {
         assertFalse(ShopBusinessWindowResolver.isWithinBusinessHours(null, LocalDateTime.of(today, java.time.LocalTime.of(12, 0))));
     }
 
+    @Test
+    @DisplayName("日结时间窗口强校验：普通非跨天营业时段（10:00 ~ 22:00，日切 04:00）")
+    void validateDailyCloseWindow_normalHours() {
+        Shop shop = new Shop();
+        shop.setOpen_time("10:00");
+        shop.setClose_time("22:00");
+        shop.setSettle_time("04:00");
+
+        LocalDate opDay = LocalDate.of(2026, 11, 5);
+
+        // 1. 开门前 08:30 尝试日结当天 -> 提前日结拦截 (PREMATURE_DAILY_CLOSE)
+        LocalDateTime tBeforeOpen = LocalDateTime.of(2026, 11, 5, 8, 30);
+        ShopBusinessWindowResolver.DailyCloseWindowCheck c1 =
+                ShopBusinessWindowResolver.validateDailyCloseWindow(shop, opDay, tBeforeOpen);
+        assertFalse(c1.isAllowed());
+        assertEquals("PREMATURE_DAILY_CLOSE", c1.getCode());
+        assertTrue(c1.getMessage().contains("尚未营业结束，不得提前日结"));
+
+        // 2. 营业中 18:30 尝试日结当天 -> 营业期间日结拦截 (IN_BUSINESS_HOURS)
+        LocalDateTime tInBiz = LocalDateTime.of(2026, 11, 5, 18, 30);
+        ShopBusinessWindowResolver.DailyCloseWindowCheck c2 =
+                ShopBusinessWindowResolver.validateDailyCloseWindow(shop, opDay, tInBiz);
+        assertFalse(c2.isAllowed());
+        assertEquals("IN_BUSINESS_HOURS", c2.getCode());
+        assertTrue(c2.getMessage().contains("当前处于门店营业时段"));
+
+        // 3. 打烊后 22:30 尝试日结当天 -> 允许日结 (打烊后至日切前)
+        LocalDateTime tAfterClose = LocalDateTime.of(2026, 11, 5, 22, 30);
+        ShopBusinessWindowResolver.DailyCloseWindowCheck c3 =
+                ShopBusinessWindowResolver.validateDailyCloseWindow(shop, opDay, tAfterClose);
+        assertTrue(c3.isAllowed());
+        assertEquals("OK", c3.getCode());
+
+        // 4. 次日凌晨 02:00 (尚未到 04:00 日切，活动营业日仍为 11.5) -> 允许日结
+        LocalDateTime tMidnight = LocalDateTime.of(2026, 11, 6, 2, 0);
+        ShopBusinessWindowResolver.DailyCloseWindowCheck c4 =
+                ShopBusinessWindowResolver.validateDailyCloseWindow(shop, opDay, tMidnight);
+        assertTrue(c4.isAllowed());
+        assertEquals("OK", c4.getCode());
+
+        // 5. 跨过日切 04:00 之后 (进入 11.6 活动营业日，11.5 变成历史日):
+        // 5.1 11.6 早上 11:00 营业时段尝试补结 11.5 -> 营业时段内拦截 (IN_BUSINESS_HOURS)
+        LocalDateTime tNextBiz = LocalDateTime.of(2026, 11, 6, 11, 0);
+        ShopBusinessWindowResolver.DailyCloseWindowCheck c5 =
+                ShopBusinessWindowResolver.validateDailyCloseWindow(shop, opDay, tNextBiz);
+        assertFalse(c5.isAllowed());
+        assertEquals("IN_BUSINESS_HOURS", c5.getCode());
+
+        // 5.2 11.6 晚上 23:00 打烊非营业时段补结 11.5 -> 允许补结
+        LocalDateTime tNextClosed = LocalDateTime.of(2026, 11, 6, 23, 0);
+        ShopBusinessWindowResolver.DailyCloseWindowCheck c6 =
+                ShopBusinessWindowResolver.validateDailyCloseWindow(shop, opDay, tNextClosed);
+        assertTrue(c6.isAllowed());
+    }
+
+    @Test
+    @DisplayName("日结时间窗口强校验：跨天营业时段（16:00 ~ 次日 02:00，日切 04:00）")
+    void validateDailyCloseWindow_overnightHours() {
+        Shop shop = new Shop();
+        shop.setOpen_time("16:00");
+        shop.setClose_time("02:00");
+        shop.setSettle_time("04:00");
+
+        LocalDate opDay = LocalDate.of(2026, 11, 5);
+
+        // 1. 开门前 14:00 -> 提前日结拦截 (PREMATURE_DAILY_CLOSE)
+        LocalDateTime t1 = LocalDateTime.of(2026, 11, 5, 14, 0);
+        ShopBusinessWindowResolver.DailyCloseWindowCheck c1 =
+                ShopBusinessWindowResolver.validateDailyCloseWindow(shop, opDay, t1);
+        assertFalse(c1.isAllowed());
+        assertEquals("PREMATURE_DAILY_CLOSE", c1.getCode());
+
+        // 2. 营业中 20:00 -> 营业期间拦截 (IN_BUSINESS_HOURS)
+        LocalDateTime t2 = LocalDateTime.of(2026, 11, 5, 20, 0);
+        ShopBusinessWindowResolver.DailyCloseWindowCheck c2 =
+                ShopBusinessWindowResolver.validateDailyCloseWindow(shop, opDay, t2);
+        assertFalse(c2.isAllowed());
+        assertEquals("IN_BUSINESS_HOURS", c2.getCode());
+
+        // 3. 跨天后凌晨 01:00 (依然在营业中) -> 营业期间拦截 (IN_BUSINESS_HOURS)
+        LocalDateTime t3 = LocalDateTime.of(2026, 11, 6, 1, 0);
+        ShopBusinessWindowResolver.DailyCloseWindowCheck c3 =
+                ShopBusinessWindowResolver.validateDailyCloseWindow(shop, opDay, t3);
+        assertFalse(c3.isAllowed());
+        assertEquals("IN_BUSINESS_HOURS", c3.getCode());
+
+        // 4. 打烊后 02:30 (打烊后且在 04:00 日切前) -> 允许日结 (OK)
+        LocalDateTime t4 = LocalDateTime.of(2026, 11, 6, 2, 30);
+        ShopBusinessWindowResolver.DailyCloseWindowCheck c4 =
+                ShopBusinessWindowResolver.validateDailyCloseWindow(shop, opDay, t4);
+        assertTrue(c4.isAllowed());
+        assertEquals("OK", c4.getCode());
+    }
+
     private static String text(Date value) {
         return value.toInstant().atZone(ZoneId.systemDefault()).format(TEXT);
     }

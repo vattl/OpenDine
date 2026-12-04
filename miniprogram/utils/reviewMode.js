@@ -1,6 +1,3 @@
-/** 审核态下唯一允许停留的页面（排队/预约取号） */
-export const QUEUE_TICKET_PAGE = "/packageOther/queue-ticket/queue-ticket";
-
 /**
  * 解析 POST /order/Business 返回的审核开关（兼容 isReview / IsReview / 字符串 / 数字）
  * @param {*} value
@@ -53,9 +50,4 @@ export function parseWxzfFromBusinessResponse(res) {
     data && data.wx_zf,
   ];
   return candidates.some((v) => isReviewFlagTruthy(v));
-}
-
-export function isQueueTicketRoute(route) {
-  const r = String(route || "").replace(/^\//, "");
-  return r === "packageOther/queue-ticket/queue-ticket";
 }

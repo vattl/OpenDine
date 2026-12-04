@@ -471,45 +471,36 @@ class MemberRechargeSummary {
     this.gift = 0,
   });
 
-  final int successCount;
+  final int? successCount;
 
   /// 充值本金（元）。
-  final double principal;
+  final double? principal;
 
   /// 赠送金额（元）。
-  final double gift;
+  final double? gift;
 
   /// 会员入账合计（元）= 本金 + 赠送。
-  double get creditedTotal => principal + gift;
+  double? get creditedTotal => principal == null || gift == null ? null : principal! + gift!;
 
   static MemberRechargeSummary empty() =>
       const MemberRechargeSummary(successCount: 0, principal: 0, gift: 0);
 
   factory MemberRechargeSummary.fromJson(Map<String, Object?> json) {
-    double money(dynamic v) => safeMoney(v);
+    final unavailable = json['status'] == 'NOT_ATTRIBUTABLE_TO_PAYMENT_MERCHANT';
+    double? money(List<String> yuan, String fen) {
+      if (unavailable) return null;
+      if (yuan.any(json.containsKey)) return nullableFinancialMoney(financialAlias(json, yuan));
+      final value = nullableFinancialInt(json[fen]);
+      return value == null ? null : value / 100.0;
+    }
     return MemberRechargeSummary(
-      successCount: _safeInt(
-        json['success_count'] ?? json['successCount'] ?? 0,
-      ),
-      principal: money(
-        json['principal_amount'] ??
-            json['principalAmount'] ??
-            _fenToYuan(json['principal_fen']),
-      ),
-      gift: money(
-        json['gift_amount'] ?? json['giftAmount'] ?? _fenToYuan(json['gift_fen']),
-      ),
+      successCount: unavailable ? null : nullableFinancialInt(financialAlias(json, ['success_count', 'successCount'])),
+      principal: money(['principal_amount', 'principalAmount'], 'principal_fen'),
+      gift: money(['gift_amount', 'giftAmount'], 'gift_fen'),
     );
-  }
-
-  static double _fenToYuan(Object? fen) {
-    if (fen == null) return 0;
-    final n = fen is num ? fen.toDouble() : double.tryParse('$fen') ?? 0;
-    return n / 100;
   }
 }
 
-/// 钱箱班次综合报表（GET /cashier/shift/report/{sessionId}）
 class ShiftSummaryReport {
   const ShiftSummaryReport({
     required this.sessionId,
@@ -1092,6 +1083,9 @@ class DailyPrecheckResult {
     this.channelDetails = const [],
     this.existingSnapshotNo,
     this.canReopen = false,
+    this.availableMerchants = const [],
+    this.currentMerchantKey = 'default',
+    this.feeSummary = const {},
   });
 
   final bool canSettle;
@@ -1133,6 +1127,9 @@ class DailyPrecheckResult {
 
   /// 是否可重开（仅最后一张已结快照为 true）
   final bool canReopen;
+  final List<Map<String, Object?>> availableMerchants;
+  final String currentMerchantKey;
+  final Map<String, Object?> feeSummary;
 
   factory DailyPrecheckResult.fromJson(Map<String, Object?> json) {
     final rawBlockers = json['blockers'];
@@ -1204,6 +1201,11 @@ class DailyPrecheckResult {
       channelDetails: detailsList,
       existingSnapshotNo: (json['existing_snapshot_no'] ?? json['existingSnapshotNo'])?.toString(),
       canReopen: json['can_reopen'] == true || json['canReopen'] == true,
+      availableMerchants: json['available_merchants'] is List
+          ? (json['available_merchants'] as List).whereType<Map>().map((e) => e.cast<String, Object?>()).toList(growable: false)
+          : const [],
+      currentMerchantKey: (json['current_merchant_key'] ?? 'default').toString(),
+      feeSummary: _map(json['fee_summary'] ?? json['feeSummary']),
     );
   }
 }
@@ -1243,6 +1245,7 @@ class CommercialZReport {
     this.dailyDetail,
     this.receivableSummary,
     this.totalCollections,
+    this.collectionsUnavailable = false,
   });
 
   final String reportType;
@@ -1277,9 +1280,10 @@ class CommercialZReport {
   final DailyReport? dailyDetail;
   final DailyReportReceivableSummary? receivableSummary;
   final double? totalCollections;
+  final bool collectionsUnavailable;
 
   DailyReportReceivableSummary? get receivables => receivableSummary ?? dailyDetail?.receivableSummary;
-  double get actualCollections => totalCollections ?? dailyDetail?.totalCollections ?? netSales;
+  double? get actualCollections => collectionsUnavailable ? null : (totalCollections ?? dailyDetail?.totalCollections);
 
   int get dinerCount => dailyDetail?.summary.dinerCount ?? (orderCount > 0 ? orderCount : 0);
   double get avgOrderAmount => dailyDetail?.summary.avgOrderAmount ?? (orderCount > 0 ? (netSales / orderCount) : 0.0);
@@ -1294,6 +1298,7 @@ class CommercialZReport {
     DailyReport? dailyDetail,
     DailyReportReceivableSummary? receivableSummary,
     double? totalCollections,
+    bool? collectionsUnavailable,
     String? printableText,
     String? operatorName,
   }) {
@@ -1330,6 +1335,7 @@ class CommercialZReport {
       dailyDetail: dailyDetail ?? this.dailyDetail,
       receivableSummary: receivableSummary ?? this.receivableSummary,
       totalCollections: totalCollections ?? this.totalCollections,
+      collectionsUnavailable: collectionsUnavailable ?? (totalCollections != null ? false : this.collectionsUnavailable),
     );
   }
 
@@ -1429,16 +1435,8 @@ class CommercialZReport {
         }
         return null;
       }(),
-      totalCollections: () {
-        final totalCollFen = _safeInt(json['total_collections_fen'] ?? json['totalCollectionsFen']);
-        if (json['total_collections'] != null || json['totalCollections'] != null) {
-          return safeMoney(json['total_collections'] ?? json['totalCollections']);
-        }
-        if (totalCollFen > 0) {
-          return totalCollFen / 100.0;
-        }
-        return null;
-      }(),
+      collectionsUnavailable: unavailableFinancialCollections(json),
+      totalCollections: financialCollectionAmount(json),
     );
   }
 }
@@ -1590,4 +1588,11 @@ int? _nullableInt(Object? value) => value == null ? null : _safeInt(value);
 DateTime? _date(Object? value) {
   if (value == null) return null;
   return DateTime.tryParse('$value'.trim().replaceFirst(' ', 'T'));
+}
+
+/// Existing financial cells/export distinguish unavailable from real zero or signed funds.
+String formatFinancialMoney(Object? value, {bool currency = false}) {
+  final money = nullableFinancialMoney(value);
+  if (money == null) return '未提供';
+  return '${currency ? '¥ ' : ''}${formatCashierMoney(money)}';
 }

@@ -1,10 +1,15 @@
 package com.lanf.kds.service;
 
 import com.lanf.entity.Order;
+import com.lanf.entity.Shop;
+import com.lanf.entity.SubscribeSceneTemplate;
 import com.lanf.kds.KdsOrderStatus;
 import com.lanf.notify.service.UnifiedNotificationService;
 import com.lanf.service.DishMenuPushService;
 import com.lanf.service.IOrderService;
+import com.lanf.service.IShopService;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -17,11 +22,13 @@ import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestTemplate;
 
 import java.util.Collections;
-import java.util.Date;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.time.ZonedDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 
 /**
  * KDS 全部菜品完成自动通知客户取餐服务。
@@ -37,6 +44,9 @@ import java.util.concurrent.ConcurrentHashMap;
 public class KdsCustomerPickupNoticeService {
 
     private static final Logger log = LoggerFactory.getLogger(KdsCustomerPickupNoticeService.class);
+    private static final ObjectMapper MAPPING_JSON = new ObjectMapper();
+    private static final ZoneId PICKUP_ZONE = ZoneId.of("Asia/Shanghai");
+    private static final DateTimeFormatter COMPLETE_TIME_FORMAT = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm");
 
     @Autowired
     private IOrderService orderService;
@@ -50,6 +60,8 @@ public class KdsCustomerPickupNoticeService {
     private RestTemplate restTemplate;
     @Autowired(required = false)
     private com.lanf.service.IWechatSubscribeQuotaService subscribeQuotaService;
+    @Autowired(required = false)
+    private IShopService shopService;
 
     public void setUnifiedNotificationService(UnifiedNotificationService unifiedNotificationService) {
         this.unifiedNotificationService = unifiedNotificationService;
@@ -160,15 +172,39 @@ public class KdsCustomerPickupNoticeService {
 
     private void sendWechatPickupSubscribeMessage(Order order, String pickupCode) {
         String effectiveTemplateId = pickupNoticeTemplateId;
+        SubscribeSceneTemplate selected = null;
         if (subscribeQuotaService != null) {
-            com.lanf.entity.SubscribeSceneTemplate t = subscribeQuotaService.getActiveTemplateByScene("ORDER_PICKUP");
-            if (t != null && StringUtils.hasText(t.getTemplate_id())) {
-                effectiveTemplateId = t.getTemplate_id().trim();
+            selected = subscribeQuotaService.getAvailableTemplateForUser(order.getOpenid(), "ORDER_PICKUP");
+            if (selected != null) {
+                effectiveTemplateId = selected.getTemplate_id();
             }
         }
 
         if (!StringUtils.hasText(effectiveTemplateId) || restTemplate == null) {
             return;
+        }
+        Map<String, Object> data;
+        if (selected != null) {
+            // 不重新选主模板，也不能把所选模板的缺失映射替换成另一套历史字段。
+            Map<String, Object> variables = new LinkedHashMap<>();
+            Shop shop = shopService != null && order.getShop_id() != null ? shopService.getById(order.getShop_id()) : null;
+            variables.put("shop_name", shop != null ? shop.getName() : null);
+            variables.put("order_no", order.getOrder_no());
+            variables.put("pickup_code", pickupCode);
+            variables.put("complete_time", ZonedDateTime.now(PICKUP_ZONE).format(COMPLETE_TIME_FORMAT));
+            if (!StringUtils.hasText(selected.getParam_mapping_json())) return;
+            data = subscribeQuotaService.renderTemplateDataByMapping(selected.getParam_mapping_json(), variables);
+            if (!completeTemplateData(selected.getParam_mapping_json(), data)) {
+                log.warn("[kds-notice] 所选取餐模板映射无效或必填值为空，跳过微信发送 templateId={}", effectiveTemplateId);
+                return;
+            }
+        } else {
+            // 仅在未选到数据库模板时，保留显式配置的历史模板兼容路径。
+            data = new LinkedHashMap<>();
+            data.put("character_string1", Collections.singletonMap("value", slice(pickupCode, 32)));
+            data.put("phrase2", Collections.singletonMap("value", "已出餐"));
+            data.put("thing3", Collections.singletonMap("value", slice("餐品已全部制作完成，请前往取餐", 20)));
+            data.put("thing4", Collections.singletonMap("value", slice(StringUtils.hasText(order.getTable_number()) ? "桌号: " + order.getTable_number() : "到店凭取餐号取餐", 20)));
         }
         String accessToken = getAccessToken();
         if (!StringUtils.hasText(accessToken)) {
@@ -182,12 +218,6 @@ public class KdsCustomerPickupNoticeService {
         requestBody.put("touser", order.getOpenid());
         requestBody.put("template_id", effectiveTemplateId);
         requestBody.put("page", "packageOther/order-details/details?order_no=" + order.getOrder_no());
-
-        Map<String, Object> data = new LinkedHashMap<>();
-        data.put("character_string1", Collections.singletonMap("value", slice(pickupCode, 32)));
-        data.put("phrase2", Collections.singletonMap("value", "已出餐"));
-        data.put("thing3", Collections.singletonMap("value", slice("餐品已全部制作完成，请前往取餐", 20)));
-        data.put("thing4", Collections.singletonMap("value", slice(StringUtils.hasText(order.getTable_number()) ? "桌号: " + order.getTable_number() : "到店凭取餐号取餐", 20)));
 
         requestBody.put("data", data);
         requestBody.put("miniprogram_state", "formal");
@@ -227,6 +257,25 @@ public class KdsCustomerPickupNoticeService {
                         "pickupCode=" + pickupCode + ", table=" + order.getTable_number()
                 );
             }
+        }
+    }
+
+    private boolean completeTemplateData(String mapping, Map<String, Object> data) {
+        if (data == null || data.isEmpty()) return false;
+        try {
+            JsonNode expected = MAPPING_JSON.readTree(mapping);
+            if (expected == null || !expected.isObject() || expected.size() != data.size()) return false;
+            java.util.Iterator<String> keys = expected.fieldNames();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                Object field = data.get(key);
+                if (!StringUtils.hasText(key) || !(field instanceof Map)) return false;
+                Object value = ((Map<?, ?>) field).get("value");
+                if (value == null || !StringUtils.hasText(value.toString())) return false;
+            }
+            return true;
+        } catch (Exception ex) {
+            return false;
         }
     }
 

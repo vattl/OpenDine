@@ -1,6 +1,6 @@
-import 'package:admin_panel_flutter/src/features/mobile/data/auth_state.dart';
-import 'package:admin_panel_flutter/src/features/mobile/presentation/login_page.dart';
-import 'package:admin_panel_flutter/src/features/auth/domain/auth_models.dart';
+import 'package:pos_app/src/features/mobile/data/auth_state.dart';
+import 'package:pos_app/src/features/mobile/presentation/login_page.dart';
+import 'package:pos_app/src/features/auth/domain/auth_models.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';

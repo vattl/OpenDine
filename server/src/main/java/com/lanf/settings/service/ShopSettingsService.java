@@ -68,10 +68,25 @@ public class ShopSettingsService {
         return buildEffectiveSetting(shopId, MODULE_STORE);
     }
 
+    /** 独立 SaaS 租户门店不继承全库共享的 t_hq_settings，避免原总店全局配置泄漏给新租户 */
+    private boolean isStandaloneSaasStore(int shopId) {
+        if (jdbcTemplate == null || shopId <= 0) {
+            return false;
+        }
+        try {
+            Integer cnt = jdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM v2_saas_store WHERE legacy_shop_id = ? AND status <> 'DELETED'",
+                    Integer.class, shopId);
+            return cnt != null && cnt > 0;
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
     /** 模块生效配置通用形态：meta（source/version/updatedAt/updatedBy）+ 合并后的配置节 */
     public Map<String, Object> buildEffectiveSetting(int shopId, String module) {
         ShopSettingsOverride override = findOverride(shopId, module);
-        HqSettings hq = findHq(module);
+        HqSettings hq = isStandaloneSaasStore(shopId) ? null : findHq(module);
 
         String source = override != null ? SOURCE_SHOP : (hq != null ? SOURCE_HQ : SOURCE_SYSTEM);
         int version = override != null && override.getVersion() != null ? override.getVersion()
@@ -109,7 +124,7 @@ public class ShopSettingsService {
         if (override != null && override.getVersion() != null) {
             return override.getVersion();
         }
-        HqSettings hq = findHq(module);
+        HqSettings hq = isStandaloneSaasStore(shopId) ? null : findHq(module);
         return hq != null && hq.getVersion() != null ? hq.getVersion() : 0;
     }
 
@@ -118,7 +133,7 @@ public class ShopSettingsService {
         if (override != null) {
             return SOURCE_SHOP;
         }
-        return findHq(module) != null ? SOURCE_HQ : SOURCE_SYSTEM;
+        return (!isStandaloneSaasStore(shopId) && findHq(module) != null) ? SOURCE_HQ : SOURCE_SYSTEM;
     }
 
     // ---------------- 保存门店覆盖 ----------------

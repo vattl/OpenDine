@@ -278,49 +278,49 @@ const cashierOrderUnCheckoutEndpoint = AdminEndpoint(
 
 const cashierShiftCurrentEndpoint = AdminEndpoint(
   method: 'GET',
-  path: '/cashier/shift/current',
+  path: '/admin/shift/current',
   permissionCode: 'cashier:operate',
 );
 
 const cashierShiftStartEndpoint = AdminEndpoint(
   method: 'POST',
-  path: '/cashier/shift/start',
+  path: '/admin/shift/start',
   permissionCode: 'cashier:operate',
 );
 
 const cashierShiftHandoverEndpoint = AdminEndpoint(
   method: 'POST',
-  path: '/cashier/shift/handover',
+  path: '/admin/shift/handover',
   permissionCode: 'cashier:operate',
 );
 
 const cashierShiftCashMovementEndpoint = AdminEndpoint(
   method: 'POST',
-  path: '/cashier/shift/cash-movement',
+  path: '/admin/shift/cash-movement',
   permissionCode: 'cashier:operate',
 );
 
 AdminEndpoint cashierShiftReportEndpoint(int sessionId) => AdminEndpoint(
   method: 'GET',
-  path: '/cashier/shift/report/$sessionId',
+  path: '/admin/shift/report/$sessionId',
   permissionCode: 'cashier:operate',
 );
 
 const cashierShiftWorkbenchEndpoint = AdminEndpoint(
   method: 'GET',
-  path: '/cashier/shift/workbench',
+  path: '/admin/shift/workbench',
   permissionCode: 'cashier:operate',
 );
 
 const cashierShiftReportsEndpoint = AdminEndpoint(
   method: 'GET',
-  path: '/cashier/shift/reports',
+  path: '/admin/shift/reports',
   permissionCode: 'cashier:operate',
 );
 
 AdminEndpoint cashierShiftCashEventsEndpoint(int sessionId) => AdminEndpoint(
   method: 'GET',
-  path: '/cashier/shift/$sessionId/cash-events',
+  path: '/admin/shift/$sessionId/cash-events',
   permissionCode: 'cashier:operate',
 );
 
@@ -533,6 +533,12 @@ const cashierCheckoutEndpoint = AdminEndpoint(
   method: 'POST',
   path: '/cashier/order/checkout',
   permissionCode: 'cashier:operate',
+);
+
+const cashierOrderSyncWechatEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/cashier/order/sync-wechat',
+  permissionCode: 'cashier:operate|order:operate',
 );
 
 const publicPaymentCapabilitiesEndpoint = AdminEndpoint(
@@ -756,6 +762,42 @@ const orderRefundEndpoint = AdminEndpoint(
   path: '/admin/order/refund',
   permissionCode: 'order:operate',
 );
+
+/// 预检候选测试订单与财务影响 (WI-093)
+const adminTestDataPreviewEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/test-data/preview',
+  permissionCode: 'order:operate|cashier:operate|admin:manage',
+);
+
+/// 批量一键隔离测试订单 (WI-093)
+const adminTestDataIsolateEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/test-data/isolate',
+  permissionCode: 'order:testdata:manage|order:operate|admin:manage',
+);
+
+/// 批量恢复测试订单 (WI-093)
+const adminTestDataRestoreEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/test-data/restore',
+  permissionCode: 'order:testdata:manage|order:operate|admin:manage',
+);
+
+/// 单笔订单测试标记切换 (WI-093 / WI-094)
+const adminTestDataMarkSingleEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/test-data/mark-single',
+  permissionCode: 'order:operate|cashier:operate',
+);
+
+/// 查询测试数据隔离审计日志 (WI-093)
+const adminTestDataLogsEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/test-data/logs',
+  permissionCode: 'order:view|cashier:operate|admin:manage',
+);
+
 
 const orderReassignOpenidByPhoneEndpoint = AdminEndpoint(
   method: 'POST',
@@ -1052,6 +1094,12 @@ const unitAddEndpoint = AdminEndpoint(
   permissionCode: 'dish:manage',
 );
 
+const unitDeleteEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/unit/delete',
+  permissionCode: 'dish:manage',
+);
+
 const comboByDishEndpoint = AdminEndpoint(
   method: 'GET',
   path: '/admin/combo/getByDishId',
@@ -1173,13 +1221,13 @@ const announcementDeleteEndpoint = AdminEndpoint(
 const dailyContextEndpoint = AdminEndpoint(
   method: 'GET',
   path: '/admin/daily/context',
-  permissionCode: 'daily:settle',
+  permissionCode: 'daily:settle|daily:view|report:view',
 );
 
 const dailySummaryEndpoint = AdminEndpoint(
   method: 'GET',
   path: '/admin/daily/summary',
-  permissionCode: 'daily:settle',
+  permissionCode: 'daily:settle|daily:view|report:view',
 );
 
 const dailySettleEndpoint = AdminEndpoint(
@@ -1203,13 +1251,13 @@ const dailyVoidStaleTakeoutEndpoint = AdminEndpoint(
 const dailyZReportEndpoint = AdminEndpoint(
   method: 'GET',
   path: '/admin/daily/z-report',
-  permissionCode: 'daily:settle',
+  permissionCode: 'daily:settle|daily:view|report:view',
 );
 
 const dailyZReportsEndpoint = AdminEndpoint(
   method: 'GET',
   path: '/admin/daily/z-reports',
-  permissionCode: 'daily:settle',
+  permissionCode: 'daily:settle|daily:view|report:view',
 );
 
 const dailyReopenEndpoint = AdminEndpoint(
@@ -1367,6 +1415,24 @@ const materialSaveEndpoint = AdminEndpoint(
   permissionCode: 'material:manage',
 );
 
+const materialDeleteEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/material/delete',
+  permissionCode: 'material:manage',
+);
+
+const materialLedgerEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/material/ledger',
+  permissionCode: 'material:manage',
+);
+
+const materialStocktakeEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/material/stocktake',
+  permissionCode: 'material:manage',
+);
+
 const materialInboundEndpoint = AdminEndpoint(
   method: 'POST',
   path: '/admin/material/inbound',
@@ -1419,6 +1485,30 @@ const stockPrepPlanGenerateEndpoint = AdminEndpoint(
   method: 'POST',
   path: '/admin/stock-prep/plan/generate',
   permissionCode: 'material:manage',
+);
+
+const stockPrepPlanUpdateEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/stock-prep/plan/update',
+  permissionCode: 'material:manage',
+);
+
+const stockPrepPlanBatchStatusEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/stock-prep/plan/batchStatus',
+  permissionCode: 'material:manage',
+);
+
+const reportStockPrepForecastEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/report/stockPrepForecast',
+  permissionCode: 'report:view',
+);
+
+const reportStockPrepForecastLatestEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/report/stockPrepForecast/latest',
+  permissionCode: 'report:view',
 );
 
 const settingsBusinessEndpoint = AdminEndpoint(
@@ -1792,6 +1882,20 @@ AdminEndpoint settingsAccessPolicyDeleteEndpoint(int id) => AdminEndpoint(
 const settingsAccessPolicyAssignEndpoint = AdminEndpoint(
   method: 'POST',
   path: '/admin/access/policies/assign',
+  permissionCode: 'access:manage',
+);
+
+/// 查询敏感功能二次授权与时效窗口配置 (WI-157)：GET /admin/access/sensitive-approval-config。
+const settingsSensitiveApprovalConfigGetEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/access/sensitive-approval-config',
+  permissionCode: 'access:view',
+);
+
+/// 保存敏感功能二次授权与时效窗口配置 (WI-157)：PUT /admin/access/sensitive-approval-config。
+const settingsSensitiveApprovalConfigSaveEndpoint = AdminEndpoint(
+  method: 'PUT',
+  path: '/admin/access/sensitive-approval-config',
   permissionCode: 'access:manage',
 );
 
@@ -2195,6 +2299,61 @@ const marketingInviteRewardSaveEndpoint = AdminEndpoint(
   permissionCode: 'order:config',
 );
 
+/// 小程序会员充值预设档位与充送规则（minYuan/maxYuan/customEnabled/tiers）。
+const rechargeTiersEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/config/recharge-tiers',
+  permissionCode: 'order:config',
+);
+
+const rechargeTiersSaveEndpoint = AdminEndpoint(
+  method: 'PUT',
+  path: '/admin/config/recharge-tiers',
+  permissionCode: 'order:config',
+);
+
+/// 租户级微信小程序配置查询（含开通引导进度与脱敏凭据）。
+const adminMiniProgramConfigGetEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/miniprogram/config',
+  permissionCode: 'shop:manage',
+);
+
+/// 租户级微信小程序配置保存（AppSecret 后端 AES-256-GCM 加密存储）。
+const adminMiniProgramConfigSaveEndpoint = AdminEndpoint(
+  method: 'PUT',
+  path: '/admin/miniprogram/config',
+  permissionCode: 'shop:manage',
+);
+
+/// 实时校验租户微信小程序 AppID/AppSecret 与微信接口连通性。
+const adminMiniProgramVerifyEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/miniprogram/verify',
+  permissionCode: 'shop:manage',
+);
+
+/// 快捷启停当前租户微信小程序服务。
+const adminMiniProgramStatusToggleEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/miniprogram/status',
+  permissionCode: 'shop:manage',
+);
+
+/// 一键同步自动识别到的 SaaS 租户小程序配置。
+const adminMiniProgramAdoptDetectedEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/miniprogram/adopt-detected',
+  permissionCode: 'shop:manage',
+);
+
+/// 统一保存门店级小程序点餐与线上/全渠道支付开关。
+const adminMiniProgramOperationsSaveEndpoint = AdminEndpoint(
+  method: 'PUT',
+  path: '/admin/miniprogram/operations',
+  permissionCode: 'shop:manage',
+);
+
 /// 邀请海报配置（backgroundPath + qr{x,y,size}）。
 const marketingInvitePosterEndpoint = AdminEndpoint(
   method: 'GET',
@@ -2449,6 +2608,30 @@ const memberStatsEndpoint = AdminEndpoint(
   path: '/admin/member/stats',
   permissionCode: 'user:view',
 );
+/// WI-092: 查询重复会员账号列表（v1.2.302）
+const memberDuplicatesEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/member/duplicates',
+  permissionCode: 'member:view|member:operate',
+  attachShopHeader: false,
+);
+
+/// WI-092: 单组会员主次账号合并（v1.2.302）
+const memberMergeEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/member/merge',
+  permissionCode: 'member:operate',
+  attachShopHeader: false,
+);
+
+/// WI-092: 一键批量治理合并所有重复会员（v1.2.302）
+const memberMergeAllDuplicatesEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/member/merge-all-duplicates',
+  permissionCode: 'member:operate',
+  attachShopHeader: false,
+);
+
 
 const reportDailyEndpoint = AdminEndpoint(
   method: 'GET',
@@ -2651,4 +2834,535 @@ const adminSubscribeLogsGetEndpoint = AdminEndpoint(
   method: 'GET',
   path: '/admin/subscribe/logs',
   permissionCode: 'settings:view|order:view',
+);
+
+
+// ============================================================================
+// V2.1 运营后台正式版商业化接口契约 (WI-139)
+// ============================================================================
+
+const commercialOverviewEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/analytics/commercial/overview',
+  permissionCode: 'statistics:view',
+);
+
+const commercialCouponAttributionEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/analytics/commercial/coupon-attribution',
+  permissionCode: 'coupon:manage',
+);
+
+const takeoutPlatformsListEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/takeout/platforms',
+  permissionCode: 'order:config',
+);
+
+const takeoutPlatformsCreateEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/takeout/platforms',
+  permissionCode: 'order:config',
+);
+
+const takeoutPlatformsToggleEndpoint = AdminEndpoint(
+  method: 'PUT',
+  path: '/admin/takeout/platforms/{id}/toggle',
+  permissionCode: 'order:config',
+);
+
+const takeoutPlatformsDeleteEndpoint = AdminEndpoint(
+  method: 'DELETE',
+  path: '/admin/takeout/platforms/{id}',
+  permissionCode: 'order:config',
+);
+
+const adminSaasSuperTenantsEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/saas/super/tenants',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperRegisterEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/saas/super/tenants/register',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperRechargeEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/saas/super/tenants/{tenantId}/recharge',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperPlanEndpoint = AdminEndpoint(
+  method: 'PUT',
+  path: '/admin/saas/super/tenants/{tenantId}/plan',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperStatusEndpoint = AdminEndpoint(
+  method: 'PUT',
+  path: '/admin/saas/super/tenants/{tenantId}/status',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperDeleteEndpoint = AdminEndpoint(
+  method: 'DELETE',
+  path: '/admin/saas/super/tenants/{tenantId}',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperPlansEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/saas/super/plans',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperApplicationsEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/saas/super/applications',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperApproveApplicationEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/saas/super/applications/{applicationId}/approve',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperRejectApplicationEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/saas/super/applications/{applicationId}/reject',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperAiConfigEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/saas/super/ai/config',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperUpdateAiConfigEndpoint = AdminEndpoint(
+  method: 'PUT',
+  path: '/admin/saas/super/ai/config',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperTestAiConfigEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/saas/super/ai/config/test',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperActivateStoreAiEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/saas/super/ai/stores/{storeId}/activate',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperRefreshAiHealthEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/saas/super/ai/health-refresh',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperAiConsoleOverviewEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/saas/super/ai/console/overview',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperAiSkillsEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/saas/super/ai/skills',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperAiSkillDetailEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/saas/super/ai/skills/{skillId}',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperAiSkillSaveEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/saas/super/ai/skills',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperAiSkillUploadEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/saas/super/ai/skills/upload',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperAiSkillToggleEndpoint = AdminEndpoint(
+  method: 'PUT',
+  path: '/admin/saas/super/ai/skills/{skillId}/enabled',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperAiSkillDeleteEndpoint = AdminEndpoint(
+  method: 'DELETE',
+  path: '/admin/saas/super/ai/skills/{skillId}',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperAiSkillRouteTestEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/saas/super/ai/skills/route-test',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperAiCapabilitiesEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/saas/super/ai/capabilities',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperAiCapabilityToggleEndpoint = AdminEndpoint(
+  method: 'PUT',
+  path: '/admin/saas/super/ai/capabilities/{actionId}/enabled',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperAiMcpServersEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/saas/super/ai/mcp-servers',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperAiMcpServerSaveEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/saas/super/ai/mcp-servers',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperAiMcpServerToggleEndpoint = AdminEndpoint(
+  method: 'PUT',
+  path: '/admin/saas/super/ai/mcp-servers/{id}/enabled',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperAiMcpServerDeleteEndpoint = AdminEndpoint(
+  method: 'DELETE',
+  path: '/admin/saas/super/ai/mcp-servers/{id}',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperAiMcpServerProbeEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/saas/super/ai/mcp-servers/{id}/probe',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperBillingOrdersEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/saas/super/billing/orders',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminSaasSuperConfirmOrderPaidEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/saas/super/billing/orders/{orderNo}/confirm-paid',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const onboardingCaptchaEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/onboarding/captcha',
+  permissionCode: 'public',
+  attachShopHeader: false,
+);
+
+const onboardingRegisterEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/onboarding/register',
+  permissionCode: 'public',
+  attachShopHeader: false,
+);
+
+const onboardingApplyEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/onboarding/apply',
+  permissionCode: 'public',
+  attachShopHeader: false,
+);
+
+// 动态权限策略与 RBAC (后端既有 API)
+const adminAccessPoliciesListEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/access/policies',
+  permissionCode: 'access:view|access:manage',
+);
+
+const adminAccessPoliciesCreateEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/access/policies',
+  permissionCode: 'access:manage',
+);
+
+const adminAccessPoliciesUpdateEndpoint = AdminEndpoint(
+  method: 'PUT',
+  path: '/admin/access/policies/{id}',
+  permissionCode: 'access:manage',
+);
+
+const adminAccessPoliciesDeleteEndpoint = AdminEndpoint(
+  method: 'DELETE',
+  path: '/admin/access/policies/{id}',
+  permissionCode: 'access:manage',
+);
+
+const adminAccessPoliciesAssignEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/access/policies/assign',
+  permissionCode: 'access:manage',
+);
+
+const adminAccessEvaluateEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/access/evaluate',
+  permissionCode: 'access:view|access:manage',
+);
+
+const adminAccessEmployeesListEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/access/employees',
+  permissionCode: 'access:view|admin:manage',
+);
+
+const adminAccessRolesListEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/access/roles',
+  permissionCode: 'access:view|admin:manage',
+  attachShopHeader: false,
+);
+
+const adminAccessRoleUpdateEndpoint = AdminEndpoint(
+  method: 'PUT',
+  path: '/admin/access/roles/{id}',
+  permissionCode: 'access:manage|admin:manage',
+  attachShopHeader: false,
+  preserveEmptyCollections: true,
+);
+
+const adminRbacRolesListEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/rbac/roles',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+const adminRbacPermissionsListEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/rbac/permissions',
+  permissionCode: 'admin:manage',
+  attachShopHeader: false,
+);
+
+// 财务对账 / 路由 / 电子发票 / 商业库存 / 打印 / 首单活动 / 测试数据隔离 (后端既有 API)
+const adminReconciliationOverviewEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/reconciliation/overview',
+  permissionCode: 'daily:settle|report:view',
+);
+
+const adminReconciliationCasesEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/reconciliation/cases',
+  permissionCode: 'daily:settle|report:view',
+);
+
+const adminPaymentRoutingRulesListEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/payment/routing-rules',
+  permissionCode: 'payment:config:read',
+);
+
+const adminPaymentChannelTestEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/payment/channels/{channel}/test',
+  permissionCode: 'payment:view|payment:manage',
+);
+
+const adminOrderInvoiceListEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/order/invoice/list',
+  permissionCode: 'order:view|order:invoice:view',
+);
+
+const adminOrderInvoiceIssueEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/order/invoice/issue',
+  permissionCode: 'order:operate|order:invoice:operate',
+);
+
+const adminOrderInvoiceRejectEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/order/invoice/reject',
+  permissionCode: 'order:operate|order:invoice:operate',
+);
+
+const adminInventoryBomsListEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/inventory/boms',
+  permissionCode: 'inventory:view|inventory:manage',
+);
+
+const adminInventoryBomsCreateEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/inventory/boms',
+  permissionCode: 'inventory:manage',
+);
+
+const adminInventoryPurchasesListEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/inventory/purchases',
+  permissionCode: 'inventory:view|inventory:manage',
+);
+
+const adminInventoryPurchasesCreateEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/inventory/purchases',
+  permissionCode: 'inventory:manage',
+);
+
+const adminInventoryTransfersListEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/inventory/transfers',
+  permissionCode: 'inventory:view|inventory:manage',
+);
+
+const adminInventoryBatchesListEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/inventory/batches',
+  permissionCode: 'inventory:view|inventory:manage',
+);
+
+const adminInventoryWarehousesListEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/inventory/warehouses',
+  permissionCode: 'inventory:view|inventory:manage',
+);
+
+const adminInventorySuppliersListEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/inventory/suppliers',
+  permissionCode: 'inventory:view|inventory:manage',
+);
+
+const adminPrintingDevicesListEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/printing/devices',
+  permissionCode: 'printing:view|printing:manage',
+);
+
+const adminPrintingTemplatesListEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/printing/templates',
+  permissionCode: 'printing:view|printing:manage',
+);
+
+const adminPrintingJobsListEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/printing/jobs',
+  permissionCode: 'printing:view|printing:manage',
+);
+
+const adminMarketingFirstOrderListEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/marketing/first-order/campaigns',
+  permissionCode: 'marketing:firstorder:view|marketing:firstorder:manage',
+);
+
+const adminNotificationsDeliveriesEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/notifications/deliveries',
+  permissionCode: 'notifications:view',
+);
+
+const adminNotificationsRulesEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/notifications/rules',
+  permissionCode: 'notifications:view|notifications:manage',
+);
+
+const adminMemberListV21Endpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/member/list',
+  permissionCode: 'user:view',
+);
+
+const adminMemberRechargeListV21Endpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/member/recharge/list',
+  permissionCode: 'user:view',
+);
+
+// ============================================================================
+// WI-144: 管理端 4 维经营概况报表、配送运力凭据编辑、发票卡包重推、只读历史日结与对账批次
+// ============================================================================
+
+const adminReportOverviewEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/report/overview',
+  permissionCode: 'report:view',
+);
+
+const adminTakeoutCourierPlatformUpdateEndpoint = AdminEndpoint(
+  method: 'PUT',
+  path: '/admin/takeout/platforms/{id}',
+  permissionCode: 'order:config',
+);
+
+const adminOrderInvoiceInsertCardEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/order/invoice/insert-card',
+  permissionCode: 'order:operate|order:invoice:operate',
+);
+
+const adminDailyZReportsEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/daily/z-reports',
+  permissionCode: 'daily:settle|daily:view|report:view',
+);
+
+const adminReconciliationBatchesEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/reconciliation/batches',
+  permissionCode: 'daily:settle|report:view',
 );

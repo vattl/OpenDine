@@ -1,4 +1,6 @@
+import 'member_merge_dialog.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/admin_api_client.dart';
@@ -105,12 +107,113 @@ class _CashierMemberPageState extends State<CashierMemberPage>
   bool _logLoaded = false;
   String? _logError;
   int _logRequestSeq = 0;
+  List<DuplicateMemberGroup> _duplicates = [];
+  int _governanceGeneration = 0;
+  final _governanceChanges = ValueNotifier<int>(0);
+  bool _duplicatesLoading = false;
+  bool _governanceDenied = false;
+  bool _governanceDialogOpen = false;
+  // The in-flight lease follows the request, including forced dialog closure.
+  bool _governanceMergeInFlight = false;
+  String? _duplicatesError;
+  Set<String> _permissionSnapshot = {};
+
+  // The server currently grants HQ only to super_admin, including its existing
+  // effective-permission exemption. No client permission string promotes a shop.
+  bool get _canGovern => widget.isSuperAdmin && !_governanceDenied;
+
+  bool _isGovernanceDenial(Object error) => error is ApiException &&
+      ([401, 403, 4003].contains(error.code) || [401, 403].contains(error.statusCode));
+
+  void _denyGovernance() {
+    if (!mounted) return;
+    setState(() {
+      _governanceGeneration++;
+      _duplicates = [];
+      _duplicatesLoading = false;
+      _duplicatesError = null;
+      _governanceDenied = true;
+    });
+    _governanceChanges.value++;
+  }
+
+  @override
+  void didUpdateWidget(covariant CashierMemberPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.repository != widget.repository || oldWidget.currentAccount != widget.currentAccount ||
+        oldWidget.isSuperAdmin != widget.isSuperAdmin || !setEquals(_permissionSnapshot, widget.permissions)) {
+      _permissionSnapshot = Set.of(widget.permissions);
+      _governanceGeneration++;
+      _duplicates = [];
+      _duplicatesError = null;
+      _duplicatesLoading = false;
+      _governanceDenied = false;
+      _governanceChanges.value++;
+      if (_canGovern) _loadDuplicates();
+    }
+  }
+
+  Future<void> _loadDuplicates({bool supersede = false}) async {
+    if (!_canGovern || (_duplicatesLoading && !supersede)) return;
+    final generation = ++_governanceGeneration;
+    final repository = widget.repository;
+    setState(() { _duplicatesLoading = true; _duplicatesError = null; _duplicates = []; });
+    try {
+      final list = await repository.loadDuplicates();
+      if (!mounted || generation != _governanceGeneration || !_canGovern || repository != widget.repository) return;
+      setState(() { _duplicates = list; _duplicatesLoading = false; });
+    } catch (error) {
+      if (!mounted || generation != _governanceGeneration || !_canGovern) return;
+      if (_isGovernanceDenial(error)) { _denyGovernance(); return; }
+      final detail = error is ApiException
+          ? error.message.trim()
+          : error is FormatException
+          ? error.message.trim()
+          : '';
+      final msg = detail.isEmpty
+          ? '暂时无法获取重复账号，请稍后重试。'
+          : '暂时无法获取重复账号，请稍后重试（$detail）。';
+      setState(() { _duplicates = []; _duplicatesLoading = false; _duplicatesError = msg; });
+    }
+  }
+
+  bool _isCurrentGovernance(int generation) =>
+      mounted && _canGovern && generation == _governanceGeneration;
+
+  // The page owns request completion even after its dialog has been removed.
+  void _governanceSubmissionChanged(bool pending) {
+    if (!mounted) return;
+    setState(() => _governanceMergeInFlight = pending);
+    if (!pending && _canGovern) {
+      _loadDuplicates(supersede: true);
+      _loadList();
+      _loadStats();
+    }
+  }
+
+  Future<void> _openGovernanceDialog() async {
+    if (!_canGovern || _duplicates.isEmpty || _duplicatesLoading || _governanceDialogOpen || _governanceMergeInFlight) return;
+    final generation = _governanceGeneration;
+    final group = _duplicates.first;
+    final repository = widget.repository;
+    _governanceDialogOpen = true;
+    try {
+      await showDialog<bool>(context: context, builder: (context) => MemberMergeDialog(
+        group: group, repository: repository,
+        authorizationChanges: _governanceChanges,
+        isAuthorized: () => _isCurrentGovernance(generation),
+        onDenied: _denyGovernance,
+        onSubmissionChanged: _governanceSubmissionChanged,
+      ));
+    } finally { _governanceDialogOpen = false; }
+  }
 
   @override
   void initState() {
     super.initState();
     _loadList();
     _loadStats();
+    _loadDuplicates();
   }
 
   @override
@@ -150,6 +253,11 @@ class _CashierMemberPageState extends State<CashierMemberPage>
 
   @override
   void dispose() {
+    _governanceGeneration++;
+    // The dialog owns a separate Navigator route; notify it before disposing
+    // the page signal so sensitive content closes even if Navigator survives.
+    _governanceChanges.value++;
+    _governanceChanges.dispose();
     _queryController.dispose();
     _logPhoneController.dispose();
     super.dispose();
@@ -586,12 +694,30 @@ class _CashierMemberPageState extends State<CashierMemberPage>
   Future<void> _recharge() async {
     final profile = _profile;
     if (profile == null) return;
+    String? approvalToken;
+    if (!widget.canRecharge && widget.approvalRepository != null) {
+      final grant = await showCashierApprovalDialog(
+        context,
+        repository: widget.approvalRepository!,
+        currentAccount: widget.currentAccount,
+        request: CashierApprovalRequest(
+          title: '会员充值权限审批',
+          permission: 'user:points',
+          permissionLabel: '为会员 ${profile.member.name} 办理储值充值',
+          bizType: 'member_recharge',
+          bizId: maskedPhone(profile.member.phone),
+        ),
+      );
+      if (grant == null || !mounted) return;
+      approvalToken = grant.approvalToken;
+    }
     final success = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (context) => _RechargeDialog(
         repository: widget.repository,
         member: profile.member,
+        approvalToken: approvalToken,
       ),
     );
     if (success == true) {
@@ -647,7 +773,7 @@ class _CashierMemberPageState extends State<CashierMemberPage>
     final y = d.year.toString().padLeft(4, '0');
     final m = d.month.toString().padLeft(2, '0');
     final day = d.day.toString().padLeft(2, '0');
-    return '$y-$m-$day 00:00:00';
+    return '$y-$m-$day';
   }
 
   String? _formatLogEnd(DateTime? d) {
@@ -655,7 +781,7 @@ class _CashierMemberPageState extends State<CashierMemberPage>
     final y = d.year.toString().padLeft(4, '0');
     final m = d.month.toString().padLeft(2, '0');
     final day = d.day.toString().padLeft(2, '0');
-    return '$y-$m-$day 23:59:59';
+    return '$y-$m-$day';
   }
 
   Future<void> _loadRechargeLogs({bool silent = false}) async {
@@ -737,6 +863,42 @@ class _CashierMemberPageState extends State<CashierMemberPage>
 
   // ---------- 图1 会员主界面 (UI061 左右双栏极简工业风) ----------
 
+
+  Widget _buildDuplicateWarningBanner() {
+    final colors = context.cashier;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final warning = dark ? const Color(0xfffcd34d) : const Color(0xff92400e);
+    final warningBackground = dark ? const Color(0xff302510) : const Color(0xfffffbeb);
+    final failed = _governanceDenied || _duplicatesError != null;
+    final empty = !_duplicatesLoading && !failed && _duplicates.isEmpty;
+    final foreground = failed ? colors.danger : empty ? colors.inkMuted : warning;
+    final message = _governanceDenied ? '当前账号无会员治理权限，请联系总部管理员。'
+        : _duplicatesError ?? (_duplicatesLoading ? '正在查询重复账号…'
+        : empty ? '总部会员治理：当前未发现重复手机号账号。' : '发现 ${_duplicates.length} 组重复手机号账号，请核对后处理。');
+    return Container(
+      key: const Key('member-governance-status'),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(color: failed ? colors.dangerBackground : empty ? colors.surface : warningBackground,
+        borderRadius: BorderRadius.circular(8), border: Border.all(color: empty ? colors.border : failed ? foreground : const Color(0xffd6aa54))),
+      child: LayoutBuilder(builder: (context, constraints) {
+        final text = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (!empty) Text(_governanceDenied ? '会员治理权限已失效' : failed ? '会员治理加载失败' : '重复账号治理 · 总部',
+            style: TextStyle(fontSize: 15, height: 1.5, fontWeight: FontWeight.w600, color: foreground)),
+          Text(message, style: TextStyle(fontSize: 13, height: 1.5, color: foreground)),
+        ]);
+        final action = _canGovern && !_duplicatesLoading && !empty
+            ? OutlinedButton(onPressed: _governanceMergeInFlight ? null : failed ? _loadDuplicates : _openGovernanceDialog,
+              style: OutlinedButton.styleFrom(foregroundColor: foreground, minimumSize: const Size(0,44),
+                side: BorderSide(color:foreground), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                padding: const EdgeInsets.symmetric(horizontal:16,vertical:9)),
+              child: Text(failed ? '重新加载' : '处理重复账号')) : null;
+        if (constraints.maxWidth < 650) return Column(crossAxisAlignment: CrossAxisAlignment.start,
+          children:[text, if(action!=null) ...[const SizedBox(height:12),action]]);
+        return Row(children:[Expanded(child:text),if(action!=null) ...[const SizedBox(width:16),action]]);
+      }),
+    );
+  }
+
   Widget _listView() {
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -748,6 +910,10 @@ class _CashierMemberPageState extends State<CashierMemberPage>
             children: [
               _statsRow(constraints.maxWidth),
               const SizedBox(height: 10),
+              if (widget.isSuperAdmin) ...[
+                _buildDuplicateWarningBanner(),
+                const SizedBox(height: 10),
+              ],
               Expanded(
                 child: isTwoColumn
                     ? Row(
@@ -1799,6 +1965,8 @@ class _CashierMemberPageState extends State<CashierMemberPage>
   }
 
   Widget _logRow(RechargeLogRow row, int index) {
+    final isDeduct = row.isDeduct;
+    final dangerColor = context.cashier.danger;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       color: index.isEven ? context.cashier.row : Colors.transparent,
@@ -1806,9 +1974,24 @@ class _CashierMemberPageState extends State<CashierMemberPage>
         children: [
           Expanded(
             flex: _logHeaderFlex[0],
-            child: Text(
-              row.payTime,
-              style: const TextStyle(fontSize: 14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  row.payTime,
+                  style: const TextStyle(fontSize: 14),
+                ),
+                if (row.remark.isNotEmpty)
+                  Text(
+                    row.remark,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: isDeduct ? dangerColor : context.cashier.inkMuted,
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+              ],
             ),
           ),
           Expanded(
@@ -1828,7 +2011,15 @@ class _CashierMemberPageState extends State<CashierMemberPage>
           ),
           Expanded(
             flex: _logHeaderFlex[3],
-            child: Text(_money(row.rechargeAmount), style: const TextStyle(fontSize: 14)),
+            child: Text(
+              isDeduct
+                  ? '-${_money(row.rechargeAmount.abs())}'
+                  : _money(row.rechargeAmount),
+              style: TextStyle(
+                fontSize: 14,
+                color: isDeduct ? dangerColor : null,
+              ),
+            ),
           ),
           Expanded(
             flex: _logHeaderFlex[4],
@@ -1837,28 +2028,54 @@ class _CashierMemberPageState extends State<CashierMemberPage>
           Expanded(
             flex: _logHeaderFlex[5],
             child: Text(
-              _money(row.totalAmount),
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+              isDeduct
+                  ? '-${_money(row.totalAmount.abs())}'
+                  : _money(row.totalAmount),
+              style: TextStyle(
+                fontSize: 14,
+                fontWeight: FontWeight.w700,
+                color: isDeduct ? dangerColor : null,
+              ),
             ),
           ),
           Expanded(
             flex: _logHeaderFlex[6],
-            child: Text(_channelLabel(row.channel), style: const TextStyle(fontSize: 14)),
+            child: Text(
+              isDeduct
+                  ? '余额扣减'
+                  : _channelLabel(row.channel, paymentMethod: row.paymentMethod),
+              style: TextStyle(
+                fontSize: 14,
+                color: isDeduct ? dangerColor : null,
+                fontWeight: isDeduct ? FontWeight.w700 : null,
+              ),
+            ),
           ),
         ],
       ),
     );
   }
 
-  String _channelLabel(String channel) {
-    switch (channel) {
+  String _channelLabel(String channel, {String paymentMethod = ''}) {
+    String base;
+    switch (channel.toLowerCase()) {
       case 'wechat':
-        return '微信支付';
+        base = '微信支付';
       case 'admin':
-        return '后台充值';
+        base = '门店人工';
       default:
-        return channel.isEmpty ? '—' : channel;
+        base = channel.isEmpty ? '—' : channel;
     }
+    final pm = switch (paymentMethod.trim().toUpperCase()) {
+      'CASH' => '现金',
+      'WECHAT' => '微信',
+      'ALIPAY' => '支付宝',
+      'CARD' => '刷卡',
+      'OTHER' => '其他',
+      _ => '',
+    };
+    if (pm.isEmpty || base.contains(pm)) return base;
+    return '$base · $pm';
   }
 
   int get _logTotalPages =>
@@ -2692,9 +2909,14 @@ class _BindOrderDialogState extends State<_BindOrderDialog> {
 }
 
 class _RechargeDialog extends StatefulWidget {
-  const _RechargeDialog({required this.repository, required this.member});
+  const _RechargeDialog({
+    required this.repository,
+    required this.member,
+    this.approvalToken,
+  });
   final CashierMemberRepository repository;
   final CashierMember member;
+  final String? approvalToken;
 
   @override
   State<_RechargeDialog> createState() => _RechargeDialogState();
@@ -2703,19 +2925,32 @@ class _RechargeDialog extends StatefulWidget {
 class _RechargeDialogState extends State<_RechargeDialog> {
   final _amount = TextEditingController();
   final _gift = TextEditingController(text: '0');
+  final _remark = TextEditingController();
+  late final String _idempotencyKey =
+      'adm-rch-${DateTime.now().microsecondsSinceEpoch}';
+  String _paymentMethod = 'CASH';
   bool _busy = false;
   bool _success = false;
   String? _error;
   double? _newBalance;
+  double? _principalBalance;
+  double? _giftBalance;
 
   double get _principal => double.tryParse(_amount.text) ?? 0;
   double get _giftAmount => double.tryParse(_gift.text) ?? 0;
-  bool get _valid => _principal >= 50 && _giftAmount >= 0;
+  bool get _valid =>
+      _principal.isFinite &&
+      _principal >= 50 &&
+      _principal <= 50000 &&
+      _giftAmount.isFinite &&
+      _giftAmount >= 0 &&
+      _giftAmount <= 50000;
 
   @override
   void dispose() {
     _amount.dispose();
     _gift.dispose();
+    _remark.dispose();
     super.dispose();
   }
 
@@ -2730,19 +2965,26 @@ class _RechargeDialogState extends State<_RechargeDialog> {
         phone: widget.member.phone,
         amount: _principal,
         giftAmount: _giftAmount,
+        paymentMethod: _paymentMethod,
+        idempotencyKey: _idempotencyKey,
+        remark: _remark.text.trim().isEmpty ? null : _remark.text.trim(),
+        approvalToken: widget.approvalToken,
       );
       if (!mounted) return;
       setState(() {
         _busy = false;
         _success = true;
         _newBalance = result.newBalance;
+        _principalBalance = result.principalBalance;
+        _giftBalance = result.giftBalance;
       });
     } catch (error) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           _busy = false;
           _error = _message(error);
         });
+      }
     }
   }
 
@@ -2753,9 +2995,7 @@ class _RechargeDialogState extends State<_RechargeDialog> {
         title: '充值成功',
         width: 820,
         height: 650,
-      body: Column(
-  
-
+        body: Column(
           children: [
             Icon(
               Icons.check_circle,
@@ -2767,6 +3007,10 @@ class _RechargeDialogState extends State<_RechargeDialog> {
             _DetailRow('赠送金额', _money(_giftAmount)),
             _DetailRow('到账合计', _money(_principal + _giftAmount)),
             if (_newBalance != null) _DetailRow('最新余额', _money(_newBalance!)),
+            if (_principalBalance != null)
+              _DetailRow('本金余额', _money(_principalBalance!)),
+            if (_giftBalance != null)
+              _DetailRow('赠金余额', _money(_giftBalance!)),
           ],
         ),
         actions: [
@@ -2780,82 +3024,117 @@ class _RechargeDialogState extends State<_RechargeDialog> {
     return CashierDialogFrame(
       title: '会员充值',
       width: 820,
-      height: 650,
+      height: 680,
       busy: _busy,
       onClose: () => Navigator.pop(context, false),
-      body: Column(
-
-
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            '${widget.member.name}  ${widget.member.phone}',
-            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
-          ),
-          Text(
-            '当前余额 ${_money(widget.member.balance)}',
-            style: TextStyle(
-              fontSize: 18,
-              color: context.cashier.inkMuted,
+      body: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              '${widget.member.name}  ${widget.member.phone}',
+              style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
             ),
-          ),
-          const SizedBox(height: 20),
-          TextField(
-            key: const Key('member-recharge-amount'),
-            controller: _amount,
-            enabled: !_busy,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            onChanged: (_) => setState(() {}),
-            decoration: InputDecoration(
-              labelText: '充值本金',
-              errorText: _amount.text.isNotEmpty && _principal < 50
-                  ? '充值本金不得低于 ¥50.00'
-                  : null,
-              border: const OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 12,
-            children: [
-              for (final value in const [50, 100, 200, 500])
-                ActionChip(
-                  label: Text('¥$value'),
-                  onPressed: _busy
-                      ? null
-                      : () {
-                          _amount.text = '$value';
-                          setState(() {});
-                        },
-                ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            key: const Key('member-recharge-gift'),
-            controller: _gift,
-            enabled: !_busy,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            onChanged: (_) => setState(() {}),
-            decoration: InputDecoration(
-              labelText: '赠送金额',
-              errorText: _giftAmount < 0 ? '赠送金额不得小于 0' : null,
-              border: const OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 20),
-          _DetailRow('本金', _money(_principal)),
-          _DetailRow('赠送', _money(_giftAmount)),
-          _DetailRow('到账合计', _money(_principal + _giftAmount)),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(
-                _error!,
-                style: TextStyle(color: context.cashier.danger),
+            Text(
+              '当前余额 ${_money(widget.member.balance)}',
+              style: TextStyle(
+                fontSize: 18,
+                color: context.cashier.inkMuted,
               ),
             ),
-        ],
+            const SizedBox(height: 16),
+            TextField(
+              key: const Key('member-recharge-amount'),
+              controller: _amount,
+              enabled: !_busy,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                labelText: '充值本金（50～50000 元）',
+                errorText: _amount.text.isNotEmpty &&
+                        (_principal < 50 || _principal > 50000)
+                    ? '充值本金须在 ¥50.00～¥50000.00 之间'
+                    : null,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 12,
+              children: [
+                for (final value in const [50, 100, 200, 500])
+                  ActionChip(
+                    label: Text('¥$value'),
+                    onPressed: _busy
+                        ? null
+                        : () {
+                            _amount.text = '$value';
+                            setState(() {});
+                          },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('member-recharge-gift'),
+              controller: _gift,
+              enabled: !_busy,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                labelText: '赠送金额',
+                errorText: (_giftAmount < 0 || _giftAmount > 50000)
+                    ? '赠送金额须在 0～50000 元之间'
+                    : null,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              key: const Key('member-recharge-payment-method'),
+              isExpanded: true,
+              initialValue: _paymentMethod,
+              decoration: const InputDecoration(
+                labelText: '收款方式',
+                border: OutlineInputBorder(),
+              ),
+              items: const [
+                DropdownMenuItem(value: 'CASH', child: Text('现金')),
+                DropdownMenuItem(value: 'WECHAT', child: Text('微信')),
+                DropdownMenuItem(value: 'ALIPAY', child: Text('支付宝')),
+                DropdownMenuItem(value: 'CARD', child: Text('刷卡')),
+                DropdownMenuItem(value: 'OTHER', child: Text('其他')),
+              ],
+              onChanged: _busy
+                  ? null
+                  : (v) {
+                      if (v != null) setState(() => _paymentMethod = v);
+                    },
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('member-recharge-remark'),
+              controller: _remark,
+              enabled: !_busy,
+              decoration: const InputDecoration(
+                labelText: '备注（选填）',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 16),
+            _DetailRow('本金', _money(_principal)),
+            _DetailRow('赠送', _money(_giftAmount)),
+            _DetailRow('到账合计', _money(_principal + _giftAmount)),
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(
+                  _error!,
+                  style: TextStyle(color: context.cashier.danger),
+                ),
+              ),
+          ],
+        ),
       ),
       actions: [
         CashierActionButton(
@@ -2995,7 +3274,7 @@ class _RechargeByPhoneDialogState extends State<_RechargeByPhoneDialog> {
         width: 820,
         height: 650,
       body: Column(
-  
+
 
           children: [
             Icon(
@@ -3239,7 +3518,7 @@ class _CouponSendDialogState extends State<_CouponSendDialog> {
         width: 640,
         height: 460,
         body: Column(
-  
+
 
           children: [
             Icon(

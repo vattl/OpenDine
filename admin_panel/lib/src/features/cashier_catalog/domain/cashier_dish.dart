@@ -56,6 +56,7 @@ class CashierDish {
     this.sorting = 0,
     this.quantity = 0,
     this.servingDurationMinutes = 10,
+    this.recommendTag = '',
   });
 
   final int id;
@@ -73,6 +74,7 @@ class CashierDish {
   final int sorting;
   final int quantity;
   final int servingDurationMinutes;
+  final String recommendTag;
 
   bool get unavailable => !onSale || soldOut;
 
@@ -144,6 +146,7 @@ class CashierDish {
             json['serving_duration_minutes'] ?? json['servingDurationMinutes'],
           ) ??
           10,
+      recommendTag: _string(json['recommend_tag'] ?? json['recommendTag']),
     );
   }
 
@@ -153,6 +156,7 @@ class CashierDish {
     String? categoryName,
     String? categoryCode,
     int? typeId,
+    String? recommendTag,
   }) => CashierDish(
     id: id,
     name: name,
@@ -169,6 +173,7 @@ class CashierDish {
     sorting: sorting,
     quantity: quantity,
     servingDurationMinutes: servingDurationMinutes,
+    recommendTag: recommendTag ?? this.recommendTag,
   );
 
   CashierDishInput toInput({int? nextStock}) => CashierDishInput(
@@ -184,6 +189,8 @@ class CashierDish {
     image: image,
     sorting: sorting,
     quantity: quantity,
+    servingDurationMinutes: servingDurationMinutes,
+    recommendTag: recommendTag,
   );
 }
 
@@ -202,6 +209,7 @@ class CashierDishInput {
     this.sorting = 0,
     this.quantity = 0,
     this.servingDurationMinutes = 10,
+    this.recommendTag = '',
   });
 
   final int? id;
@@ -217,6 +225,7 @@ class CashierDishInput {
   final int sorting;
   final int quantity;
   final int servingDurationMinutes;
+  final String recommendTag;
 
   Map<String, Object?> toJson() {
     final effectiveSoldOut = stock != null && stock! > 0 ? false : soldOut;
@@ -234,6 +243,7 @@ class CashierDishInput {
       'sorting': sorting,
       'quantity': quantity,
       'serving_duration_minutes': servingDurationMinutes,
+      'recommend_tag': recommendTag.trim(),
     };
   }
 }

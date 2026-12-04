@@ -35,6 +35,7 @@ import java.security.KeyStore;
 import java.security.PublicKey;
 import java.util.UUID;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -63,7 +64,7 @@ public class PaymentMerchantConfigService {
     private WechatPlatformPublicKeyLoader platformPublicKeyLoader;
     @Autowired
     private com.lanf.payment.channel.wechat.WechatMerchantKeyStore wechatMerchantKeyStore;
-    @Value("${app.public-base-url:https://laofei.com.cn}")
+    @Value("${app.public-base-url:https://opendine.example.com}")
     private String publicBaseUrl;
     @Value("${payment.private-key-upload-dir:/www/wwwroot/upload/payment-keys}")
     private String privateKeyUploadDir;
@@ -125,11 +126,8 @@ public class PaymentMerchantConfigService {
      * 检查指定门店的指定渠道商户是否在 DB 存在、已启用且核心支付字段/密钥齐备（PayReady）。
      */
     public boolean isMerchantPayReady(Integer shopId, String channel, String merchantKey) {
-        if (!PaymentChannels.WECHAT.equalsIgnoreCase(channel)) {
-            return false;
-        }
         PaymentMerchantConfigEntity row = findMergedRow(shopId, channel, normalizeMerchantKey(merchantKey));
-        return row != null && isEnabled(row) && getWechatRowMissingFields(row).isEmpty();
+        return row != null && isEnabled(row) && getRowMissingFields(row).isEmpty();
     }
 
     /** 收银付款码支付完整就绪：默认商户检查。在 APIv3 基础配置之外还需要独立 APIv2 密钥和双向客户端证书。 */
@@ -384,6 +382,9 @@ public class PaymentMerchantConfigService {
         m.put("credentialVersion", currentVersion(row));
         m.put("appId", row.getApp_id());
         m.put("mchId", row.getMch_id());
+        double fr = (row.getFee_rate() != null) ? row.getFee_rate().doubleValue() : 0.006;
+        m.put("feeRate", fr);
+        m.put("fee_rate", fr);
         m.put("notifyUrl", row.getNotify_url());
         m.put("refundNotifyUrl", row.getRefund_notify_url());
         m.put("apiV3KeyMasked", PaymentCredentialCipher.maskSecret(
@@ -401,10 +402,7 @@ public class PaymentMerchantConfigService {
         m.put("routingRuleJson", row.getRouting_rule_json());
         m.put("sortOrder", row.getSort_order());
         m.put("remark", row.getRemark());
-        List<String> missingFields = PaymentChannels.WECHAT.equalsIgnoreCase(row.getChannel())
-                && "default".equals(normalizeMerchantKey(row.getMerchant_key()))
-                ? getWechatRowMissingFields(row)
-                : new ArrayList<>();
+        List<String> missingFields = getRowMissingFields(row);
         m.put("payReady", missingFields.isEmpty() && isEnabled(row));
         m.put("missingFields", missingFields);
         return m;
@@ -498,7 +496,7 @@ public class PaymentMerchantConfigService {
         m.put("sortOrder", 10);
         m.put("remark", "");
         m.put("payReady", false);
-        m.put("missingFields", PaymentMerchantReadiness.missingFields(null));
+        m.put("missingFields", PaymentMerchantReadiness.missingFields(null, ch));
         return m;
     }
 
@@ -549,8 +547,12 @@ public class PaymentMerchantConfigService {
             throw new IllegalArgumentException("已存在商户的 channel/merchantKey 不可修改，请新建商户配置");
         }
         if (previous != null && "RETIRED".equalsIgnoreCase(previous.getStatus())) {
-            row.setStatus("RETIRED");
-            row.setEnabled(0);
+            if (row.getEnabled() != null && row.getEnabled() == 1) {
+                row.setStatus("ACTIVE");
+            } else {
+                row.setStatus("RETIRED");
+                row.setEnabled(0);
+            }
         }
         if (PaymentChannels.WECHAT.equalsIgnoreCase(row.getChannel())) {
             if (!StringUtils.hasText(row.getNotify_url())) {
@@ -1068,6 +1070,24 @@ public class PaymentMerchantConfigService {
         }
         putIfPresent(body, "appId", row::setApp_id);
         putIfPresent(body, "mchId", row::setMch_id);
+        if (body.containsKey("feeRate") || body.containsKey("fee_rate")) {
+            Object v = body.containsKey("feeRate") ? body.get("feeRate") : body.get("fee_rate");
+            if (v instanceof Number) {
+                double val = ((Number) v).doubleValue();
+                if (val > 1.0) {
+                    val = val / 100.0; // 兼容前端传入 0.6 代表 0.6%
+                }
+                row.setFee_rate(java.math.BigDecimal.valueOf(val).setScale(4, java.math.RoundingMode.HALF_UP));
+            } else if (v instanceof String && StringUtils.hasText((String) v)) {
+                try {
+                    double val = Double.parseDouble(((String) v).replace("%", "").trim());
+                    if (val > 1.0 || ((String) v).contains("%")) {
+                        val = val / 100.0;
+                    }
+                    row.setFee_rate(java.math.BigDecimal.valueOf(val).setScale(4, java.math.RoundingMode.HALF_UP));
+                } catch (Exception ignored) {}
+            }
+        }
         putIfPresent(body, "notifyUrl", row::setNotify_url);
         putIfPresent(body, "refundNotifyUrl", row::setRefund_notify_url);
         if (body.containsKey("enabled")) {
@@ -1112,7 +1132,18 @@ public class PaymentMerchantConfigService {
                 if (apiV3Key.length() != 32) {
                     throw new IllegalArgumentException("apiV3Key 必须为 32 位");
                 }
-                row.setApi_v3_key_enc(credentialCipher.encrypt(apiV3Key));
+                boolean sameAsExisting = false;
+                if (StringUtils.hasText(row.getApi_v3_key_enc())) {
+                    try {
+                        String current = credentialCipher.decrypt(row.getApi_v3_key_enc());
+                        if (apiV3Key.equals(current)) {
+                            sameAsExisting = true;
+                        }
+                    } catch (Exception ignored) {}
+                }
+                if (!sameAsExisting) {
+                    row.setApi_v3_key_enc(credentialCipher.encrypt(apiV3Key));
+                }
             }
         }
         if (body.containsKey("apiV2Key")) {
@@ -1122,7 +1153,18 @@ public class PaymentMerchantConfigService {
                 if (apiV2Key.length() != 32) {
                     throw new IllegalArgumentException("apiV2Key 必须为 32 位");
                 }
-                row.setApi_v2_key_enc(credentialCipher.encrypt(apiV2Key));
+                boolean sameAsExisting = false;
+                if (StringUtils.hasText(row.getApi_v2_key_enc())) {
+                    try {
+                        String current = credentialCipher.decrypt(row.getApi_v2_key_enc());
+                        if (apiV2Key.equals(current)) {
+                            sameAsExisting = true;
+                        }
+                    } catch (Exception ignored) {}
+                }
+                if (!sameAsExisting) {
+                    row.setApi_v2_key_enc(credentialCipher.encrypt(apiV2Key));
+                }
             }
         }
         if (body.containsKey("privateKeyRef") || body.containsKey("private_key_ref")) {
@@ -1247,13 +1289,61 @@ public class PaymentMerchantConfigService {
         PaymentMerchantConfigHistoryEntity h = new PaymentMerchantConfigHistoryEntity();
         h.setMerchant_config_id(row.getId()); h.setCredential_version(currentVersion(row));
         h.setShop_id(row.getShop_id()); h.setChannel(row.getChannel()); h.setMerchant_key(row.getMerchant_key());
-        h.setApp_id(row.getApp_id()); h.setMch_id(row.getMch_id()); h.setNotify_url(row.getNotify_url());
+        h.setApp_id(row.getApp_id()); h.setMch_id(row.getMch_id()); h.setFee_rate(row.getFee_rate()); h.setNotify_url(row.getNotify_url());
         h.setRefund_notify_url(row.getRefund_notify_url()); h.setApi_v3_key_enc(row.getApi_v3_key_enc());
         h.setApi_v2_key_enc(row.getApi_v2_key_enc()); h.setSerial_no(row.getSerial_no());
         h.setPlatform_pub_key_id(row.getPlatform_pub_key_id()); h.setPlatform_pub_key_ref(row.getPlatform_pub_key_ref());
         h.setPrivate_key_ref(row.getPrivate_key_ref()); h.setClient_cert_p12_ref(row.getClient_cert_p12_ref());
         h.setCreated_at(new java.util.Date());
         merchantHistoryMapper.insert(h);
+    }
+
+    public List<String> getRowMissingFields(PaymentMerchantConfigEntity row) {
+        if (row == null) {
+            return Collections.emptyList();
+        }
+        if (PaymentChannels.ALIPAY.equalsIgnoreCase(row.getChannel())) {
+            return getAlipayRowMissingFields(row);
+        }
+        if (PaymentChannels.UNIONPAY.equalsIgnoreCase(row.getChannel())) {
+            List<String> missing = new ArrayList<>();
+            if (!StringUtils.hasText(row.getMch_id())) {
+                addMissingField(missing, "mchId");
+            }
+            if (!StringUtils.hasText(row.getApp_id())) {
+                addMissingField(missing, "appId");
+            }
+            return missing;
+        }
+        return getWechatRowMissingFields(row);
+    }
+
+    private List<String> getAlipayRowMissingFields(PaymentMerchantConfigEntity row) {
+        List<String> missing = new ArrayList<>(PaymentMerchantReadiness.missingAlipayFields(row));
+        if (row == null) {
+            return missing;
+        }
+        if (StringUtils.hasText(row.getAlipay_app_cert_ref())
+                && !row.getAlipay_app_cert_ref().trim().startsWith("classpath:")
+                && !Files.isRegularFile(Paths.get(row.getAlipay_app_cert_ref().trim()))) {
+            addMissingField(missing, "alipayAppCertRef");
+        }
+        if (StringUtils.hasText(row.getAlipay_public_cert_ref())
+                && !row.getAlipay_public_cert_ref().trim().startsWith("classpath:")
+                && !Files.isRegularFile(Paths.get(row.getAlipay_public_cert_ref().trim()))) {
+            addMissingField(missing, "alipayPublicCertRef");
+        }
+        if (StringUtils.hasText(row.getAlipay_root_cert_ref())
+                && !row.getAlipay_root_cert_ref().trim().startsWith("classpath:")
+                && !Files.isRegularFile(Paths.get(row.getAlipay_root_cert_ref().trim()))) {
+            addMissingField(missing, "alipayRootCertRef");
+        }
+        if (StringUtils.hasText(row.getPrivate_key_ref())
+                && !row.getPrivate_key_ref().trim().startsWith("classpath:")
+                && !Files.isRegularFile(Paths.get(row.getPrivate_key_ref().trim()))) {
+            addMissingField(missing, "privateKeyRef");
+        }
+        return missing;
     }
 
     private List<String> getWechatRowMissingFields(PaymentMerchantConfigEntity row) {

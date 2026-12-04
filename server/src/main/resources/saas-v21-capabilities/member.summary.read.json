@@ -1,0 +1,29 @@
+{
+  "actionId": "member.summary.read",
+  "version": 1,
+  "description": "查询当前单一门店的储值会员资产池（本金/赠金余额、累计充值）与本门店在用优惠券概况（严禁跨店）",
+  "risk": "READ",
+  "permission": "user:view",
+  "entitlement": "ai.chat.use",
+  "roles": [
+    "OWNER",
+    "MANAGER",
+    "STAFF"
+  ],
+  "preconditions": [
+    "POS_MAPPED_STORE"
+  ],
+  "executorKey": "merchantReadQueryService",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 20
+      }
+    },
+    "required": []
+  }
+}

@@ -144,14 +144,52 @@ class _ShiftHandoverPageState extends ConsumerState<ShiftHandoverPage> {
           context: context,
           builder: (dialogContext) => AlertDialog(
             title: const Text('交班完成'),
-            content: Text(
-              '本班共 $result 单，营业额 ¥${result.totalAmount.toStringAsFixed(2)}。',
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '本班共 ${result.orderCount} 单，营业额 ¥${result.totalAmount.toStringAsFixed(2)}。',
+                ),
+                if (result.needsDailyClose == true) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: const Color(0x1ff59e0b),
+                      borderRadius: BorderRadius.circular(6),
+                      border: Border.all(color: const Color(0x4df59e0b)),
+                    ),
+                    child: const Row(
+                      children: [
+                        Icon(Icons.warning_amber_rounded, color: Color(0xfff59e0b), size: 18),
+                        SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '当前营业日尚未日结，营业结束后请及时日结。',
+                            style: TextStyle(fontSize: 12, color: Color(0xffd97706)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
             ),
             actions: [
-              FilledButton(
+              TextButton(
                 onPressed: () => Navigator.of(dialogContext).pop(),
                 child: const Text('好的'),
               ),
+              if (result.needsDailyClose == true)
+                FilledButton(
+                  style: FilledButton.styleFrom(backgroundColor: const Color(0xffd97706)),
+                  onPressed: () {
+                    Navigator.of(dialogContext).pop();
+                    Navigator.of(context).pushNamed('/daily-settle');
+                  },
+                  child: const Text('前往日结'),
+                ),
             ],
           ),
         );

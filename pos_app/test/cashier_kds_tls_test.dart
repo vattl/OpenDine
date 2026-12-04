@@ -1,6 +1,6 @@
 import 'dart:io';
 
-import 'package:admin_panel_flutter/src/features/kds_local/runtime/cashier_kds_tls.dart';
+import 'package:pos_app/src/features/kds_local/runtime/cashier_kds_tls.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

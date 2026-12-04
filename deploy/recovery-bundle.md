@@ -1,0 +1,64 @@
+# Authenticated multi-resource recovery (small local deployments)
+
+`recovery_bundle.py` is separate from accepted `mysql_recovery.py`. No API, Java, migration, KDS, production service or deployment is changed. It packages only operator-explicit resource roots, never searches for real secrets and never executes restored JARs, environment files, configuration or keys.
+
+## Preconditions and trust
+
+Use an independently pinned, verified database backup created by `mysql_recovery.py` under its documented official-MySQL8/loopback/datadir/InnoDB/migration-lineage restrictions. Keep the manifest SHA256 through a separate trusted channel. `VERIFIED` in the bundle means persisted manifest and dump passed that accepted tool's verification, not production recovery certification. The independent pin must match at create, stage and complete. An old backup with a genuinely trusted matching old pin is intentionally recoverable; there is no invented freshness authority.
+
+Quiesce writes to the database AND every explicit file root throughout backup and packaging. The required maintenance assertion does not create a coordinated atomic snapshot. Double collection detects changed/additional/missing file bytes during packaging, but cannot prove no concurrent writer briefly changed and reverted data. Use a trusted operator session and filesystem with no concurrent hostile local actor. Administrators/root remain able to inspect memory/files and override ACLs.
+
+Installed Python `cryptography` is required; no dependency is silently installed. Version 42.0.5 is the tested environment. AES-256-GCM authenticates ciphertext and the entire versioned header. Each bundle uses OS-random 16-byte salt and 12-byte nonce, a 32-byte key derived with scrypt N=131072,r=8,p=1 (approximately128MiB KDF memory). Fixed exact KDF parameters are checked BEFORE derivation, so hostile headers cannot select unbounded work. Use a strong unique passphrase entered through local getpass prompts, never chat/argv/environment/repository. Losing it prevents recovery. Python does not promise memory zeroization. No automatic secure erase, retention expiry, key escrow, remote vault or encrypted-original deletion is implemented.
+
+Official primitive documentation: https://cryptography.io/en/42.0.5/hazmat/primitives/aead/ and https://cryptography.io/en/42.0.5/hazmat/primitives/key-derivation-functions/#scrypt . A nonce must never repeat with a key; OS-random salt creates a fresh derived key and OS-random nonce is generated independently. Authentication failure is always refusal.
+
+## Create
+
+Supply all five separate, nonempty directories explicitly, including exactly one `.jar` in the JAR root. Public/private/environment/config may contain multiple regular files. Database artifact must contain exactly `manifest.json` and `dump.sql`. Roots and artifact must be mutually disjoint; original source roots are stored only inside the encrypted manifest to reject later restore overlap. Symlinks, Windows junctions/reparse points and hardlinked regular files are refused, including ancestor links. Device/FIFO/special files are refused. Portable relative names exclude traversal, drive/absolute/ADS/reserved names (including CONIN$/CONOUT$, reserved stems with spaces before extensions and superscript COM/LPT device digits), collisions under casefold or Unicode NFC, and file/directory prefix collisions. Empty directories and arbitrary source ACLs are not a backup interface; supported resource identity is regular-file path/bytes/mode. Unsupported files fail rather than disappear silently. Directory opening, iterator advancement and entry-type lookup errors are fatal in both source collection passes and every staged-file-set verification; unreadable subtrees never count as empty or absent.
+
+Example (replace paths and hashes; these are placeholders for local CLI use, never secrets):
+
+```powershell
+python deploy/recovery_bundle.py create --public C:/synthetic/public --private C:/synthetic/private --environment C:/synthetic/environment --config C:/synthetic/config --jar C:/synthetic/jar --database-artifact C:/synthetic/database-backup --artifact C:/synthetic/recovery.enc --database-manifest-sha256 <independently-trusted-64-hex-pin> --code-commit <40-hex-commit> --maintenance-confirmation NO_CONCURRENT_DDL_OR_DML
+```
+
+The manifest binds every component path/size/SHA256/mode, the independent database manifest pin, schema-version/checksum inventory SHA256, actual JAR bytes, actual bundle-tool and accepted-DB-tool source SHA256, and format/tool versions. `code_identity` is explicitly an operator-declared commit string, not a proof that the supplied JAR was built from that commit. Actual executable identity is the independently hashed JAR bytes; actual recovery-code identities are source hashes. No remote Git, build attestation or restored execution is inferred.
+
+The envelope exposes magic/format/cipher/KDF/salt/nonce and ciphertext length; artifact filename/location, access times and approximate content size are visible. Resource filenames/paths, original roots and DB manifest/data remain encrypted at rest in the bundle. No compression is used. Total decoded file bytes are capped at128MiB, serialized envelope192MiB, filesystem nodes4096 (files plus canonical directory prefixes); individual files are stat/read bounded. This is intentionally a buffered small-scale tool and not a streaming large-database solution. Existing artifact refuses; partial write failures leave a non-authenticating artifact that must be investigated, never overwritten by rerun.
+
+## Stage and complete
+
+```powershell
+python deploy/recovery_bundle.py stage --artifact C:/synthetic/recovery.enc --target C:/synthetic/separate-empty-target --database-manifest-sha256 <trusted-pin>
+python deploy/recovery_bundle.py complete --artifact C:/synthetic/recovery.enc --target C:/synthetic/separate-empty-target --database-manifest-sha256 <trusted-pin> --bin-dir 'C:/Program Files/MySQL/MySQL Server 8.0/bin' --port <private-loopback-port> --datadir C:/synthetic/private-mysql-data --database isolated_target --source-database original_source --user local_operator --confirm 'RESTORE isolated_target' --maintenance-confirmation NO_CONCURRENT_DDL_OR_DML
+```
+
+Stage authenticates and validates the entire manifest and every hash before writing anything. Only explicitly selected separate EMPTY local targets are accepted; original sources/artifact/target overlap refuses. It rechecks emptiness after authentication. The target becomes current-user-only: Windows protected DACL with current SID FullControl only is set and native ACLs read back for target and every restored file; POSIX target mode0700 is verified. File permission bits are preserved and checked; Windows chmod bits are metadata, never confidentiality evidence. Arbitrary original source ACLs, Windows EFS, ownership, xattrs and filesystem capabilities are not represented. Metadata, private files, DB dump and state receipt are plaintext inside this protected target; choose storage/retention appropriately.
+
+`STAGING` → `FILES_STAGED` means file bytes/modes/ACLs and staged DB artifact verify, **not complete recovery**. The separate complete command requires the original authenticated envelope and passphrase again, compares the authenticated manifest to the stage receipt, rechecks all files, then delegates to unchanged accepted official-client restore. Its separate EMPTY MySQL target must differ from source and match explicit loopback datadir and confirmation. `DATABASE_RESTORING` → `COMPLETE` occurs only after accepted DB inventory verification and a second complete filesystem check. Any exception becomes `FAILED` when a receipt can be written. DB DDL/files are NOT one transaction. Failures may retain partial database and files, and no rollback/delete/reset/overwrite is attempted. A receipt-writing failure itself is failure, never implicit completion. Rerun of staging to nonempty target or completion from COMPLETE/FAILED refuses; investigate and select fresh empty targets.
+
+CLI reports contain statuses/pins only and exclude manifest filenames/content. Protected local `recovery-state.json` includes component names/hashes and original-root metadata; protect it like other recovery material. Never publish actual secret roots/state files in repository evidence. All repository fixtures and experiments are explicitly synthetic. No production RPO/RTO/SLO, service restart, DR/operator readiness, Redis, external cloud/merchant/device or real-environment certification is claimed.
+
+## Local path boundary before filesystem access
+
+UNC/network paths and Win32/NT device namespaces are rejected lexically before abspath, drive metadata or filesystem probing. Absolute Windows components also reject reserved devices, trailing-space/dot aliases and ADS. Every CLI file parameter is guarded before credential prompts or the accepted client handoff, including bin-dir and datadir. No UNC/device/network path is opened by the negative tests; lstat/resolve and publication are hard trapped.
+
+Windows drive-letter input first queries only its DOS mapping through QueryDosDeviceW, using a bounded buffer and an exact local-volume target allowlist. Redirector, SUBST and unknown aliases are refused before volume/filesystem access. GetDriveTypeW then permits recognized local removable/fixed/CD/RAM media and refuses remote/unknown types. Only the real current C fixed drive was queried in native metadata evidence; all fake remote mappings are mocked. Microsoft API definitions: https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-querydosdevicew and https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getdrivetypew . These are local metadata checks, not a remote recovery capability. Ambiguous drive mappings are unsupported.
+
+Overlap checks never call resolve. They normalize path text and inspect existing ancestors from the root outward, rejecting a symlink/reparse point before probing descendants. All authenticated historical source_roots receive the same namespace/drive/ancestor checks. A missing historical source directory (or an absent drive with a missing DOS mapping) stops probing safely; the old tree need not exist on the recovery host. Normal generated absolute local paths remain supported, and POSIX lexical/ancestor semantics remain unchanged without claiming native POSIX verification. Trusted maintenance/no hostile concurrent local namespace or drive-map writer remains a precondition; these checks are not an atomic kernel sandbox.
+
+## Recheck a completed isolated recovery
+
+Run the read-only check during a maintenance window with database writes paused:
+
+```powershell
+python deploy/recovery_bundle.py verify --artifact C:/synthetic/recovery.enc --target C:/synthetic/separate-empty-target --database-manifest-sha256 <trusted-pin> --bin-dir 'C:/Program Files/MySQL/MySQL Server 8.0/bin' --port <private-loopback-port> --datadir C:/synthetic/private-mysql-data --database isolated_target --user local_operator --maintenance-confirmation NO_CONCURRENT_DDL_OR_DML
+```
+
+The check authenticates the original bundle and its match to the completed receipt, rehashes the staged files, and compares the verified local MySQL instance's inventory with the pinned backup. It leaves the database and recovery receipt untouched. Reported duration covers this check only. Use the resulting hashes for drill records. Application startup, recovery objectives and off-site durability require separate evidence.
+
+## Verified product-artifact envelope capacity
+
+The original32MiB limit was insufficient for the explicitly authorized current OpenDine runnable JAR (74,946,550bytes, SHA256816bf3b6c300faecb1771dc7d9c37d088215ab2c810db1a808bf605ede2cd58c). Original fixture-only experiments are retained and do not establish product-artifact applicability. Fixed decoded content128MiB and serialized envelope192MiB now accommodate that artifact plus a modest bounded DB/files margin; caller/header cannot raise either limit. Pre-read per-file/envelope rejection, aggregate decoded-byte rejection, serialized-before-KDF rejection, node/path and fixed scrypt limits remain mandatory. This remains buffered code with potentially substantial bounded memory consumption; current Python-process peak resident/commit observations and actual bundle/stage/complete times are recorded, excluding MySQL/PowerShell child memory, without SLO/capacity claims. No streaming/large-database or automatic sizing capability is implied.
+
+The authorized build is copied to a new protected synthetic root, independently SHA/size/ZIP Boot-manifest/Application-class checked before and after recovery. JAR bytes are never executed, and neither schema/application compatibility nor application startup is certified. Private/config/environment fixtures remain synthetic.

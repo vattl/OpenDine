@@ -15,13 +15,25 @@ import java.util.Map;
  * 优惠券服务接口（定义业务规范）
  */
 public interface ICouponService {
+    R<Void> receiveForCustomer(String physical, Long templateId);
+    R<Map<String,Object>> redeemForCustomer(String physical, String code);
+    R<CouponRuleValidateResult> quoteForCustomer(CouponRuleValidateRequest req);
+    String authorizedCouponOwner(String physical);
+
 
     /**
-     * 获取可领取的优惠券列表
+     * 获取可领取的优惠券列表（仅领券中心公开可见且未过期）
      * @param openid 用户唯一标识
      * @return 包含可领取优惠券DTO列表的响应结果
      */
     R<List<CouponDTO>> getAvailableCoupons(String openid);
+
+    /**
+     * 获取指定门店在领券中心公开可领取的优惠券列表
+     * @param openid 用户唯一标识
+     * @param shopId 当前门店 ID，为空时不按门店过滤
+     */
+    R<List<CouponDTO>> getAvailableCoupons(String openid, Integer shopId);
 
     /**
      * 领取优惠券（原子操作，含库存扣减）
@@ -30,6 +42,12 @@ public interface ICouponService {
      * @return 领取结果响应（成功/失败信息）
      */
     R<Void> receiveCoupon(String openid, Long couponId);
+
+    /** Trusted server/admin credit only; preserves original provenance while routing assets canonically. */
+    R<Void> grantCouponTrusted(String originalOpenid, Long couponId);
+
+    /** Locks the complete recipient union before templates; all copies commit or roll back together. */
+    R<Void> grantCouponsTrusted(List<String> originalOpenids, Long couponId);
 
     /**
      * 通过兑换码领取优惠券

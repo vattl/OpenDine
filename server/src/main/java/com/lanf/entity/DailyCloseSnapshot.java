@@ -35,6 +35,8 @@ public class DailyCloseSnapshot {
     /** 门店ID */
     private Integer shop_id;
 
+    private String merchant_key;
+
     /** 归属营业日 (YYYY-MM-DD) */
     private String business_day;
 
@@ -104,6 +106,9 @@ public class DailyCloseSnapshot {
 
     /** 各支付渠道实收明细JSON */
     private String channel_breakdown_json;
+
+    /** Recorded scope-aware financial facts; NULL on legacy snapshots, never reconstructed. */
+    private String financial_bridge_json;
 
     /** 钱箱流水公式与现金盘点汇总JSON */
     private String drawer_summary_json;

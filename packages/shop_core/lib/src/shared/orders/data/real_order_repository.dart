@@ -199,10 +199,21 @@ class RealOrderRepository implements OrderRepository {
         },
       );
     } on ApiException catch (error) {
-      // A competing window made this key terminal. Clearing only this explicit
-      // conflict lets the cashier refresh and create a new business intent;
-      // ambiguous network failures must keep their original key.
-      if (error.code == 40912) {
+      // Clear pending refund intent on definite client/business rejections so the
+      // order is not permanently locked; keep the idempotency key only for
+      // ambiguous network/timeout/5xx failures.
+      final isDefiniteRejection = error.code == 40912 ||
+          error.code == 400 ||
+          error.code == 401 ||
+          error.code == 403 ||
+          error.code == 404 ||
+          error.code == 40320 ||
+          (error.statusCode != null &&
+              error.statusCode! >= 400 &&
+              error.statusCode! < 500 &&
+              error.statusCode != 408 &&
+              error.statusCode != 429);
+      if (isDefiniteRejection) {
         await refundStore.clearIfMatches(order.orderNo, intent.idempotencyKey);
       }
       rethrow;

@@ -105,6 +105,16 @@ class _TestBillRepository implements CashierBillRepository {
   CashierBillQuery? lastQuery;
 
   @override
+  Future<void> toggleTestMark({
+    required int orderId,
+    required bool targetIsTest,
+    bool rollbackMemberAssets = true,
+    String? remark,
+  }) async {
+    throw UnsupportedError('toggleTestMark is outside this fixture scenario');
+  }
+
+  @override
   Future<CashierBillResult> loadBills(CashierBillQuery query) async {
     lastQuery = query;
     return CashierBillResult(
@@ -125,8 +135,11 @@ class _TestBillRepository implements CashierBillRepository {
   Future<void> unCheckout({
     required String orderNo,
     required String reason,
+    bool offlineRefundConfirmed = false,
     String? approvalToken,
-  }) async {}
+  }) async {
+    throw UnsupportedError('unCheckout is outside this fixture scenario');
+  }
 
   @override
   Future<void> printReceipt({

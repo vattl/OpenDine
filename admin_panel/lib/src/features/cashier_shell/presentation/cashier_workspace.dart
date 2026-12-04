@@ -1002,6 +1002,9 @@ class _CashierWorkspaceState extends State<CashierWorkspace> {
     currentAccount: widget.currentWorkNo?.isNotEmpty == true
         ? widget.currentWorkNo
         : widget.currentAccount,
+    onLogout: widget.onLogout,
+    permissions: widget.permissions,
+    isSuperAdmin: widget.isSuperAdmin,
   );
 
   Widget _buildManagementHubPage() => CashierManagementHubPage(
@@ -1011,6 +1014,7 @@ class _CashierWorkspaceState extends State<CashierWorkspace> {
     kdsAvailable: widget.kdsAvailable,
     client: widget.client,
     permissions: widget.permissions,
+    isSuperAdmin: widget.isSuperAdmin,
     currentShopId: widget.currentShopId,
     onPasswordChanged: widget.onLogout,
     onOpenKdsDiagnostics: widget.onOpenKdsDiagnostics,
@@ -1024,10 +1028,12 @@ class _CashierWorkspaceState extends State<CashierWorkspace> {
     kdsAvailable: widget.kdsAvailable,
     client: widget.client,
     permissions: widget.permissions,
+    isSuperAdmin: widget.isSuperAdmin,
     currentShopId: widget.currentShopId,
     onPasswordChanged: widget.onLogout,
     onOpenKdsDiagnostics: widget.onOpenKdsDiagnostics,
     kdsRuntime: widget.kdsRuntime,
+    onNavigateToManage: () => _selectSection(CashierSection.manage),
   );
 
   Widget _body() => Stack(

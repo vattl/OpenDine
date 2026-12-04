@@ -62,77 +62,124 @@ class OrderDetailPage extends ConsumerWidget {
   /// 前端先做提示性拦截：这类订单必须先线下退款与账务核对，不提供反结账入口。
   Future<void> _unCheckout(BuildContext context, WidgetRef ref) async {
     final method = order.paymentMethod;
-    final prohibited =
-        method.contains('现金') ||
-        method.contains('扫码') ||
+    final hasOffline = method.contains('现金') ||
         method.contains('收款码') ||
-        method.contains('微信') ||
-        method.contains('支付宝');
-    if (prohibited) {
-      await showDialog<void>(
-        context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('暂不支持反结账'),
-          content: const Text(
-            '该订单包含现金或收款码实收（含组合支付），为避免已到账资金被清空或重复收款，'
-            '请先在收银端完成线下退款与账务核对，再处理该订单。',
-          ),
-          actions: [
-            FilledButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('我知道了'),
-            ),
-          ],
-        ),
-      );
-      return;
-    }
+        method.contains('扫码') ||
+        method.toLowerCase().contains('offline');
 
     final reasonController = TextEditingController();
-    final confirmed = await showDialog<String>(
+    bool offlineConfirmed = false;
+
+    final confirmed = await showDialog<(String, bool)>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('反结账确认'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '订单 ${order.orderNo} 将恢复为未结账，桌台回到占用状态。\n'
-              '若原结账含会员余额，将按本金/赠送金分别退回钱包。',
-              style: context.bodySecondaryStyle,
-            ),
-            const SizedBox(height: MobileMetrics.spaceMd),
-            TextField(
-              controller: reasonController,
-              autofocus: true,
-              maxLength: 200,
-              decoration: const InputDecoration(
-                labelText: '反结账原因（必填）',
-                hintText: '如：顾客要求重开',
+      barrierDismissible: false,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: const Text('反结账确认'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '订单 \ 将恢复为未结账，桌台回到占用状态。\n'
+                '若原结账含会员余额，将按本金/赠送金分别退回钱包。',
+                style: context.bodySecondaryStyle,
               ),
+              if (hasOffline) ...[
+                const SizedBox(height: MobileMetrics.spaceSm),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFFBEB),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFFDE68A)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        '该订单包含线下收款（收款码/现金），需人工退款核销：',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFF92400E),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      InkWell(
+                        onTap: () => setDialogState(() => offlineConfirmed = !offlineConfirmed),
+                        child: Row(
+                          children: [
+                            Checkbox(
+                              value: offlineConfirmed,
+                              activeColor: const Color(0xFFD97706),
+                              onChanged: (v) => setDialogState(() => offlineConfirmed = v ?? false),
+                            ),
+                            const Expanded(
+                              child: Text(
+                                '我已线下退还顾客款项并核对无误',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.bold,
+                                  color: Color(0xFF78350F),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: MobileMetrics.spaceMd),
+              TextField(
+                controller: reasonController,
+                autofocus: true,
+                maxLength: 200,
+                decoration: const InputDecoration(
+                  labelText: '反结账原因（必填）',
+                  hintText: '如：顾客要求重开',
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (hasOffline && !offlineConfirmed) {
+                  ScaffoldMessenger.of(ctx).showSnackBar(
+                    const SnackBar(content: Text('请先线下退还顾客款项并勾选确认框')),
+                  );
+                  return;
+                }
+                final r = reasonController.text.trim();
+                if (r.isEmpty) {
+                  ScaffoldMessenger.of(ctx).showSnackBar(
+                    const SnackBar(content: Text('请输入反结账原因')),
+                  );
+                  return;
+                }
+                Navigator.of(dialogContext).pop((r, offlineConfirmed));
+              },
+              child: const Text('确认反结账'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dialogContext).pop(),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(
-              dialogContext,
-            ).pop(reasonController.text.trim()),
-            child: const Text('确认反结账'),
-          ),
-        ],
       ),
     );
-    if (confirmed == null || confirmed.isEmpty || !context.mounted) return;
+    if (confirmed == null || confirmed.$1.isEmpty || !context.mounted) return;
     try {
       await ref
           .read(posRepositoryProvider)
-          .unCheckout(orderNo: order.orderNo, reason: confirmed);
+          .unCheckout(
+            orderNo: order.orderNo,
+            reason: confirmed.$1,
+          );
       if (!context.mounted) return;
       ref.invalidate(orderRepositoryProvider);
       Navigator.of(context).pop();

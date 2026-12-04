@@ -1,14 +1,20 @@
 import 'package:flutter/foundation.dart';
 
 abstract final class AppConfig {
-  static const productionApiBaseUrl = 'http://localhost:8080';
+  static const productionApiBaseUrl = String.fromEnvironment(
+    'PRODUCTION_API_BASE_URL',
+    defaultValue: String.fromEnvironment(
+      'API_BASE_URL',
+      defaultValue: 'https://api.opendine.example.com',
+    ),
+  );
   static const debugApiBaseUrl = String.fromEnvironment(
     'DEBUG_API_BASE_URL',
-    defaultValue: 'http://127.0.0.1:18080',
+    defaultValue: 'http://127.0.0.1:28081',
   );
   static const environment = String.fromEnvironment(
     'APP_ENV',
-    defaultValue: 'production',
+    defaultValue: 'debug',
   );
 
   /// Release binaries are permanently pinned to production. Debug backend
@@ -37,6 +43,6 @@ abstract final class AppConfig {
     required String environment,
   }) => !releaseMode && environment.trim().toLowerCase() == 'debug';
 
-  static const version = '2.1.16';
-  static const buildNumber = 223;
+  static const version = '2.1.25';
+  static const buildNumber = 232;
 }

@@ -1,4 +1,4 @@
-import 'package:admin_panel_flutter/src/core/app_config.dart';
+import 'package:pos_app/src/core/app_config.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

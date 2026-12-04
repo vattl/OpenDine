@@ -10,8 +10,8 @@ class DailyReport {
     required this.netRevenue,
     required this.totalDiscount,
     required this.totalRefund,
-    this.totalCollectionsFen = 0,
-    double? totalCollections,
+    this.totalCollectionsFen,
+    this.totalCollections,
     this.receivableSummary,
     required this.metadata,
     required this.summary,
@@ -22,7 +22,7 @@ class DailyReport {
     required this.exceptions,
     required this.topDishes,
     this.printableText,
-  }) : totalCollections = totalCollections ?? netRevenue;
+  });
 
   final double totalAmount;
   final int orderCount;
@@ -30,8 +30,8 @@ class DailyReport {
   final double netRevenue;
   final double totalDiscount;
   final double totalRefund;
-  final int totalCollectionsFen;
-  final double totalCollections;
+  final int? totalCollectionsFen;
+  final double? totalCollections;
   final DailyReportReceivableSummary? receivableSummary;
 
   final DailyReportMetadata metadata;
@@ -54,10 +54,8 @@ class DailyReport {
     final disc = d(m['totalDiscount'] ?? m['discountAmount']);
     final ref = d(m['totalRefund'] ?? m['refundAmount']);
     final cnt = i(m['orderCount']);
-    final totalCollFen = i(m['totalCollectionsFen'] ?? m['total_collections_fen']);
-    final totalColl = m['totalCollections'] != null || m['total_collections'] != null
-        ? d(m['totalCollections'] ?? m['total_collections'])
-        : (totalCollFen > 0 ? totalCollFen / 100.0 : net);
+    final totalCollFen = unavailableFinancialCollections(m) ? null : nullableFinancialInt(financialAlias(m, ['totalCollectionsFen', 'total_collections_fen']));
+    final totalColl = financialCollectionAmount(m);
     final recRaw = m['receivableSummary'] ?? m['receivable_summary'];
 
     return DailyReport(
@@ -99,30 +97,35 @@ class DailyReportReceivableSummary {
     required this.reversedFen,
     required this.outstandingFen,
     required this.cutoffLedgerId,
+    this.status,
   });
 
-  final int chargedFen;
-  final int collectedFen;
-  final int writeoffFen;
-  final int reversedFen;
-  final int outstandingFen;
+  final int? chargedFen;
+  final int? collectedFen;
+  final int? writeoffFen;
+  final int? reversedFen;
+  final int? outstandingFen;
   final int cutoffLedgerId;
+  final String? status;
+  bool get isAvailable => chargedFen != null && collectedFen != null && writeoffFen != null && reversedFen != null && outstandingFen != null;
 
-  double get chargedAmount => chargedFen / 100.0;
-  double get collectedAmount => collectedFen / 100.0;
-  double get writeoffAmount => writeoffFen / 100.0;
-  double get reversedAmount => reversedFen / 100.0;
-  double get outstandingAmount => outstandingFen / 100.0;
+  double? get chargedAmount => chargedFen == null ? null : chargedFen! / 100.0;
+  double? get collectedAmount => collectedFen == null ? null : collectedFen! / 100.0;
+  double? get writeoffAmount => writeoffFen == null ? null : writeoffFen! / 100.0;
+  double? get reversedAmount => reversedFen == null ? null : reversedFen! / 100.0;
+  double? get outstandingAmount => outstandingFen == null ? null : outstandingFen! / 100.0;
 
   factory DailyReportReceivableSummary.fromJson(Object? raw) {
     final m = raw is Map ? raw.cast<String, Object?>() : const <String, Object?>{};
     int i(Object? v) => v is num ? v.toInt() : int.tryParse('$v') ?? 0;
+    final unavailable = m['status'] == 'NOT_ATTRIBUTABLE_TO_PAYMENT_MERCHANT';
     return DailyReportReceivableSummary(
-      chargedFen: i(m['chargedFen'] ?? m['charged_fen']),
-      collectedFen: i(m['collectedFen'] ?? m['collected_fen']),
-      writeoffFen: i(m['writeoffFen'] ?? m['writeoff_fen']),
-      reversedFen: i(m['reversedFen'] ?? m['reversed_fen']),
-      outstandingFen: i(m['outstandingFen'] ?? m['outstanding_fen']),
+      status: m['status'] as String?,
+      chargedFen: unavailable ? null : nullableFinancialInt(financialAlias(m, ['chargedFen', 'charged_fen'])),
+      collectedFen: unavailable ? null : nullableFinancialInt(financialAlias(m, ['collectedFen', 'collected_fen'])),
+      writeoffFen: unavailable ? null : nullableFinancialInt(financialAlias(m, ['writeoffFen', 'writeoff_fen'])),
+      reversedFen: unavailable ? null : nullableFinancialInt(financialAlias(m, ['reversedFen', 'reversed_fen'])),
+      outstandingFen: unavailable ? null : nullableFinancialInt(financialAlias(m, ['outstandingFen', 'outstanding_fen'])),
       cutoffLedgerId: i(m['cutoffLedgerId'] ?? m['cutoff_ledger_id']),
     );
   }
@@ -215,9 +218,7 @@ class DailyReportSummary {
       totalDiscount: d(m['totalDiscount']),
       netRevenue: net,
       totalRefund: d(m['totalRefund']),
-      totalCollections: m['totalCollections'] != null || m['total_collections'] != null
-          ? d(m['totalCollections'] ?? m['total_collections'])
-          : null,
+      totalCollections: financialCollectionAmount(m),
       orderCount: cnt,
       dinerCount: diners > 0 ? diners : cnt,
       avgOrderAmount: d(m['avgOrderAmount'] ?? (cnt > 0 ? net / cnt : 0)),
@@ -432,4 +433,45 @@ class DailyReportTopDish {
       percentage: d(m['percentage']),
     );
   }
+}
+
+// Presence-aware financial aliases preserve explicit null instead of trying a different measure.
+Object? financialAlias(Map<String, Object?> values, List<String> keys) {
+  for (final key in keys) { if (values.containsKey(key)) return values[key]; }
+  return null;
+}
+double? nullableFinancialMoney(Object? value) {
+  final parsed = value is num ? value.toDouble() : double.tryParse('$value');
+  return parsed != null && parsed.isFinite ? parsed : null;
+}
+int? nullableFinancialInt(Object? value) {
+  final parsed = nullableFinancialMoney(value);
+  if (parsed == null || parsed.abs() > 9007199254740991 || parsed.truncateToDouble() != parsed) return null;
+  return parsed.toInt();
+}
+
+bool financialScopeUnavailable(Map<String, Object?> values) {
+  final bridge = values['financial_bridge'];
+  if (bridge is Map && bridge['status'] == 'OBSERVED' && bridge['ancillary_scope'] == 'NOT_ATTRIBUTABLE_TO_PAYMENT_MERCHANT') return true;
+  if (values['status'] == 'LEGACY_RECORDED') return false;
+  return values['status'] == 'NOT_ATTRIBUTABLE_TO_PAYMENT_MERCHANT' || values['ancillary_scope'] == 'NOT_ATTRIBUTABLE_TO_PAYMENT_MERCHANT';
+}
+
+bool unavailableFinancialCollections(Map<String, Object?> values) {
+  if (financialScopeUnavailable(values)) return true;
+  final hasYuan = values.containsKey('total_collections') || values.containsKey('totalCollections');
+  final hasFen = values.containsKey('total_collections_fen') || values.containsKey('totalCollectionsFen');
+  final yuan = nullableFinancialMoney(financialAlias(values, ['total_collections', 'totalCollections']));
+  final fen = nullableFinancialInt(financialAlias(values, ['total_collections_fen', 'totalCollectionsFen']));
+  if ((hasYuan && yuan == null) || (hasFen && fen == null)) return true;
+  return hasYuan && hasFen && (yuan! * 100 - fen!).abs() > 0.000001;
+}
+
+double? financialCollectionAmount(Map<String, Object?> values) {
+  if (unavailableFinancialCollections(values)) return null;
+  if (values.containsKey('total_collections_fen') || values.containsKey('totalCollectionsFen')) {
+    final fen = nullableFinancialInt(financialAlias(values, ['total_collections_fen', 'totalCollectionsFen']));
+    return fen == null ? null : fen / 100.0;
+  }
+  return nullableFinancialMoney(financialAlias(values, ['total_collections', 'totalCollections']));
 }

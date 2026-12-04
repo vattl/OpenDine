@@ -56,6 +56,7 @@ class KdsWorkflowServePrintTimingTest {
         detail.setMId(1001);
         detail.setName("油边王");
         detail.setQuantity("2");
+        detail.setOrder_rece("rec_order");
         when(orderDetailService.getById(501)).thenReturn(detail);
     }
 

@@ -34,6 +34,7 @@ class SettingsDetailPage extends StatefulWidget {
     required this.onBack,
     this.client,
     this.permissions = const {},
+    this.isSuperAdmin = false,
     this.currentShopId,
     this.onPasswordChanged,
     this.kdsRuntime,
@@ -48,6 +49,7 @@ class SettingsDetailPage extends StatefulWidget {
   /// 接口调试目的地所需的客户端与权限（原「更多」页迁移而来）。
   final AdminApiClient? client;
   final Set<String> permissions;
+  final bool isSuperAdmin;
   final int? currentShopId;
   final VoidCallback? onPasswordChanged;
   final CashierKdsRuntime? kdsRuntime;
@@ -89,7 +91,22 @@ class SettingsDetailPageState extends State<SettingsDetailPage> {
 
   @override
   Widget build(BuildContext context) {
-    final sections = widget.destination.sections;
+    final sections = widget.destination.visibleSections(
+      widget.permissions,
+      isSuperAdmin: widget.isSuperAdmin,
+    );
+    if (sections.isEmpty) {
+      return Center(
+        child: SettingsEmptyState(
+          title: '暂无可用功能',
+          description: '您没有该模块的管理权限，请联系超级管理员配置。',
+        ),
+      );
+    }
+    final selectedSection =
+        (_selectedSection >= 0 && _selectedSection < sections.length)
+            ? _selectedSection
+            : 0;
     // The workspace retains inactive tabs using Offstage + TickerMode.
     final active = TickerMode.of(context);
     return PopScope(
@@ -98,64 +115,62 @@ class SettingsDetailPageState extends State<SettingsDetailPage> {
         if (!didPop && active) requestBack();
       },
       child: Column(
-    children: [
-      Container(
-        height: 52,
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        decoration: BoxDecoration(
-          color: context.cashier.surface,
-          border: Border(
-            bottom: BorderSide(
-              color: context.cashier.border)),
-        ),
-        child: Row(
-              children: [
-                if (widget.showBack)
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (widget.showBack)
+            Container(
+              height: 52,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              decoration: BoxDecoration(
+                color: context.cashier.surface,
+                border: Border(
+                  bottom: BorderSide(color: context.cashier.border),
+                ),
+              ),
+              child: Row(
+                children: [
                   IconButton(
-                      key: const Key('settings-back'),
+                    key: const Key('settings-back'),
                     tooltip: '返回',
                     onPressed: requestBack,
-                      icon: const Icon(Icons.arrow_back, size: 20),
+                    icon: const Icon(Icons.arrow_back, size: 20),
                   ),
-                Expanded(
-                          child: Text(
-                            widget.destination.label,
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                        ),
-                Text(
-                  '当前门店',
-                              style: TextStyle(
-                                fontSize: 12,
-                    color: context.cashier.inkMuted,
-                              ),
-                            ),
-                          ],
-                        ),
-                ),
-          _SettingsTopNavigation(
-                  sections: sections,
-                  selectedIndex: _selectedSection,
-                  onSelected: _selectSection,
-                ),
-                const Divider(height: 1),
-                Expanded(child: KeyedSubtree(
-              key: ValueKey(
-                '${widget.destination.name}-${widget.currentShopId}-${sections[_selectedSection].id}',
+                  Expanded(
+                    child: Text(
+                      widget.destination.label,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    '当前门店',
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: context.cashier.inkMuted,
+                    ),
+                  ),
+                ],
               ),
-              child: Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 1440),
-                  child: _sectionBody(sections[_selectedSection]),
             ),
+          _SettingsTopNavigation(
+            sections: sections,
+            selectedIndex: selectedSection,
+            onSelected: _selectSection,
+          ),
+          Expanded(
+            child: SizedBox.expand(
+              child: KeyedSubtree(
+                key: ValueKey(
+                  '${widget.destination.name}-${widget.currentShopId}-${sections[selectedSection].id}',
+                ),
+                child: _sectionBody(sections[selectedSection]),
               ),
-        ),
+            ),
+          ),
+        ],
       ),
-    ],
-  ),
     );
   }
 
@@ -165,6 +180,8 @@ class SettingsDetailPageState extends State<SettingsDetailPage> {
         key: ValueKey('store-section-${section.id}'),
         repository: widget.repository,
         section: section,
+        permissions: widget.permissions,
+        isSuperAdmin: widget.isSuperAdmin,
         onDirtyChanged: (dirty) => _isPageDirty = dirty,
       );
     }
@@ -179,6 +196,7 @@ class SettingsDetailPageState extends State<SettingsDetailPage> {
       return CashierPaymentConfigPage(
         repository: widget.paymentRepository,
         permissions: widget.permissions,
+        isSuperAdmin: widget.isSuperAdmin,
         onDirtyChanged: (dirty) => _isPageDirty = dirty,
       );
     }
@@ -186,6 +204,8 @@ class SettingsDetailPageState extends State<SettingsDetailPage> {
       return CashierSettingsAccessEvaluatePage(
         repository: widget.repository,
         section: section,
+        permissions: widget.permissions,
+        isSuperAdmin: widget.isSuperAdmin,
         approvalRepository: widget.client == null
             ? null
             : AccessApprovalRepository(widget.client!),
@@ -255,6 +275,7 @@ class SettingsDetailPageState extends State<SettingsDetailPage> {
         storeName: widget.storeName,
         currentShopId: widget.currentShopId,
         permissions: widget.permissions,
+        isSuperAdmin: widget.isSuperAdmin,
       );
     }
     if (widget.destination == SettingsDestination.version) {
@@ -309,11 +330,15 @@ class _SettingsTopNavigation extends StatelessWidget {
   final ValueChanged<int> onSelected;
 
   @override
-  Widget build(BuildContext context) => ColoredBox(
-    color: context.cashier.surface,
+  Widget build(BuildContext context) => Container(
+    width: double.infinity,
+    decoration: BoxDecoration(
+      color: context.cashier.surface,
+      border: Border(bottom: BorderSide(color: context.cashier.border)),
+    ),
     child: SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
       child: Row(
         children: [
           for (var index = 0; index < sections.length; index++) ...[
@@ -323,7 +348,7 @@ class _SettingsTopNavigation extends StatelessWidget {
               onTap: () => onSelected(index),
               compact: true,
             ),
-            if (index != sections.length - 1) const SizedBox(width: 6),
+            if (index != sections.length - 1) const SizedBox(width: 8),
           ],
         ],
       ),

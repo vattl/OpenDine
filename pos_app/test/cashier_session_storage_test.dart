@@ -1,7 +1,7 @@
-import 'package:admin_panel_flutter/src/core/shop_summary.dart';
-import 'package:admin_panel_flutter/src/features/auth/data/cashier_account_storage.dart';
-import 'package:admin_panel_flutter/src/features/auth/data/cashier_session_storage.dart';
-import 'package:admin_panel_flutter/src/features/auth/domain/auth_models.dart';
+import 'package:pos_app/src/core/shop_summary.dart';
+import 'package:pos_app/src/features/auth/data/cashier_account_storage.dart';
+import 'package:pos_app/src/features/auth/data/cashier_session_storage.dart';
+import 'package:pos_app/src/features/auth/domain/auth_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

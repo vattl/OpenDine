@@ -2255,7 +2255,7 @@ class _CashierPrintingTemplateDesignerDialogState
                   Expanded(
                     child: TextField(
                       decoration: const InputDecoration(
-                        labelText: '自定义主标题文案 (如: 欢迎光临老肥烧烤 / 总单结账)',
+                        labelText: '自定义主标题文案 (如: 欢迎光临本店 / 总单结账)',
                         isDense: true,
                         border: OutlineInputBorder(),
                       ),

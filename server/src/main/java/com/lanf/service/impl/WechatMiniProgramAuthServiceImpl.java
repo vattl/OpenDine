@@ -2,18 +2,18 @@ package com.lanf.service.impl;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.lanf.entity.User;
+import com.lanf.saas.miniprogram.service.WechatMiniProgramCredentialResolver;
 import com.lanf.service.IUserService;
 import com.lanf.service.WechatMiniProgramAuthService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestTemplate;
 
-import java.util.Date;
 import java.util.Map;
 
 @Service
@@ -25,10 +25,13 @@ public class WechatMiniProgramAuthServiceImpl implements WechatMiniProgramAuthSe
     private final ObjectMapper objectMapper;
     private final IUserService userService;
 
-    @Value("${weixin.appid}")
+    @Autowired(required = false)
+    private WechatMiniProgramCredentialResolver credentialResolver;
+
+    @Value("${weixin.appid:}")
     private String appid;
 
-    @Value("${weixin.secret}")
+    @Value("${weixin.secret:}")
     private String appsecret;
 
     public WechatMiniProgramAuthServiceImpl(RestTemplate restTemplate,
@@ -41,12 +44,46 @@ public class WechatMiniProgramAuthServiceImpl implements WechatMiniProgramAuthSe
 
     @Override
     public String exchangeCodeForOpenid(String code) {
+        try {
+            return exchangeCodeForLogin(code);
+        } catch (RestrictedLogin restricted) {
+            if (restricted.isProvenOriginal()) return restricted.getPhysicalOpenid();
+            throw restricted;
+        }
+    }
+
+    @Override
+    public String exchangeCodeForLogin(String code) {
+        return exchange(code, true);
+    }
+
+    @Override
+    public String verifyExchangeOnly(String code) {
+        return exchange(code, false);
+    }
+
+    private String exchange(String code, boolean persistLogin) {
         if (!StringUtils.hasText(code)) {
             throw new IllegalArgumentException("code不能为空");
         }
+        String effectiveAppId = appid;
+        String effectiveSecret = appsecret;
+        if (credentialResolver != null) {
+            WechatMiniProgramCredentialResolver.ResolvedCredentials resolved = credentialResolver.resolveForCurrentContext();
+            if (!resolved.isUsable()) {
+                throw new IllegalStateException(StringUtils.hasText(resolved.getReason())
+                        ? resolved.getReason()
+                        : "当前商户尚未配置微信小程序 AppID/AppSecret");
+            }
+            effectiveAppId = resolved.getAppId();
+            effectiveSecret = resolved.getAppSecret();
+        }
+        if (!StringUtils.hasText(effectiveAppId) || !StringUtils.hasText(effectiveSecret)) {
+            throw new IllegalStateException("小程序 AppID 或 AppSecret 未配置，请前往管理端【小程序管理】完成配置");
+        }
         String url = "https://api.weixin.qq.com/sns/jscode2session"
-                + "?appid=" + appid
-                + "&secret=" + appsecret
+                + "?appid=" + effectiveAppId
+                + "&secret=" + effectiveSecret
                 + "&js_code=" + code.trim()
                 + "&grant_type=authorization_code";
         try {
@@ -67,19 +104,19 @@ public class WechatMiniProgramAuthServiceImpl implements WechatMiniProgramAuthSe
             }
             String openid = (String) response.get("openid");
             String sessionKey = (String) response.get("session_key");
-            if (!StringUtils.hasText(openid)) {
+            if (!StringUtils.hasText(openid) || !openid.equals(openid.trim()) || openid.length() > 64) {
                 throw new IllegalStateException("未返回有效的openid");
             }
             if (!StringUtils.hasText(sessionKey)) {
                 throw new IllegalStateException("未返回有效的sessionKey");
             }
-            upsertUser(openid.trim(), sessionKey.trim());
-            return openid.trim();
+            if (persistLogin) userService.persistOfficialWechatLogin(openid, sessionKey);
+            return openid;
         } catch (RestClientException e) {
-            log.error("调用微信 jscode2session 失败", e);
-            throw new IllegalStateException("网络请求失败: " + e.getMessage());
+            log.warn("WeChat login provider unavailable");
+            throw new IllegalStateException("WeChat login provider unavailable");
         } catch (JsonProcessingException e) {
-            log.error("解析微信 jscode2session 响应失败", e);
+            log.warn("Invalid WeChat login provider response");
             throw new IllegalStateException("数据解析错误");
         }
     }
@@ -89,37 +126,8 @@ public class WechatMiniProgramAuthServiceImpl implements WechatMiniProgramAuthSe
         if (StringUtils.hasText(wxCode)) {
             return exchangeCodeForOpenid(wxCode);
         }
-        if (StringUtils.hasText(openid)) {
-            return openid.trim();
-        }
+
         return null;
     }
 
-    private void upsertUser(String openid, String sessionKey) {
-        User user = userService.getUserByOpenid(openid);
-        if (user == null) {
-            user = new User();
-            user.setOpenid(openid);
-            user.setTime(new Date());
-            user.setUser_type(0);
-            user.setSession_key(sessionKey);
-            userService.save(user);
-            return;
-        }
-        user.setSession_key(sessionKey);
-        Date registerTime = user.getTime() != null ? user.getTime() : new Date();
-        if (user.getTime() == null) {
-            user.setTime(registerTime);
-        }
-        user.setUser_type(isRegisteredOver7Days(registerTime) ? 1 : 0);
-        userService.updateById(user);
-    }
-
-    private static boolean isRegisteredOver7Days(Date registerTime) {
-        if (registerTime == null) {
-            return false;
-        }
-        long sevenDaysMillis = 7L * 24 * 60 * 60 * 1000;
-        return (System.currentTimeMillis() - registerTime.getTime()) > sevenDaysMillis;
-    }
 }

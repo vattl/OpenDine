@@ -36,6 +36,7 @@ build/
 .env.debug
 .local/
 !.env.debug.example
+!.env.example
 .ai-backup*/
 .ai-runtime/
 .agents/
@@ -49,6 +50,7 @@ __pycache__/
 .env
 .env.*
 !.env.debug.example
+!.env.example
 *.pem
 *.pfx
 *.p12

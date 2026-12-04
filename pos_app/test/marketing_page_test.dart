@@ -1,9 +1,9 @@
 import 'dart:convert';
 
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/data/cashier_settings_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/presentation/cashier_settings_marketing_page.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/presentation/cashier_settings_shared.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/features/cashier_settings/data/cashier_settings_repository.dart';
+import 'package:pos_app/src/features/cashier_settings/presentation/cashier_settings_marketing_page.dart';
+import 'package:pos_app/src/features/cashier_settings/presentation/cashier_settings_shared.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

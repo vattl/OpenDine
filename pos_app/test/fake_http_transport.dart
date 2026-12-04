@@ -1,4 +1,4 @@
-import 'package:admin_panel_flutter/src/core/http_transport.dart';
+import 'package:pos_app/src/core/http_transport.dart';
 
 class RecordedRequest {
   const RecordedRequest({

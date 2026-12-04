@@ -1,4 +1,4 @@
-import 'package:admin_panel_flutter/src/features/pos/data/pending_order_submission_store.dart';
+import 'package:pos_app/src/features/pos/data/pending_order_submission_store.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

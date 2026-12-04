@@ -1,0 +1,28 @@
+{
+  "actionId": "table.live.read",
+  "version": 1,
+  "description": "查询当前单一门店的实时桌台占用、各区域开台率、在台未结金额及今日午市/晚市/夜宵分时段单量营收（严禁跨店）",
+  "risk": "READ",
+  "permission": "order:view",
+  "entitlement": "ai.chat.use",
+  "roles": [
+    "OWNER",
+    "MANAGER",
+    "STAFF"
+  ],
+  "preconditions": [
+    "POS_MAPPED_STORE"
+  ],
+  "executorKey": "merchantReadQueryService",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "areaCode": {
+        "type": "string",
+        "maxLength": 32
+      }
+    },
+    "required": []
+  }
+}

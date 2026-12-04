@@ -4,11 +4,13 @@ import '../../mobile/responsive/breakpoints.dart';
 import 'cashier_tokens.dart';
 
 enum CashierSection {
+  home('首页', Icons.home_rounded),
   table('桌台', Icons.grid_view_rounded),
   ordering('点餐', Icons.restaurant_menu_rounded),
   bills('账单', Icons.receipt_long_rounded),
   members('会员', Icons.people_alt_outlined),
   dishStatus('菜品', Icons.room_service_outlined),
+  report('报表', Icons.bar_chart_rounded),
   shift('当班', Icons.schedule_rounded),
   manage('管理', Icons.dashboard_customize_outlined),
   settings('设置', Icons.settings_outlined);
@@ -19,11 +21,13 @@ enum CashierSection {
   final IconData icon;
 
   static const valuesSet = <CashierSection>{
+    home,
     table,
     ordering,
     bills,
     members,
     dishStatus,
+    report,
     shift,
     manage,
     settings,
@@ -50,10 +54,12 @@ class CashierShell extends StatelessWidget {
     this.cashierWorkNo,
     this.hangOrderCount = 0,
     this.fulfillmentCount = 0,
+    this.reservationCount = 0,
     this.onToggleTheme,
     this.isDarkMode,
     this.onOpenHangPool,
     this.onOpenFulfillment,
+    this.onOpenReservations,
     this.onSwitchAccount,
     this.onOpenProfile,
     this.onLogout,
@@ -64,6 +70,15 @@ class CashierShell extends StatelessWidget {
     this.onToggleCollapse,
     this.showSidebar = true,
     this.bodyPadding,
+    this.showHomeBack = false,
+    this.activeSectionLabel,
+    this.onReturnHome,
+    this.onOpenWallpaper,
+    this.translucentTopBar = false,
+    this.topBarBackgroundColor,
+    this.topBarBorderColor,
+    this.bodyBackgroundColor,
+    this.backgroundBackdrop,
   });
 
   static const sidebarWidth = 92.0;
@@ -105,10 +120,12 @@ class CashierShell extends StatelessWidget {
   final String? cashierWorkNo;
   final int hangOrderCount;
   final int fulfillmentCount;
+  final int reservationCount;
   final VoidCallback? onToggleTheme;
   final bool? isDarkMode;
   final VoidCallback? onOpenHangPool;
   final VoidCallback? onOpenFulfillment;
+  final VoidCallback? onOpenReservations;
   final VoidCallback? onSwitchAccount;
   final VoidCallback? onOpenProfile;
   final VoidCallback? onLogout;
@@ -125,6 +142,33 @@ class CashierShell extends StatelessWidget {
   /// 工作区外部边距；为空时默认在手机横屏取 6dp、桌面/平板取 16dp
   final EdgeInsetsGeometry? bodyPadding;
 
+  /// 是否在顶栏左侧展示 `< 首页` 返回按键与当前模块标识（无侧栏模式下子页面使用）
+  final bool showHomeBack;
+
+  /// 当前模块展示文案（位于 `< 首页` 右侧）
+  final String? activeSectionLabel;
+
+  /// 点击 `< 首页` 或品牌头像返回首页的回调
+  final VoidCallback? onReturnHome;
+
+  /// 顶栏自定义背景快捷入口（仅在首页传入）
+  final VoidCallback? onOpenWallpaper;
+
+  /// 是否启用 r5 轻盈通透顶栏尺寸与毛玻璃配色
+  final bool translucentTopBar;
+
+  /// 顶栏背景覆写色
+  final Color? topBarBackgroundColor;
+
+  /// 顶栏底部边框覆写色
+  final Color? topBarBorderColor;
+
+  /// 工作区背景覆写色
+  final Color? bodyBackgroundColor;
+
+  /// 铺满整屏（含顶栏背后）的自定义壁纸层
+  final Widget? backgroundBackdrop;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -132,7 +176,10 @@ class CashierShell extends StatelessWidget {
     final effectiveBrandText = brandText.trim().isEmpty ? storeText : brandText;
 
     final regularSections = CashierSection.values.where(
-      (s) => s != CashierSection.settings && visibleSections.contains(s),
+      (s) =>
+          s != CashierSection.home &&
+          s != CashierSection.settings &&
+          visibleSections.contains(s),
     );
     final hasSettings = visibleSections.contains(CashierSection.settings);
 
@@ -140,8 +187,66 @@ class CashierShell extends StatelessWidget {
     final isCompact = context.isCompact && !isPhoneLandscape;
     final isMedium = context.isMedium;
     final effectiveCollapsed = collapsed || isMedium || isPhoneLandscape;
+    final resolvedBodyBg = backgroundBackdrop != null
+        ? Colors.transparent
+        : (bodyBackgroundColor ?? theme.scaffoldBackgroundColor);
 
     if (isCompact) {
+      final content = SafeArea(
+        bottom: false,
+        child: Column(
+          children: [
+            _MobileTopBar(
+              storeText: effectiveBrandText,
+              storeTitle: storeTitle,
+              connectionText: connectionText,
+              connected: connected,
+              timeText: timeText,
+              dateText: dateText,
+              cashierName: cashierName ?? '张晓峰',
+              cashierWorkNo: cashierWorkNo ?? '0801',
+              hangOrderCount: hangOrderCount,
+              fulfillmentCount: fulfillmentCount,
+              reservationCount: reservationCount,
+              onToggleTheme: onToggleTheme,
+              isDarkMode: isDarkMode ?? (theme.brightness == Brightness.dark),
+              onOpenHangPool: onOpenHangPool,
+              onOpenFulfillment: onOpenFulfillment,
+              onOpenReservations: onOpenReservations,
+              onSwitchAccount: onSwitchAccount,
+              onOpenProfile: onOpenProfile,
+              onLogout: onLogout,
+              leadingActions: leadingActions,
+              actions: topActions,
+              showHomeBack: showHomeBack,
+              activeSectionLabel: activeSectionLabel,
+              onReturnHome: onReturnHome,
+              translucentTopBar: translucentTopBar,
+              topBarBackgroundColor: topBarBackgroundColor,
+              topBarBorderColor: topBarBorderColor,
+            ),
+            Expanded(
+              child: ColoredBox(
+                color: resolvedBodyBg,
+                child: Padding(
+                  padding: bodyPadding ?? const EdgeInsets.all(8),
+                  child: body,
+                ),
+              ),
+            ),
+            if (bottomBar != null)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: tokens.surface,
+                  border: Border(top: BorderSide(color: tokens.border)),
+                ),
+                child: bottomBar,
+              ),
+          ],
+        ),
+      );
+
       return Scaffold(
         backgroundColor: theme.scaffoldBackgroundColor,
         bottomNavigationBar: showSidebar
@@ -151,176 +256,159 @@ class CashierShell extends StatelessWidget {
                 onSectionChanged: onSectionChanged,
               )
             : null,
-        body: SafeArea(
-          bottom: false,
-          child: Column(
-            children: [
-              _MobileTopBar(
-                storeText: effectiveBrandText,
-                storeTitle: storeTitle,
-                connectionText: connectionText,
-                connected: connected,
-                timeText: timeText,
-                dateText: dateText,
-                cashierName: cashierName ?? '张晓峰',
-                cashierWorkNo: cashierWorkNo ?? '0801',
-                hangOrderCount: hangOrderCount,
-                fulfillmentCount: fulfillmentCount,
-                onToggleTheme: onToggleTheme,
-                isDarkMode: isDarkMode ?? (theme.brightness == Brightness.dark),
-                onOpenHangPool: onOpenHangPool,
-                onOpenFulfillment: onOpenFulfillment,
-                onSwitchAccount: onSwitchAccount,
-                onOpenProfile: onOpenProfile,
-                onLogout: onLogout,
-                leadingActions: leadingActions,
-                actions: topActions,
-              ),
-              Expanded(
-                child: ColoredBox(
-                  color: theme.scaffoldBackgroundColor,
-                  child: Padding(
-                    padding: bodyPadding ?? const EdgeInsets.all(8),
-                    child: body,
-                  ),
-                ),
-              ),
-              if (bottomBar != null)
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                  decoration: BoxDecoration(
-                    color: tokens.surface,
-                    border: Border(top: BorderSide(color: tokens.border)),
-                  ),
-                  child: bottomBar,
-                ),
-            ],
-          ),
+        body: Stack(
+          fit: StackFit.expand,
+          children: [
+            Positioned.fill(
+              child: backgroundBackdrop ?? const SizedBox.shrink(),
+            ),
+            content,
+          ],
         ),
       );
     }
 
-    return Scaffold(
-      backgroundColor: theme.scaffoldBackgroundColor,
-      body: Column(
-        children: [
-          // 顶部状态栏常驻置顶 (全宽 100%)
-          _TopBar(
-            storeText: effectiveBrandText,
-            storeTitle: storeTitle,
-            connectionText: connectionText,
-            connected: connected,
-            kdsAvailable: kdsAvailable,
-            kdsText: kdsText,
-            timeText: timeText,
-            dateText: dateText,
-            cashierName: cashierName ?? '张晓峰',
-            cashierWorkNo: cashierWorkNo ?? '0801',
-            hangOrderCount: hangOrderCount,
-            fulfillmentCount: fulfillmentCount,
-            onToggleTheme: onToggleTheme,
-            isDarkMode: isDarkMode ?? (theme.brightness == Brightness.dark),
-            onOpenHangPool: onOpenHangPool,
-            onOpenFulfillment: onOpenFulfillment,
-            onSwitchAccount: onSwitchAccount,
-            onOpenProfile: onOpenProfile,
-            onLogout: onLogout,
-            leadingActions: leadingActions,
-            actions: topActions,
-          ),
+    final desktopContent = Column(
+      children: [
+        // 顶部状态栏常驻置顶 (全宽 100%)
+        _TopBar(
+          storeText: effectiveBrandText,
+          storeTitle: storeTitle,
+          connectionText: connectionText,
+          connected: connected,
+          kdsAvailable: kdsAvailable,
+          kdsText: kdsText,
+          timeText: timeText,
+          dateText: dateText,
+          cashierName: cashierName ?? '张晓峰',
+          cashierWorkNo: cashierWorkNo ?? '0801',
+          hangOrderCount: hangOrderCount,
+          fulfillmentCount: fulfillmentCount,
+          reservationCount: reservationCount,
+          onToggleTheme: onToggleTheme,
+          isDarkMode: isDarkMode ?? (theme.brightness == Brightness.dark),
+          onOpenHangPool: onOpenHangPool,
+          onOpenFulfillment: onOpenFulfillment,
+          onOpenReservations: onOpenReservations,
+          onSwitchAccount: onSwitchAccount,
+          onOpenProfile: onOpenProfile,
+          onLogout: onLogout,
+          leadingActions: leadingActions,
+          actions: topActions,
+          showHomeBack: showHomeBack,
+          activeSectionLabel: activeSectionLabel,
+          onReturnHome: onReturnHome,
+          onOpenWallpaper: onOpenWallpaper,
+          translucentTopBar: translucentTopBar,
+          topBarBackgroundColor: topBarBackgroundColor,
+          topBarBorderColor: topBarBorderColor,
+        ),
 
-          // 主体区域：左侧一级导航栏 + 右侧工作区
-          Expanded(
-            child: Row(
-              children: [
-                // 左侧一级导航栏 (平板 56dp / 电脑 72dp)
-                if (showSidebar)
-                  Container(
-                    width: effectiveCollapsed
-                        ? collapsedSidebarWidth
-                        : sidebarWidth,
-                    decoration: BoxDecoration(
-                      color: tokens.surface,
-                      border: Border(right: BorderSide(color: tokens.border)),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.center,
-                      children: [
-                        SizedBox(height: isPhoneLandscape ? 4 : 10),
-                        Expanded(
-                          child: SingleChildScrollView(
-                            physics: const ClampingScrollPhysics(),
-                            child: SizedBox(
-                              width: double.infinity,
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: [
-                                  for (final section in regularSections)
-                                    Padding(
-                                      padding: EdgeInsets.only(
-                                        bottom: isPhoneLandscape ? 4 : 6,
-                                      ),
-                                      child: _NavigationItem(
-                                        section: section,
-                                        selected: currentSection == section,
-                                        collapsed: effectiveCollapsed,
-                                        compactHeight: isPhoneLandscape,
-                                        onTap: () => onSectionChanged(section),
-                                      ),
+        // 主体区域：左侧一级导航栏（可选） + 右侧工作区
+        Expanded(
+          child: Row(
+            children: [
+              // 左侧一级导航栏 (平板 56dp / 电脑 72dp)
+              if (showSidebar)
+                Container(
+                  width: effectiveCollapsed
+                      ? collapsedSidebarWidth
+                      : sidebarWidth,
+                  decoration: BoxDecoration(
+                    color: tokens.surface,
+                    border: Border(right: BorderSide(color: tokens.border)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      SizedBox(height: isPhoneLandscape ? 4 : 10),
+                      Expanded(
+                        child: SingleChildScrollView(
+                          physics: const ClampingScrollPhysics(),
+                          child: SizedBox(
+                            width: double.infinity,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                for (final section in regularSections)
+                                  Padding(
+                                    padding: EdgeInsets.only(
+                                      bottom: isPhoneLandscape ? 4 : 6,
                                     ),
-                                ],
-                              ),
+                                    child: _NavigationItem(
+                                      section: section,
+                                      selected: currentSection == section,
+                                      collapsed: effectiveCollapsed,
+                                      compactHeight: isPhoneLandscape,
+                                      onTap: () => onSectionChanged(section),
+                                    ),
+                                  ),
+                              ],
                             ),
                           ),
                         ),
-                        if (hasSettings)
-                          Padding(
-                            padding: EdgeInsets.only(
-                              bottom: isPhoneLandscape ? 4 : 6,
-                            ),
-                            child: _NavigationItem(
-                              section: CashierSection.settings,
-                              selected: currentSection == CashierSection.settings,
-                              collapsed: effectiveCollapsed,
-                              compactHeight: isPhoneLandscape,
-                              onTap: () =>
-                                  onSectionChanged(CashierSection.settings),
-                            ),
+                      ),
+                      if (hasSettings)
+                        Padding(
+                          padding: EdgeInsets.only(
+                            bottom: isPhoneLandscape ? 4 : 6,
                           ),
-                        if (onToggleCollapse != null && !isPhoneLandscape)
-                          _CollapseToggle(
+                          child: _NavigationItem(
+                            section: CashierSection.settings,
+                            selected: currentSection == CashierSection.settings,
                             collapsed: effectiveCollapsed,
-                            onTap: onToggleCollapse!,
+                            compactHeight: isPhoneLandscape,
+                            onTap: () =>
+                                onSectionChanged(CashierSection.settings),
                           ),
-                        if (!isPhoneLandscape) const SizedBox(height: 8),
-                      ],
-                    ),
-                  ),
-
-                // 右侧工作区
-                Expanded(
-                  child: ColoredBox(
-                    color: theme.scaffoldBackgroundColor,
-                    child: Padding(
-                      padding: bodyPadding ?? EdgeInsets.all(isPhoneLandscape ? 6 : 16),
-                      child: body,
-                    ),
+                        ),
+                      if (onToggleCollapse != null && !isPhoneLandscape)
+                        _CollapseToggle(
+                          collapsed: effectiveCollapsed,
+                          onTap: onToggleCollapse!,
+                        ),
+                      if (!isPhoneLandscape) const SizedBox(height: 8),
+                    ],
                   ),
                 ),
-              ],
-            ),
-          ),
-          if (bottomBar != null)
-            Container(
-              height: barHeight,
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              decoration: BoxDecoration(
-                color: tokens.surface,
-                border: Border(top: BorderSide(color: tokens.border)),
+
+              // 右侧工作区
+              Expanded(
+                child: ColoredBox(
+                  color: resolvedBodyBg,
+                  child: Padding(
+                    padding:
+                        bodyPadding ?? EdgeInsets.all(isPhoneLandscape ? 6 : 16),
+                    child: body,
+                  ),
+                ),
               ),
-              child: bottomBar,
+            ],
+          ),
+        ),
+        if (bottomBar != null)
+          Container(
+            height: barHeight,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            decoration: BoxDecoration(
+              color: tokens.surface,
+              border: Border(top: BorderSide(color: tokens.border)),
             ),
+            child: bottomBar,
+          ),
+      ],
+    );
+
+    return Scaffold(
+      backgroundColor: theme.scaffoldBackgroundColor,
+      body: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned.fill(
+            child: backgroundBackdrop ?? const SizedBox.shrink(),
+          ),
+          desktopContent,
         ],
       ),
     );
@@ -484,15 +572,24 @@ class _TopBar extends StatelessWidget {
     required this.cashierWorkNo,
     required this.hangOrderCount,
     required this.fulfillmentCount,
+    this.reservationCount = 0,
     this.onToggleTheme,
     required this.isDarkMode,
     this.onOpenHangPool,
     this.onOpenFulfillment,
+    this.onOpenReservations,
     this.onSwitchAccount,
     this.onOpenProfile,
     this.onLogout,
     this.leadingActions = const [],
     required this.actions,
+    this.showHomeBack = false,
+    this.activeSectionLabel,
+    this.onReturnHome,
+    this.onOpenWallpaper,
+    this.translucentTopBar = false,
+    this.topBarBackgroundColor,
+    this.topBarBorderColor,
   });
 
   final String storeText;
@@ -507,281 +604,593 @@ class _TopBar extends StatelessWidget {
   final String cashierWorkNo;
   final int hangOrderCount;
   final int fulfillmentCount;
+  final int reservationCount;
   final VoidCallback? onToggleTheme;
   final bool isDarkMode;
   final VoidCallback? onOpenHangPool;
   final VoidCallback? onOpenFulfillment;
+  final VoidCallback? onOpenReservations;
   final VoidCallback? onSwitchAccount;
   final VoidCallback? onOpenProfile;
   final VoidCallback? onLogout;
   final List<Widget> leadingActions;
   final List<Widget> actions;
+  final bool showHomeBack;
+  final String? activeSectionLabel;
+  final VoidCallback? onReturnHome;
+  final VoidCallback? onOpenWallpaper;
+  final bool translucentTopBar;
+  final Color? topBarBackgroundColor;
+  final Color? topBarBorderColor;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.cashier;
     final isPhoneLandscape = context.isPhoneLandscape;
-    final barHeight = isPhoneLandscape ? 48.0 : CashierShell.barHeight;
-    final btnGap = isPhoneLandscape ? 8.0 : 12.0;
+    final screenWidth = MediaQuery.sizeOf(context).width;
+    final barHeight = isPhoneLandscape
+        ? 48.0
+        : (translucentTopBar
+            ? (screenWidth >= 1500
+                ? 66.0
+                : (screenWidth <= 1120 ? 58.0 : 62.0))
+            : CashierShell.barHeight);
+    final btnGap = isPhoneLandscape
+        ? 8.0
+        : (translucentTopBar ? 8.0 : 12.0);
+    final hPad = isPhoneLandscape
+        ? 10.0
+        : (translucentTopBar
+            ? (screenWidth >= 1500
+                ? 24.0
+                : (screenWidth <= 1120 ? 14.0 : 20.0))
+            : 20.0);
+    final iconBtnSize = isPhoneLandscape
+        ? 36.0
+        : (translucentTopBar ? 40.0 : 44.0);
+    final btnRadius = translucentTopBar ? 9.0 : 8.0;
+    final showCloudCapsule =
+        !translucentTopBar || screenWidth > 900 || !connected;
+    final showKdsCapsule = !translucentTopBar || screenWidth > 1120;
+    final showDesktopClock = translucentTopBar &&
+        screenWidth > 1120 &&
+        !isPhoneLandscape &&
+        timeText != null &&
+        timeText!.isNotEmpty;
+
+    final resolvedBg = topBarBackgroundColor ??
+        (translucentTopBar
+            ? (isDarkMode
+                ? const Color(0xD1121215)
+                : const Color(0xCCFFFFFF))
+            : tokens.surface);
+    final resolvedBorder = topBarBorderColor ??
+        (translucentTopBar
+            ? (isDarkMode
+                ? const Color(0x1AFFFFFF)
+                : const Color(0x4294A3B8))
+            : tokens.border);
+
+    Widget brandLogo = ClipRRect(
+      borderRadius: BorderRadius.circular(translucentTopBar ? 9 : 6),
+      child: Image.asset(
+        'assets/icons/pos/laofei_brand_avatar.png',
+        key: const Key('cashier-brand-avatar'),
+        width: isPhoneLandscape ? 26 : 34,
+        height: isPhoneLandscape ? 26 : 34,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => Container(
+          width: isPhoneLandscape ? 26 : 34,
+          height: isPhoneLandscape ? 26 : 34,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(translucentTopBar ? 9 : 6),
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFFF97316), Color(0xFFDC2626)],
+            ),
+          ),
+          alignment: Alignment.center,
+          child: Icon(
+            Icons.storefront_rounded,
+            size: isPhoneLandscape ? 16 : 20,
+            color: Colors.white,
+          ),
+        ),
+      ),
+    );
+    if (onReturnHome != null) {
+      brandLogo = Tooltip(
+        message: '返回首页',
+        child: InkWell(
+          onTap: onReturnHome,
+          borderRadius: BorderRadius.circular(translucentTopBar ? 9 : 6),
+          child: brandLogo,
+        ),
+      );
+    }
 
     return Container(
       height: barHeight,
-      padding: EdgeInsets.symmetric(horizontal: isPhoneLandscape ? 10 : 20),
+      padding: EdgeInsets.symmetric(horizontal: hPad),
       decoration: BoxDecoration(
-        color: tokens.surface,
-        border: Border(bottom: BorderSide(color: tokens.border)),
+        color: resolvedBg,
+        border: Border(bottom: BorderSide(color: resolvedBorder)),
       ),
       child: Row(
         children: [
-          // 左侧：门店名称 + 门店切换/营业开关 + 状态芯片 (topbar-left)
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(6),
-                child: Image.asset(
-                  'assets/icons/pos/laofei_brand_avatar.png',
-                  key: const Key('cashier-brand-avatar'),
-                  width: isPhoneLandscape ? 26 : 34,
-                  height: isPhoneLandscape ? 26 : 34,
-                  fit: BoxFit.cover,
-                  errorBuilder: (_, __, ___) => Icon(
-                    Icons.storefront_rounded,
-                    size: isPhoneLandscape ? 24 : 30,
-                    color: tokens.ink,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              if (storeTitle != null)
-                storeTitle!
-              else
-                Text(
-                  storeText,
-                  key: const Key('cashier-brand-store-name'),
-                  style: TextStyle(
-                    color: tokens.ink,
-                    fontSize: isPhoneLandscape ? 15 : 18,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.5,
-                  ),
-                ),
-              if (leadingActions.isNotEmpty) ...[
-                SizedBox(width: isPhoneLandscape ? 8 : 12),
-                ...leadingActions,
-              ],
-              SizedBox(width: isPhoneLandscape ? 10 : 16),
-              // 云端在线胶囊
-              Tooltip(
-                message: connectionText.isNotEmpty
-                    ? connectionText
-                    : (connected ? '云端在线 (12ms)' : '云端离线'),
-                child: Container(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: isPhoneLandscape ? 8 : 10,
-                    vertical: isPhoneLandscape ? 4 : 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: tokens.subtle,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: tokens.border),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: isPhoneLandscape ? 8 : 9,
-                        height: isPhoneLandscape ? 8 : 9,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: connected ? const Color(0xff10b981) : const Color(0xffef4444),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Icon(
-                        connected ? Icons.cloud_done_rounded : Icons.cloud_off_rounded,
-                        size: isPhoneLandscape ? 14 : 16,
-                        color: connected ? const Color(0xff10b981) : const Color(0xffef4444),
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        connectionText.isNotEmpty
-                            ? connectionText
-                            : (isPhoneLandscape
-                                ? (connected ? '在线' : '离线')
-                                : (connected ? '云端在线 (12ms)' : '云端离线')),
-                        style: TextStyle(
-                          color: tokens.inkSecondary,
-                          fontSize: isPhoneLandscape ? 11 : 13,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              // 后厨 KDS 胶囊
-              Tooltip(
-                message: kdsText ??
-                    (isPhoneLandscape
-                        ? (kdsAvailable ? 'KDS正常' : 'KDS未接')
-                        : (kdsAvailable ? '后厨 KDS: 正常已连' : '后厨 KDS: 未接入')),
-                child: Container(
-                  padding: EdgeInsets.symmetric(
-                    horizontal: isPhoneLandscape ? 8 : 10,
-                    vertical: isPhoneLandscape ? 4 : 6,
-                  ),
-                  decoration: BoxDecoration(
-                    color: tokens.subtle,
-                    borderRadius: BorderRadius.circular(6),
-                    border: Border.all(color: tokens.border),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Container(
-                        width: isPhoneLandscape ? 8 : 9,
-                        height: isPhoneLandscape ? 8 : 9,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: kdsAvailable ? const Color(0xff10b981) : const Color(0xffef4444),
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Icon(
-                        Icons.kitchen_rounded,
-                        size: isPhoneLandscape ? 14 : 16,
-                        color: kdsAvailable ? tokens.inkSecondary : const Color(0xffef4444),
-                      ),
-                      const SizedBox(width: 4),
-                      Text(
-                        kdsText ??
-                            (isPhoneLandscape
-                                ? (kdsAvailable ? 'KDS正常' : 'KDS未接')
-                                : (kdsAvailable ? '后厨 KDS: 正常已连' : '后厨 KDS: 未接入')),
-                        style: TextStyle(
-                          color: tokens.inkSecondary,
-                          fontSize: isPhoneLandscape ? 11 : 13,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-
-          // 右侧：主题切换 + 挂单池 + 履约外卖 + 收银员身份 + 换班 + 退出 (topbar-right)
+          // 左侧：品牌头像 + (< 首页 & 模块标识) + 门店名称 + 营业开关 + 状态芯片 (topbar-left)
           Expanded(
             child: Align(
-              alignment: Alignment.centerRight,
+              alignment: Alignment.centerLeft,
               child: SingleChildScrollView(
+                key: const Key('topbar-left-scroll'),
                 scrollDirection: Axis.horizontal,
-                physics: const BouncingScrollPhysics(),
+                physics: const ClampingScrollPhysics(),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    // 主题切换（图标化）
-                    _TopBarIconButton(
-                      key: const Key('topbar-theme-toggle-btn'),
-                      icon: isDarkMode ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
-                      tooltip: isDarkMode ? '切换日间模式' : '切换夜间模式',
-                      isThemeToggle: true,
-                      compact: isPhoneLandscape,
-                      onTap: onToggleTheme,
-                    ),
-                    SizedBox(width: btnGap),
-                    // 挂单池（图标化 + 角标）
-                    _TopBarIconButton(
-                      key: const Key('topbar-hang-pool-btn'),
-                      icon: Icons.receipt_long_rounded,
-                      badgeCount: hangOrderCount,
-                      tooltip: '挂单池 ($hangOrderCount)',
-                      compact: isPhoneLandscape,
-                      onTap: onOpenHangPool,
-                    ),
-                    SizedBox(width: btnGap),
-                    // 履约外卖（图标化 + 角标）
-                    _TopBarIconButton(
-                      key: const Key('topbar-fulfillment-btn'),
-                      icon: Icons.two_wheeler_rounded,
-                      badgeCount: fulfillmentCount,
-                      tooltip: '履约外卖 ($fulfillmentCount)',
-                      compact: isPhoneLandscape,
-                      onTap: onOpenFulfillment,
-                    ),
-                    SizedBox(width: btnGap),
-                    // 收银员信息 / 档案胶囊（精简图标化胶囊）
-                    Tooltip(
-                      message: '收银员: $cashierName ($cashierWorkNo)',
-                      child: InkWell(
-                        key: const Key('cashier-identity-capsule'),
-                        onTap: onOpenProfile,
-                        borderRadius: BorderRadius.circular(8),
+                    brandLogo,
+                    if (showHomeBack) ...[
+                      const SizedBox(width: 10),
+                      _TopBarHomeBackButton(
+                        compact: isPhoneLandscape,
+                        onTap: onReturnHome,
+                      ),
+                      if (activeSectionLabel != null &&
+                          activeSectionLabel!.isNotEmpty) ...[
+                        const SizedBox(width: 8),
+                        _TopBarSectionPill(
+                          label: activeSectionLabel!,
+                          compact: isPhoneLandscape,
+                        ),
+                      ],
+                    ],
+                    const SizedBox(width: 10),
+                    if (storeTitle != null)
+                      storeTitle!
+                    else
+                      Text(
+                        storeText,
+                        key: const Key('cashier-brand-store-name'),
+                        style: TextStyle(
+                          color: tokens.ink,
+                          fontSize: isPhoneLandscape
+                              ? 15
+                              : (translucentTopBar ? 15.5 : 18),
+                          fontWeight: FontWeight.w800,
+                          letterSpacing: 0.4,
+                        ),
+                      ),
+                    if (leadingActions.isNotEmpty) ...[
+                      SizedBox(width: isPhoneLandscape ? 8 : 10),
+                      ...leadingActions,
+                    ],
+                    if (showCloudCapsule) ...[
+                      SizedBox(width: isPhoneLandscape ? 8 : 10),
+                      // 云端在线胶囊
+                      Tooltip(
+                        message: connectionText.isNotEmpty
+                            ? connectionText
+                            : (connected ? '云端在线 (12ms)' : '云端离线'),
                         child: Container(
-                          height: isPhoneLandscape ? 36 : 44,
+                          height: translucentTopBar
+                              ? (isPhoneLandscape ? 28 : 34)
+                              : null,
                           padding: EdgeInsets.symmetric(
-                            horizontal: isPhoneLandscape ? 8 : 12,
+                            horizontal: isPhoneLandscape ? 8 : 10,
+                            vertical: translucentTopBar
+                                ? 0
+                                : (isPhoneLandscape ? 4 : 6),
                           ),
                           decoration: BoxDecoration(
                             color: tokens.subtle,
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius: BorderRadius.circular(
+                              translucentTopBar ? 7 : 6,
+                            ),
                             border: Border.all(color: tokens.border),
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
-                              Icon(
-                                Icons.person_outline_rounded,
-                                size: isPhoneLandscape ? 16 : 20,
-                                color: tokens.ink,
+                              Container(
+                                width: isPhoneLandscape
+                                    ? 7
+                                    : (translucentTopBar ? 7 : 9),
+                                height: isPhoneLandscape
+                                    ? 7
+                                    : (translucentTopBar ? 7 : 9),
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: connected
+                                      ? const Color(0xff10b981)
+                                      : const Color(0xffef4444),
+                                ),
                               ),
-                              const SizedBox(width: 6),
+                              if (!translucentTopBar) ...[
+                                const SizedBox(width: 6),
+                                Icon(
+                                  connected
+                                      ? Icons.cloud_done_rounded
+                                      : Icons.cloud_off_rounded,
+                                  size: isPhoneLandscape ? 14 : 16,
+                                  color: connected
+                                      ? const Color(0xff10b981)
+                                      : const Color(0xffef4444),
+                                ),
+                                const SizedBox(width: 4),
+                              ] else
+                                const SizedBox(width: 6),
                               Text(
-                                cashierName,
+                                connectionText.isNotEmpty
+                                    ? connectionText
+                                    : (isPhoneLandscape
+                                        ? (connected ? '在线' : '离线')
+                                        : (connected ? '云端在线 (12ms)' : '云端离线')),
                                 style: TextStyle(
-                                  color: tokens.ink,
-                                  fontSize: isPhoneLandscape ? 12 : 14,
-                                  fontWeight: FontWeight.w700,
+                                  color: tokens.inkSecondary,
+                                  fontSize: isPhoneLandscape
+                                      ? 11
+                                      : (translucentTopBar ? 12 : 13),
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
                             ],
                           ),
                         ),
                       ),
-                    ),
-                    SizedBox(width: btnGap),
-                    // 换班（图标化）
-                    _TopBarIconButton(
-                      key: const Key('topbar-shift-switch-btn'),
-                      icon: Icons.switch_account_outlined,
-                      tooltip: '换班 / 切换账号',
-                      compact: isPhoneLandscape,
-                      onTap: onSwitchAccount,
-                    ),
-                    if (onLogout != null) ...[
-                      SizedBox(width: btnGap),
-                      // 退出（图标化）
-                      _TopBarIconButton(
-                        key: const Key('topbar-logout-btn'),
-                        icon: Icons.logout_rounded,
-                        tooltip: '退出登录',
-                        compact: isPhoneLandscape,
-                        onTap: onLogout,
-                      ),
                     ],
-                    if (actions.isNotEmpty) ...[
-                      SizedBox(width: btnGap),
-                      ...actions,
+                    if (showKdsCapsule) ...[
+                      const SizedBox(width: 8),
+                      // 后厨 KDS 胶囊
+                      Tooltip(
+                        message: kdsText ??
+                            (isPhoneLandscape
+                                ? (kdsAvailable ? 'KDS正常' : 'KDS未接')
+                                : (kdsAvailable
+                                    ? '后厨 KDS: 正常已连'
+                                    : '后厨 KDS: 未接入')),
+                        child: Container(
+                          height: translucentTopBar
+                              ? (isPhoneLandscape ? 28 : 34)
+                              : null,
+                          padding: EdgeInsets.symmetric(
+                            horizontal: isPhoneLandscape ? 8 : 10,
+                            vertical: translucentTopBar
+                                ? 0
+                                : (isPhoneLandscape ? 4 : 6),
+                          ),
+                          decoration: BoxDecoration(
+                            color: tokens.subtle,
+                            borderRadius: BorderRadius.circular(
+                              translucentTopBar ? 7 : 6,
+                            ),
+                            border: Border.all(color: tokens.border),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: isPhoneLandscape
+                                    ? 7
+                                    : (translucentTopBar ? 7 : 9),
+                                height: isPhoneLandscape
+                                    ? 7
+                                    : (translucentTopBar ? 7 : 9),
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: kdsAvailable
+                                      ? const Color(0xff10b981)
+                                      : const Color(0xffef4444),
+                                ),
+                              ),
+                              if (!translucentTopBar) ...[
+                                const SizedBox(width: 6),
+                                Icon(
+                                  Icons.kitchen_rounded,
+                                  size: isPhoneLandscape ? 14 : 16,
+                                  color: kdsAvailable
+                                      ? tokens.inkSecondary
+                                      : const Color(0xffef4444),
+                                ),
+                                const SizedBox(width: 4),
+                              ] else
+                                const SizedBox(width: 6),
+                              Text(
+                                kdsText ??
+                                    (isPhoneLandscape
+                                        ? (kdsAvailable ? 'KDS正常' : 'KDS未接')
+                                        : (kdsAvailable
+                                            ? '后厨 KDS: 正常已连'
+                                            : '后厨 KDS: 未接入')),
+                                style: TextStyle(
+                                  color: tokens.inkSecondary,
+                                  fontSize: isPhoneLandscape
+                                      ? 11
+                                      : (translucentTopBar ? 12 : 13),
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
                     ],
                   ],
                 ),
               ),
             ),
           ),
+
+          const SizedBox(width: 8),
+
+          // 右侧：时钟 + 壁纸(可选) + 主题切换 + 挂单池 + 履约外卖 + 收银员身份 + 换班 + 退出 (topbar-right)
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (showDesktopClock) ...[
+                Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Text(
+                        timeText!,
+                        style: TextStyle(
+                          color: tokens.ink,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w800,
+                          height: 1.12,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                      if (dateText != null && dateText!.isNotEmpty)
+                        Text(
+                          dateText!,
+                          style: TextStyle(
+                            color: tokens.inkMuted,
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w600,
+                            height: 1.15,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                SizedBox(width: btnGap),
+              ],
+              if (onOpenWallpaper != null && !isPhoneLandscape) ...[
+                _TopBarIconButton(
+                  key: const Key('topbar-wallpaper-btn'),
+                  icon: Icons.image_outlined,
+                  tooltip: '自定义背景',
+                  size: iconBtnSize,
+                  radius: btnRadius,
+                  subtleFill: translucentTopBar,
+                  compact: isPhoneLandscape,
+                  onTap: onOpenWallpaper,
+                ),
+                SizedBox(width: btnGap),
+              ],
+              // 主题切换（图标化）
+              _TopBarIconButton(
+                key: const Key('topbar-theme-toggle-btn'),
+                icon: isDarkMode
+                    ? Icons.light_mode_rounded
+                    : Icons.dark_mode_rounded,
+                tooltip: isDarkMode ? '切换日间模式' : '切换夜间模式',
+                isThemeToggle: true,
+                size: iconBtnSize,
+                radius: btnRadius,
+                subtleFill: translucentTopBar,
+                compact: isPhoneLandscape,
+                onTap: onToggleTheme,
+              ),
+              SizedBox(width: btnGap),
+              // 挂单池（图标化 + 角标）
+              _TopBarIconButton(
+                key: const Key('topbar-hang-pool-btn'),
+                icon: Icons.receipt_long_rounded,
+                badgeCount: hangOrderCount,
+                tooltip: '挂单池 ($hangOrderCount)',
+                size: iconBtnSize,
+                radius: btnRadius,
+                subtleFill: translucentTopBar,
+                compact: isPhoneLandscape,
+                onTap: onOpenHangPool,
+              ),
+              SizedBox(width: btnGap),
+              if (onOpenReservations != null) ...[
+                // 堂食预定单（图标化 + 角标，WI-147）
+                _TopBarIconButton(
+                  key: const Key('topbar-reservation-btn'),
+                  icon: Icons.event_available_rounded,
+                  badgeCount: reservationCount,
+                  tooltip: '预定单 ($reservationCount)',
+                  size: iconBtnSize,
+                  radius: btnRadius,
+                  subtleFill: translucentTopBar,
+                  compact: isPhoneLandscape,
+                  onTap: onOpenReservations,
+                ),
+                SizedBox(width: btnGap),
+              ],
+              if (onOpenFulfillment != null) ...[
+                // 履约外卖（图标化 + 角标）
+                _TopBarIconButton(
+                  key: const Key('topbar-fulfillment-btn'),
+                  icon: Icons.two_wheeler_rounded,
+                  badgeCount: fulfillmentCount,
+                  tooltip: '履约外卖 ($fulfillmentCount)',
+                  size: iconBtnSize,
+                  radius: btnRadius,
+                  subtleFill: translucentTopBar,
+                  compact: isPhoneLandscape,
+                  onTap: onOpenFulfillment,
+                ),
+                SizedBox(width: btnGap),
+              ],
+              // 收银员信息 / 档案胶囊（精简图标化胶囊）
+              Tooltip(
+                message: '收银员: $cashierName ($cashierWorkNo)',
+                child: InkWell(
+                  key: const Key('cashier-identity-capsule'),
+                  onTap: onOpenProfile,
+                  borderRadius: BorderRadius.circular(btnRadius),
+                  child: Container(
+                    height: iconBtnSize,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: isPhoneLandscape ? 8 : 11,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.subtle,
+                      borderRadius: BorderRadius.circular(btnRadius),
+                      border: Border.all(color: tokens.border),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          Icons.person_outline_rounded,
+                          size: isPhoneLandscape
+                              ? 16
+                              : (translucentTopBar ? 17 : 20),
+                          color: tokens.ink,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          cashierName,
+                          style: TextStyle(
+                            color: tokens.ink,
+                            fontSize: isPhoneLandscape
+                                ? 12
+                                : (translucentTopBar ? 13 : 14),
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              if (onSwitchAccount != null) ...[
+                SizedBox(width: btnGap),
+                // 换班（图标化）
+                _TopBarIconButton(
+                  key: const Key('topbar-shift-switch-btn'),
+                  icon: Icons.switch_account_outlined,
+                  tooltip: '换班 / 切换账号',
+                  size: iconBtnSize,
+                  radius: btnRadius,
+                  subtleFill: translucentTopBar,
+                  compact: isPhoneLandscape,
+                  onTap: onSwitchAccount,
+                ),
+              ],
+              if (onLogout != null) ...[
+                SizedBox(width: btnGap),
+                // 退出（图标化）
+                _TopBarIconButton(
+                  key: const Key('topbar-logout-btn'),
+                  icon: Icons.logout_rounded,
+                  tooltip: '退出登录',
+                  size: iconBtnSize,
+                  radius: btnRadius,
+                  subtleFill: translucentTopBar,
+                  compact: isPhoneLandscape,
+                  onTap: onLogout,
+                ),
+              ],
+              if (actions.isNotEmpty) ...[
+                SizedBox(width: btnGap),
+                ...actions,
+              ],
+            ],
+          ),
         ],
+      ),
+    );
+  }
+}
+
+class _TopBarHomeBackButton extends StatelessWidget {
+  const _TopBarHomeBackButton({
+    required this.compact,
+    this.onTap,
+  });
+
+  final bool compact;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.cashier;
+    return Material(
+      color: tokens.btnPrimaryBg,
+      borderRadius: BorderRadius.circular(9),
+      child: InkWell(
+        key: const Key('topbar-home-back-btn'),
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(9),
+        child: Container(
+          height: compact ? 34 : 40,
+          padding: EdgeInsets.symmetric(horizontal: compact ? 10 : 13),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.chevron_left_rounded,
+                size: compact ? 17 : 19,
+                color: tokens.btnPrimaryInk,
+              ),
+              const SizedBox(width: 3),
+              Text(
+                '首页',
+                style: TextStyle(
+                  color: tokens.btnPrimaryInk,
+                  fontSize: compact ? 12.5 : 13.5,
+                  fontWeight: FontWeight.w800,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TopBarSectionPill extends StatelessWidget {
+  const _TopBarSectionPill({
+    required this.label,
+    required this.compact,
+  });
+
+  final String label;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.cashier;
+    return Container(
+      key: const Key('topbar-section-pill'),
+      height: compact ? 30 : 34,
+      padding: EdgeInsets.symmetric(horizontal: compact ? 8 : 11),
+      decoration: BoxDecoration(
+        color: tokens.subtle,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: tokens.border),
+      ),
+      alignment: Alignment.center,
+      child: Text(
+        label,
+        style: TextStyle(
+          color: tokens.ink,
+          fontSize: compact ? 12 : 13,
+          fontWeight: FontWeight.w800,
+        ),
       ),
     );
   }
@@ -795,6 +1204,9 @@ class _TopBarIconButton extends StatelessWidget {
     this.badgeCount = 0,
     this.isThemeToggle = false,
     this.compact = false,
+    this.size,
+    this.radius = 8.0,
+    this.subtleFill = false,
     this.onTap,
   });
 
@@ -803,53 +1215,71 @@ class _TopBarIconButton extends StatelessWidget {
   final int badgeCount;
   final bool isThemeToggle;
   final bool compact;
+  final double? size;
+  final double radius;
+  final bool subtleFill;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.cashier;
-    final size = compact ? 36.0 : 44.0;
-    final iconSize = compact ? 18.0 : 22.0;
+    final resolvedSize = size ?? (compact ? 36.0 : 44.0);
+    final iconSize = compact ? 18.0 : (resolvedSize <= 40.0 ? 19.0 : 22.0);
 
-    Widget iconWidget = Icon(
+    final iconWidget = Icon(
       icon,
       size: iconSize,
       color: tokens.ink,
     );
 
-    if (badgeCount > 0) {
-      iconWidget = Badge(
-        label: Text(
-          badgeCount > 99 ? '99+' : '$badgeCount',
-          style: const TextStyle(
-            fontSize: 10,
-            fontWeight: FontWeight.w700,
-            color: Colors.white,
-          ),
-        ),
-        backgroundColor: const Color(0xffef4444),
-        child: iconWidget,
-      );
-    }
-
     return Tooltip(
       message: tooltip,
       child: Material(
-        color: isThemeToggle ? tokens.subtle : tokens.surface,
-        borderRadius: BorderRadius.circular(8),
+        color: (isThemeToggle || subtleFill) ? tokens.subtle : tokens.surface,
+        borderRadius: BorderRadius.circular(radius),
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(radius),
           hoverColor: tokens.subtle,
           child: Container(
-            width: size,
-            height: size,
+            width: resolvedSize,
+            height: resolvedSize,
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(8),
+              borderRadius: BorderRadius.circular(radius),
               border: Border.all(color: tokens.border),
             ),
-            alignment: Alignment.center,
-            child: iconWidget,
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Center(child: iconWidget),
+                if (badgeCount > 0)
+                  Positioned(
+                    top: compact ? 2 : 3,
+                    right: compact ? 2 : 3,
+                    child: Container(
+                      constraints: const BoxConstraints(
+                        minWidth: 16,
+                        minHeight: 16,
+                      ),
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xffef4444),
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      alignment: Alignment.center,
+                      child: Text(
+                        badgeCount > 99 ? '99+' : '$badgeCount',
+                        style: const TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.w800,
+                          color: Colors.white,
+                          height: 1,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
@@ -869,15 +1299,23 @@ class _MobileTopBar extends StatelessWidget {
     required this.cashierWorkNo,
     required this.hangOrderCount,
     required this.fulfillmentCount,
+    this.reservationCount = 0,
     this.onToggleTheme,
     required this.isDarkMode,
     this.onOpenHangPool,
     this.onOpenFulfillment,
+    this.onOpenReservations,
     this.onSwitchAccount,
     this.onOpenProfile,
     this.onLogout,
     this.leadingActions = const [],
     required this.actions,
+    this.showHomeBack = false,
+    this.activeSectionLabel,
+    this.onReturnHome,
+    this.translucentTopBar = false,
+    this.topBarBackgroundColor,
+    this.topBarBorderColor,
   });
 
   final String storeText;
@@ -890,163 +1328,398 @@ class _MobileTopBar extends StatelessWidget {
   final String cashierWorkNo;
   final int hangOrderCount;
   final int fulfillmentCount;
+  final int reservationCount;
   final VoidCallback? onToggleTheme;
   final bool isDarkMode;
   final VoidCallback? onOpenHangPool;
   final VoidCallback? onOpenFulfillment;
+  final VoidCallback? onOpenReservations;
   final VoidCallback? onSwitchAccount;
   final VoidCallback? onOpenProfile;
   final VoidCallback? onLogout;
   final List<Widget> leadingActions;
   final List<Widget> actions;
+  final bool showHomeBack;
+  final String? activeSectionLabel;
+  final VoidCallback? onReturnHome;
+  final bool translucentTopBar;
+  final Color? topBarBackgroundColor;
+  final Color? topBarBorderColor;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.cashier;
+    final resolvedBg = topBarBackgroundColor ??
+        (translucentTopBar
+            ? (isDarkMode
+                ? const Color(0xD1121215)
+                : const Color(0xCCFFFFFF))
+            : tokens.surface);
+    final resolvedBorder = topBarBorderColor ??
+        (translucentTopBar
+            ? (isDarkMode
+                ? const Color(0x1AFFFFFF)
+                : const Color(0x4294A3B8))
+            : tokens.border);
+
+    Widget brandLogo = ClipRRect(
+      borderRadius: BorderRadius.circular(7),
+      child: Image.asset(
+        'assets/icons/pos/laofei_brand_avatar.png',
+        key: const Key('cashier-brand-avatar'),
+        width: 28,
+        height: 28,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => Container(
+          width: 28,
+          height: 28,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(7),
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFFF97316), Color(0xFFDC2626)],
+            ),
+          ),
+          alignment: Alignment.center,
+          child: const Icon(
+            Icons.storefront_rounded,
+            size: 16,
+            color: Colors.white,
+          ),
+        ),
+      ),
+    );
+    if (onReturnHome != null) {
+      brandLogo = InkWell(
+        onTap: onReturnHome,
+        borderRadius: BorderRadius.circular(7),
+        child: brandLogo,
+      );
+    }
+
     return Container(
-      height: 56,
+      height: translucentTopBar ? 54 : 56,
       padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: BoxDecoration(
-        color: tokens.surface,
-        border: Border(bottom: BorderSide(color: tokens.border)),
+        color: resolvedBg,
+        border: Border(bottom: BorderSide(color: resolvedBorder)),
       ),
       child: Row(
         children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: Image.asset(
-              'assets/icons/pos/laofei_brand_avatar.png',
-              key: const Key('cashier-brand-avatar'),
-              width: 28,
-              height: 28,
-              fit: BoxFit.cover,
-              errorBuilder: (_, __, ___) => Icon(
-                Icons.storefront_rounded,
-                size: 24,
-                color: tokens.ink,
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              physics: const ClampingScrollPhysics(),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  brandLogo,
+                  if (showHomeBack) ...[
+                    const SizedBox(width: 6),
+                    _TopBarHomeBackButton(compact: true, onTap: onReturnHome),
+                    if (activeSectionLabel != null &&
+                        activeSectionLabel!.isNotEmpty) ...[
+                      const SizedBox(width: 6),
+                      _TopBarSectionPill(
+                        label: activeSectionLabel!,
+                        compact: true,
+                      ),
+                    ],
+                  ] else ...[
+                    const SizedBox(width: 6),
+                    ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 128),
+                      child: storeTitle ??
+                          Text(
+                            storeText,
+                            key: const Key('cashier-brand-store-name'),
+                            style: TextStyle(
+                              color: tokens.ink,
+                              fontSize: translucentTopBar ? 13.5 : 16,
+                              fontWeight: FontWeight.w800,
+                            ),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                    ),
+                  ],
+                  if (leadingActions.isNotEmpty) ...[
+                    const SizedBox(width: 6),
+                    ...leadingActions,
+                  ],
+                  if (!translucentTopBar || !connected) ...[
+                    const SizedBox(width: 6),
+                    Tooltip(
+                      message: connected
+                          ? (connectionText.isNotEmpty
+                              ? connectionText
+                              : '云端在线')
+                          : '云端离线',
+                      child: Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: connected
+                              ? const Color(0xff10b981)
+                              : const Color(0xffef4444),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
               ),
             ),
           ),
-          const SizedBox(width: 8),
-          Flexible(
-            child: storeTitle ??
-                Text(
-                  storeText,
-                  key: const Key('cashier-brand-store-name'),
-                  style: TextStyle(
-                    color: tokens.ink,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w800,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-          ),
-          if (leadingActions.isNotEmpty) ...[
-            const SizedBox(width: 6),
-            ...leadingActions,
-          ],
-          const SizedBox(width: 8),
-          Tooltip(
-            message: connected ? (connectionText.isNotEmpty ? connectionText : '云端在线') : '云端离线',
-            child: Container(
-              width: 9,
-              height: 9,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: connected ? const Color(0xff10b981) : const Color(0xffef4444),
-              ),
-            ),
-          ),
-          const Spacer(),
+          const SizedBox(width: 6),
           if (actions.isNotEmpty) ...[
             ...actions,
-            const SizedBox(width: 6),
+            const SizedBox(width: 4),
           ],
-          // 挂单池
-          IconButton(
-            key: const Key('topbar-hang-pool-btn'),
-            icon: Badge(
-              isLabelVisible: hangOrderCount > 0,
-              label: Text('$hangOrderCount'),
-              child: const Icon(Icons.receipt_outlined, size: 24),
+          if (translucentTopBar) ...[
+            _TopBarIconButton(
+              key: const Key('topbar-theme-toggle-btn'),
+              icon: isDarkMode
+                  ? Icons.light_mode_rounded
+                  : Icons.dark_mode_rounded,
+              tooltip: isDarkMode ? '日间模式' : '夜间模式',
+              size: 36,
+              radius: 9,
+              subtleFill: true,
+              compact: true,
+              onTap: onToggleTheme,
             ),
-            tooltip: '挂单池 ($hangOrderCount)',
-            onPressed: onOpenHangPool,
-            visualDensity: VisualDensity.standard,
-          ),
-          // 主题切换
-          IconButton(
-            key: const Key('topbar-theme-toggle-btn'),
-            icon: Icon(
-              isDarkMode ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
-              size: 24,
+            const SizedBox(width: 5),
+            _TopBarIconButton(
+              key: const Key('topbar-hang-pool-btn'),
+              icon: Icons.receipt_long_rounded,
+              badgeCount: hangOrderCount,
+              tooltip: '挂单池 ($hangOrderCount)',
+              size: 36,
+              radius: 9,
+              subtleFill: true,
+              compact: true,
+              onTap: onOpenHangPool,
             ),
-            tooltip: isDarkMode ? '日间模式' : '夜间模式',
-            onPressed: onToggleTheme,
-            visualDensity: VisualDensity.standard,
-          ),
-          // 更多操作下拉菜单
-          PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert, size: 24),
-            tooltip: '更多操作',
-            onSelected: (value) {
-              if (value == 'fulfillment' && onOpenFulfillment != null) {
-                onOpenFulfillment!();
-              } else if (value == 'profile' && onOpenProfile != null) {
-                onOpenProfile!();
-              } else if (value == 'switch' && onSwitchAccount != null) {
-                onSwitchAccount!();
-              } else if (value == 'logout' && onLogout != null) {
-                onLogout!();
-              }
-            },
-            itemBuilder: (context) => [
-              PopupMenuItem(
-                value: 'profile',
-                child: KeyedSubtree(
-                  key: const Key('cashier-identity-capsule'),
-                  child: Text(
-                    '收银员: $cashierName ($cashierWorkNo)',
-                    style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-                  ),
-                ),
-              ),
-              if (onOpenFulfillment != null)
+            const SizedBox(width: 5),
+            PopupMenuButton<String>(
+              padding: EdgeInsets.zero,
+              tooltip: '更多操作',
+              onSelected: (value) {
+                if (value == 'reservations' && onOpenReservations != null) {
+                  onOpenReservations!();
+                } else if (value == 'fulfillment' &&
+                    onOpenFulfillment != null) {
+                  onOpenFulfillment!();
+                } else if (value == 'profile' && onOpenProfile != null) {
+                  onOpenProfile!();
+                } else if (value == 'switch' && onSwitchAccount != null) {
+                  onSwitchAccount!();
+                } else if (value == 'logout' && onLogout != null) {
+                  onLogout!();
+                }
+              },
+              itemBuilder: (context) => [
                 PopupMenuItem(
-                  value: 'fulfillment',
+                  value: 'profile',
                   child: KeyedSubtree(
-                    key: const Key('topbar-fulfillment-btn'),
+                    key: const Key('cashier-identity-capsule'),
                     child: Text(
-                      '履约外卖 ($fulfillmentCount)',
-                      style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                      '收银员: $cashierName ($cashierWorkNo)',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ),
-              if (onSwitchAccount != null)
-                const PopupMenuItem(
-                  value: 'switch',
+                if (onOpenReservations != null)
+                  PopupMenuItem(
+                    value: 'reservations',
+                    child: KeyedSubtree(
+                      key: const Key('topbar-reservation-btn'),
+                      child: Text(
+                        '预定单 ($reservationCount)',
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                if (onOpenFulfillment != null)
+                  PopupMenuItem(
+                    value: 'fulfillment',
+                    child: KeyedSubtree(
+                      key: const Key('topbar-fulfillment-btn'),
+                      child: Text(
+                        '履约外卖 ($fulfillmentCount)',
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                if (onSwitchAccount != null)
+                  const PopupMenuItem(
+                    value: 'switch',
+                    child: KeyedSubtree(
+                      key: Key('topbar-shift-switch-btn'),
+                      child: Text(
+                        '换班交接',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                if (onLogout != null)
+                  const PopupMenuItem(
+                    value: 'logout',
+                    child: KeyedSubtree(
+                      key: Key('topbar-logout-btn'),
+                      child: Text(
+                        '退出登录',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+              child: Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: tokens.subtle,
+                  borderRadius: BorderRadius.circular(9),
+                  border: Border.all(color: tokens.border),
+                ),
+                alignment: Alignment.center,
+                child: Icon(Icons.more_vert_rounded, size: 18, color: tokens.ink),
+              ),
+            ),
+          ] else ...[
+            // 挂单池
+            IconButton(
+              key: const Key('topbar-hang-pool-btn'),
+              icon: Badge(
+                isLabelVisible: hangOrderCount > 0,
+                label: Text('$hangOrderCount'),
+                child: const Icon(Icons.receipt_outlined, size: 24),
+              ),
+              tooltip: '挂单池 ($hangOrderCount)',
+              onPressed: onOpenHangPool,
+              visualDensity: VisualDensity.standard,
+            ),
+            // 主题切换
+            IconButton(
+              key: const Key('topbar-theme-toggle-btn'),
+              icon: Icon(
+                isDarkMode
+                    ? Icons.light_mode_rounded
+                    : Icons.dark_mode_rounded,
+                size: 24,
+              ),
+              tooltip: isDarkMode ? '日间模式' : '夜间模式',
+              onPressed: onToggleTheme,
+              visualDensity: VisualDensity.standard,
+            ),
+            // 更多操作下拉菜单
+            PopupMenuButton<String>(
+              icon: const Icon(Icons.more_vert, size: 24),
+              tooltip: '更多操作',
+              onSelected: (value) {
+                if (value == 'reservations' && onOpenReservations != null) {
+                  onOpenReservations!();
+                } else if (value == 'fulfillment' &&
+                    onOpenFulfillment != null) {
+                  onOpenFulfillment!();
+                } else if (value == 'profile' && onOpenProfile != null) {
+                  onOpenProfile!();
+                } else if (value == 'switch' && onSwitchAccount != null) {
+                  onSwitchAccount!();
+                } else if (value == 'logout' && onLogout != null) {
+                  onLogout!();
+                }
+              },
+              itemBuilder: (context) => [
+                PopupMenuItem(
+                  value: 'profile',
                   child: KeyedSubtree(
-                    key: Key('topbar-shift-switch-btn'),
+                    key: const Key('cashier-identity-capsule'),
                     child: Text(
-                      '换班交接',
-                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                      '收银员: $cashierName ($cashierWorkNo)',
+                      style: const TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
                   ),
                 ),
-              if (onLogout != null)
-                const PopupMenuItem(
-                  value: 'logout',
-                  child: KeyedSubtree(
-                    key: Key('topbar-logout-btn'),
-                    child: Text(
-                      '退出登录',
-                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                if (onOpenReservations != null)
+                  PopupMenuItem(
+                    value: 'reservations',
+                    child: KeyedSubtree(
+                      key: const Key('topbar-reservation-btn'),
+                      child: Text(
+                        '预定单 ($reservationCount)',
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                     ),
                   ),
-                ),
-            ],
-          ),
+                if (onOpenFulfillment != null)
+                  PopupMenuItem(
+                    value: 'fulfillment',
+                    child: KeyedSubtree(
+                      key: const Key('topbar-fulfillment-btn'),
+                      child: Text(
+                        '履约外卖 ($fulfillmentCount)',
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                if (onSwitchAccount != null)
+                  const PopupMenuItem(
+                    value: 'switch',
+                    child: KeyedSubtree(
+                      key: Key('topbar-shift-switch-btn'),
+                      child: Text(
+                        '换班交接',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                if (onLogout != null)
+                  const PopupMenuItem(
+                    value: 'logout',
+                    child: KeyedSubtree(
+                      key: Key('topbar-logout-btn'),
+                      child: Text(
+                        '退出登录',
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
         ],
       ),
     );
@@ -1067,7 +1740,9 @@ class _MobileBottomNav extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.cashier;
-    final sections = CashierSection.values.where((s) => visibleSections.contains(s)).toList();
+    final sections = CashierSection.values
+        .where((s) => s != CashierSection.home && visibleSections.contains(s))
+        .toList();
 
     return Container(
       decoration: BoxDecoration(

@@ -50,10 +50,14 @@ public class ZsqOrderService {
     }
 
     /**
-     * 使用 application.yml 中配置的账号自动登录并下单。
+     * 使用指定门店在数据库配置的真省钱账号自动登录并下单。
      */
+    public ZsqCreateOrderResult createTakeawayOrderForShop(Integer shopId, CreateTakeawayOrderRequest req) {
+        return authService.executeWithShopAuth(shopId, auth -> createTakeawayOrder(auth, req));
+    }
+
     public ZsqCreateOrderResult createTakeawayOrderWithConfig(CreateTakeawayOrderRequest req) {
-        return authService.executeWithConfigAuth(auth -> createTakeawayOrder(auth, req));
+        return createTakeawayOrderForShop(ZsqAuthService.currentShopIdOrDefault(), req);
     }
 
     private ZsqShopAddress pickShop(List<ZsqShopAddress> shops, CreateTakeawayOrderRequest req) {

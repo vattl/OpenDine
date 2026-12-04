@@ -264,7 +264,7 @@ public class UnifiedNotificationChannelTest {
     }
 
     @Test
-    void couponGrantShouldPushRealtimeWhenOnlineAndFallbackToSubscribeMessageWhenOffline() throws Exception {
+    void committedCouponNotificationShouldPushRealtimeWhenOnlineAndFallbackToSubscribeMessageWhenOffline() throws Exception {
         WebSocketOutboundDispatcher dispatcher = createSynchronousDispatcher();
         UnifiedSessionRegistry registry = new UnifiedSessionRegistry(dispatcher);
         RealtimeNotificationMapper notificationMapper = mock(RealtimeNotificationMapper.class);
@@ -275,15 +275,6 @@ public class UnifiedNotificationChannelTest {
         UnifiedNotificationService notificationService = new UnifiedNotificationService(
                 notificationMapper, registry, subscribePushService);
 
-        CouponMapper couponMapper = mock(CouponMapper.class);
-        CouponRedeemCodeMapper redeemMapper = mock(CouponRedeemCodeMapper.class);
-        UserCouponMapper userCouponMapper = mock(UserCouponMapper.class);
-        OrderMapper orderMapper = mock(OrderMapper.class);
-        ComboMapper comboMapper = mock(ComboMapper.class);
-        UserCouponConverter converter = mock(UserCouponConverter.class);
-        IDishService dishService = mock(IDishService.class);
-        IShopService shopService = mock(IShopService.class);
-
         Coupon template = new Coupon();
         template.setId(88L);
         template.setCoupon_name("新人满30减10元券");
@@ -293,27 +284,17 @@ public class UnifiedNotificationChannelTest {
         template.setStock(100);
         template.setStatus(1);
         template.setValidity_time(72);
-        when(couponMapper.selectValidCouponById(88L)).thenReturn(template);
-
-        AtomicLong ucIdGen = new AtomicLong(9000L);
-        when(userCouponMapper.insert(any(UserCoupon.class))).thenAnswer(inv -> {
-            UserCoupon uc = inv.getArgument(0);
-            uc.setId(ucIdGen.incrementAndGet());
-            return 1;
-        });
-
-        ICouponServiceImpl couponService = new ICouponServiceImpl(
-                couponMapper, redeemMapper, userCouponMapper, orderMapper,
-                comboMapper, converter, dishService, shopService, objectMapper);
-        couponService.setUnifiedNotificationService(notificationService);
-
         // Case 1: Online user "openid_online_user" -> receives WebSocket COUPON_GRANTED, NO offline subscribe push
         List<String> userWsMessages = new ArrayList<>();
         WebSocketSession userSession = createRecordingSession("mp-u1", userWsMessages);
+        userSession.getAttributes().put(UnifiedSessionRegistry.ATTR_PRIVATE_VERIFIER, (java.util.function.Supplier<String>) () -> "openid_online_user");
         registry.register(userSession, "MINI_PROGRAM", 1, "openid_online_user", 501, null, null);
 
-        R<Void> resOnline = couponService.receiveCoupon("openid_online_user", 88L);
-        assertEquals(0, resOnline.getCode());
+        UserCoupon onlineGrant = new UserCoupon();
+        onlineGrant.setId(9001L);
+        onlineGrant.setCoupon_id(88L);
+        onlineGrant.setUser_openid("openid_online_user");
+        notificationService.publishCouponGranted(onlineGrant, template);
         assertEquals(1, userWsMessages.size());
 
         UnifiedMessageEnvelope wsCouponEnv = objectMapper.readValue(userWsMessages.get(0), UnifiedMessageEnvelope.class);
@@ -326,8 +307,11 @@ public class UnifiedNotificationChannelTest {
                 eq("openid_online_user"), anyString(), anyString(), anyString(), anyString());
 
         // Case 2: Offline user "openid_offline_user" -> triggers offline WeChat Subscribe Message fallback
-        R<Void> resOffline = couponService.receiveCoupon("openid_offline_user", 88L);
-        assertEquals(0, resOffline.getCode());
+        UserCoupon offlineGrant = new UserCoupon();
+        offlineGrant.setId(9002L);
+        offlineGrant.setCoupon_id(88L);
+        offlineGrant.setUser_openid("openid_offline_user");
+        notificationService.publishCouponGranted(offlineGrant, template);
         verify(subscribePushService, times(1)).sendCouponGrantedSubscribeMessage(
                 eq("openid_offline_user"), eq("新人满30减10元券"), contains("满30减10元"), anyString(), anyString());
     }
@@ -454,6 +438,10 @@ public class UnifiedNotificationChannelTest {
                 return true;
             }
             return false;
+        });
+        when(dispatcher.dispatchPrivate(any(WebSocketSession.class), any(TextMessage.class), any())).thenAnswer(inv -> {
+            java.util.function.BooleanSupplier allowed = inv.getArgument(2);
+            return allowed.getAsBoolean() && dispatcher.dispatch(inv.getArgument(0), inv.getArgument(1));
         });
         return dispatcher;
     }

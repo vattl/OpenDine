@@ -15,6 +15,20 @@ class CashierDishCategory {
 
   String get key => id > 0 ? 'id:$id' : 'cid:$code';
 
+  CashierDishCategory copyWith({
+    int? id,
+    String? name,
+    String? code,
+    int? sorting,
+  }) {
+    return CashierDishCategory(
+      id: id ?? this.id,
+      name: name ?? this.name,
+      code: code ?? this.code,
+      sorting: sorting ?? this.sorting,
+    );
+  }
+
   factory CashierDishCategory.fromJson(Map<String, Object?> json) {
     return CashierDishCategory(
       id: _int(json['id'] ?? json['value']),

@@ -16,9 +16,12 @@ public class InviteRecordDTO {
      * 格式为 {@code {id}-full} | {@code {id}-reg} | {@code {id}-cash}，作列表项唯一键。
      */
     private String reward_row_uid;
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private String invitee_openid; // 被邀请者openid
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private String phone;     // 被邀请者手机号
     private String name;      // 被邀请者名称
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private String avatar;      // 被邀请者头像
     private Date reward_time; // 奖励发放时间
     private Integer status; // 状态：0-未发放 1-已发放
@@ -39,5 +42,6 @@ public class InviteRecordDTO {
     /** 首单余额返现发放时间 */
     private Date first_order_reward_time;
     /** 触发首单返现的订单号 */
+    @com.fasterxml.jackson.annotation.JsonIgnore
     private String first_order_no;
 }

@@ -78,3 +78,44 @@ export function distanceUserToShopKm(user, shop) {
   const d = distanceKm(uLat, uLng, pos.lat, pos.lng);
   return Number.isFinite(d) && d >= 0 ? d : null;
 }
+
+/**
+ * 从门店地址和名称中解析城市及区县（用于跨城/远距离强提示）
+ * @param {string} address
+ * @param {string} name
+ * @returns {string} 例如 "江门市 · 鹤山市", "深圳市 · 宝安区"
+ */
+export function extractShopCity(address, name) {
+  if (!address && !name) return "未知城市";
+  const rawAddr = String(address || "").trim();
+  const rawName = String(name || "").trim();
+
+  // 反向地址（逗号分隔：如 航空路, 宝安区, 深圳市, 广东省）
+  if (rawAddr.includes(",")) {
+    const parts = rawAddr.split(",").map((s) => s.trim());
+    const cityPart = parts.find((p) => /[市|州|盟]$/.test(p));
+    if (cityPart) {
+      const distPart = parts.find((p) => /[区|县|旗]$/.test(p));
+      return distPart ? `${cityPart} · ${distPart}` : cityPart;
+    }
+  }
+
+  // 正向标准地址：匹配 XX省? XX市? XX(区|县|县级市)?
+  const m = rawAddr.match(
+    /(?:省|自治区)?([^省市自治区]+?[市|州|盟])(?:([^市区县旗]+?[区|县|市|旗]))?/
+  );
+  if (m) {
+    const city = m[1];
+    const dist = m[2];
+    if (dist && dist !== city) {
+      return `${city} · ${dist}`;
+    }
+    return city;
+  }
+
+  // 兜底查找 XX市
+  const cityM = (rawAddr + " " + rawName).match(/([^\s,，。]+市)/);
+  if (cityM) return cityM[1];
+
+  return "目标城市";
+}

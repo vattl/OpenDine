@@ -77,12 +77,51 @@ export function formatSelectedSpicyText(spicy) {
   }
 }
 
-export function resolveComboHeaderSpecification(header, dishSnapshot) {
+function isSpecEmpty(s) {
+  if (s == null) return true;
+  if (typeof s === "object") {
+    return Array.isArray(s) ? s.length === 0 : Object.keys(s).length === 0;
+  }
+  const str = String(s).trim();
+  return !str || str === "{}" || str === "null" || str === "undefined";
+}
+
+export function findDishSpecificationFromCache(dishId) {
+  if (!dishId) return "";
+  try {
+    const list = typeof wx !== "undefined" && wx.getStorageSync ? wx.getStorageSync("dish_list_cache") : null;
+    if (!Array.isArray(list)) return "";
+    for (const cat of list) {
+      const dishes = cat.dishList || cat.goods_list || [];
+      for (const d of dishes) {
+        if (Number(d.id) === Number(dishId)) {
+          return d.specification || "";
+        }
+      }
+    }
+  } catch (e) {}
+  return "";
+}
+
+export function resolveComboHeaderSpecification(header, dishSnapshot, dishId) {
   const fromHeader =
     header && header.specification != null ? header.specification : "";
+  if (!isSpecEmpty(fromHeader)) return fromHeader;
+
   const fromSnap =
     dishSnapshot && dishSnapshot.specification != null
       ? dishSnapshot.specification
       : "";
-  return fromHeader || fromSnap || "";
+  if (!isSpecEmpty(fromSnap)) return fromSnap;
+
+  const targetId =
+    (header && header.dishId) ||
+    (dishSnapshot && dishSnapshot.id) ||
+    dishId;
+  if (targetId) {
+    const fromCache = findDishSpecificationFromCache(targetId);
+    if (!isSpecEmpty(fromCache)) return fromCache;
+  }
+
+  return "";
 }

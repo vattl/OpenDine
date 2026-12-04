@@ -1,0 +1,25 @@
+-- WI-152: SaaS 混合入驻模式（模式 C）企业入驻申请留资与超管审核表
+CREATE TABLE IF NOT EXISTS v2_saas_onboarding_application (
+    id BIGINT NOT NULL AUTO_INCREMENT COMMENT '主键ID',
+    application_no VARCHAR(40) NOT NULL COMMENT '申请单号（如 APP-20261201-XXXX）',
+    brand_name VARCHAR(128) NOT NULL COMMENT '品牌/商户名称',
+    contact_name VARCHAR(64) NOT NULL COMMENT '联系人姓名',
+    contact_phone VARCHAR(32) NOT NULL COMMENT '联系电话',
+    store_count_range VARCHAR(32) NOT NULL DEFAULT '1-3家' COMMENT '门店规模区间',
+    business_type VARCHAR(64) NOT NULL DEFAULT '正餐/烧烤' COMMENT '餐饮业态',
+    city VARCHAR(64) NOT NULL DEFAULT '' COMMENT '所在城市',
+    remark VARCHAR(512) NOT NULL DEFAULT '' COMMENT '需求说明',
+    status VARCHAR(24) NOT NULL DEFAULT 'PENDING' COMMENT '审核状态：PENDING/APPROVED/REJECTED',
+    provisioned_tenant_id BIGINT NULL COMMENT '审核通过后开通的 SaaS 租户ID',
+    provisioned_admin_username VARCHAR(64) NULL COMMENT '审核通过后分配的初始管理员账号',
+    reviewed_by INT NULL COMMENT '审核人管理员ID',
+    review_note VARCHAR(255) NULL COMMENT '审核备注',
+    reviewed_at DATETIME NULL COMMENT '审核时间',
+    source_ip VARCHAR(64) NULL COMMENT '提交来源IP',
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_saas_onboarding_app_no (application_no),
+    KEY idx_saas_onboarding_status_created (status, created_at),
+    KEY idx_saas_onboarding_phone (contact_phone)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='SaaS 企业入驻申请与审核台账';

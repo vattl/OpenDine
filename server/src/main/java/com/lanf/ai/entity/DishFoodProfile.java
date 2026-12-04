@@ -56,6 +56,18 @@ public class DishFoodProfile {
     /** 数据来源：UNVERIFIED, LAB_TEST, ESTIMATED */
     private String nutrition_source;
 
+    /** 中央工厂分摊后到店成本(整数分) */
+    private Integer factory_amortized_cost_fen;
+
+    /** 品类分组: skewer(肉串)/side_dish(免烤副菜)/beverage(酒水主食) */
+    private String category_group;
+
+    /** KDS出品档口: COLD_DRINK(凉菜酒水)/FOIL_POT(锡纸砂锅)/GRILL_FAST(快烤)/GRILL_SLOW(慢烤) */
+    private String prep_station;
+
+    /** 单份占用炭烤工秒数(免烤菜品为0) */
+    private Integer charcoal_grill_seconds;
+
     private Date verified_at;
 
     private Date created_at;

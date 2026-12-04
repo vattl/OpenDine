@@ -11,7 +11,9 @@ import com.lanf.mapper.ComboMapper;
 import com.lanf.mapper.DishShopMapper;
 import com.lanf.service.IComboMealService;
 import com.lanf.service.IDishService;
+import com.lanf.util.ComboTableSupport;
 import com.lanf.util.DishSoldOutSync;
+import org.springframework.transaction.annotation.Transactional;
 import com.lanf.mapper.OrderDetailMapper;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
@@ -50,6 +52,8 @@ public class ComboMealServiceImpl implements IComboMealService {
     private OrderDetailMapper orderDetailMapper;
     @Autowired
     private ObjectMapper objectMapper;
+    @Autowired(required = false)
+    private ComboTableSupport comboTableSupport;
 
     @Override
     public Combo getByDishId(int dishId) {
@@ -58,7 +62,8 @@ public class ComboMealServiceImpl implements IComboMealService {
 
     @Override
     public Combo getByDishId(int dishId, Integer shopId) {
-        if (shopId != null && shopId > 0) {
+        boolean hasShopId = (comboTableSupport == null || comboTableSupport.hasShopIdColumn());
+        if (hasShopId && shopId != null && shopId > 0) {
             Combo storeCombo = comboMapper.selectOne(new QueryWrapper<Combo>()
                     .eq("dish_id", dishId)
                     .eq("shop_id", shopId)
@@ -67,10 +72,11 @@ public class ComboMealServiceImpl implements IComboMealService {
                 return storeCombo;
             }
         }
-        return comboMapper.selectOne(new QueryWrapper<Combo>()
-                .eq("dish_id", dishId)
-                .and(w -> w.eq("shop_id", 0).or().isNull("shop_id"))
-                .last("LIMIT 1"));
+        QueryWrapper<Combo> qw = new QueryWrapper<Combo>().eq("dish_id", dishId);
+        if (hasShopId) {
+            qw.and(w -> w.eq("shop_id", 0).or().isNull("shop_id"));
+        }
+        return comboMapper.selectOne(qw.last("LIMIT 1"));
     }
 
     @Override
@@ -286,6 +292,7 @@ public class ComboMealServiceImpl implements IComboMealService {
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public void saveComboDefinition(int dishId, Integer shopId, String comboType, int status,
                                     List<Map<String, Object>> fixedItems,
                                     List<Map<String, Object>> groups,
@@ -299,16 +306,23 @@ public class ComboMealServiceImpl implements IComboMealService {
             throw new RuntimeException("comboType 须为 fixed 或 groups");
         }
         int targetShopId = (shopId != null && shopId > 0) ? shopId : 0;
-        Combo existing = comboMapper.selectOne(new QueryWrapper<Combo>()
-                .eq("dish_id", dishId)
-                .eq("shop_id", targetShopId)
-                .last("LIMIT 1"));
-        if (existing != null) {
-            comboMapper.deleteById(existing.getId());
+        boolean hasShopId = (comboTableSupport == null || comboTableSupport.hasShopIdColumn());
+
+        QueryWrapper<Combo> query = new QueryWrapper<Combo>().eq("dish_id", dishId);
+        if (hasShopId) {
+            if (targetShopId > 0) {
+                query.eq("shop_id", targetShopId);
+            } else {
+                query.and(w -> w.eq("shop_id", 0).or().isNull("shop_id"));
+            }
         }
+        Combo existing = comboMapper.selectOne(query.last("LIMIT 1"));
+
         Combo c = new Combo();
         c.setDish_id(dishId);
-        c.setShop_id(targetShopId);
+        if (hasShopId) {
+            c.setShop_id(targetShopId);
+        }
         c.setCombo_type(ct);
         c.setStatus(status == 0 ? 0 : 1);
         if (commercialParams != null) {
@@ -333,8 +347,17 @@ public class ComboMealServiceImpl implements IComboMealService {
             Object ds = getParam(commercialParams, "dailyStock", "daily_stock");
             c.setDaily_stock(intVal(ds));
         }
-        comboMapper.insert(c);
-        Long comboId = c.getId();
+
+        Long comboId;
+        if (existing != null) {
+            comboId = existing.getId();
+            c.setId(comboId);
+            cleanComboChildItems(comboId);
+            comboMapper.updateById(c);
+        } else {
+            comboMapper.insert(c);
+            comboId = c.getId();
+        }
 
         if (fixedItems != null) {
             int ord = 0;
@@ -407,6 +430,24 @@ public class ComboMealServiceImpl implements IComboMealService {
                 }
             }
         }
+    }
+
+    private void cleanComboChildItems(Long comboId) {
+        if (comboId == null) {
+            return;
+        }
+        List<ComboGroup> oldGroups = comboGroupMapper.selectList(
+                new QueryWrapper<ComboGroup>().eq("combo_id", comboId));
+        if (oldGroups != null && !oldGroups.isEmpty()) {
+            for (ComboGroup og : oldGroups) {
+                if (og != null && og.getId() != null) {
+                    comboGroupItemMapper.delete(
+                            new QueryWrapper<ComboGroupItem>().eq("group_id", og.getId()));
+                }
+            }
+        }
+        comboGroupMapper.delete(new QueryWrapper<ComboGroup>().eq("combo_id", comboId));
+        comboFixedItemMapper.delete(new QueryWrapper<ComboFixedItem>().eq("combo_id", comboId));
     }
 
     private boolean isCashierContext(String openid) {
@@ -799,6 +840,7 @@ public class ComboMealServiceImpl implements IComboMealService {
         m.put("stock", d.getStock());
         m.put("onsale", d.isOnsale());
         m.put("sold_out", d.getSold_out());
+        m.put("specification", d.getSpecification());
         return m;
     }
 

@@ -344,10 +344,9 @@ class ReceivableServiceTest {
     }
 
     @Test
-    void summarizeWindow_usesShopClaimsForOutstandingInsteadOfMerchantAccountBalance() {
+    void summarizeWindow_usesHistoricalShopLedgerInsteadOfCurrentBalances() {
         when(ledgerMapper.summarizeWindow(any(), any(), any(), any()))
-                .thenReturn(Collections.emptyMap());
-        when(claimMapper.sumOutstandingByShop("1", 7)).thenReturn(7_850L);
+                .thenReturn(Collections.singletonMap("outstanding_fen", 7_850L));
 
         ReceivableWindowSummary summary = service.summarizeWindow(
                 "1", 7, new Date(1_000L), new Date(2_000L));

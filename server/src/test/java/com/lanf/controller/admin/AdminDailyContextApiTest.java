@@ -332,4 +332,201 @@ class AdminDailyContextApiTest {
         boolean foundReceivable = details.stream().anyMatch(d -> "receivable".equals(d.get("channel")) && "挂账".equals(d.get("name")));
         assertTrue(foundReceivable);
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void getDailyContext_offlineWechatQr_doesNotLeakIntoOnlineWechatPay() {
+        when(snapshotMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(snapshotMapper.selectOne(any())).thenReturn(null);
+        when(drawerSessionMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(orderService.count(any())).thenReturn(1);
+
+        Order order = new Order();
+        order.setId(1);
+        order.setShop_id(1);
+        order.setOrder_no("ORD-QR-15");
+        order.setPayment_method("微信收款码");
+        order.setSett_amount(15.0);
+        order.setPay_amount_wechat(15.0);
+        order.setTransac_status("success");
+        order.setMerchantId("1");
+        order.setOrder_time(new Date());
+        order.setPay_time(new Date());
+        when(orderService.list(any(Wrapper.class))).thenReturn(Collections.singletonList(order));
+
+        PaymentLedger qrLedger = PaymentLedger.builder()
+                .id(1L)
+                .shop_id(1)
+                .order_no("ORD-QR-15")
+                .channel(PaymentLedger.CHANNEL_WECHAT_QR)
+                .merchant_key("default")
+                .amount_fen(1500)
+                .entry_type(PaymentLedger.ENTRY_TYPE_PAYMENT)
+                .status(PaymentLedger.STATUS_SUCCEEDED)
+                .occurred_at(new Date())
+                .build();
+
+        when(paymentLedgerMapper.selectList(any())).thenReturn(Collections.singletonList(qrLedger));
+        when(paymentLedgerMapper.selectCount(any())).thenReturn(1);
+        when(paymentService.list(any())).thenReturn(Collections.emptyList());
+
+        Map<String, Object> ctx = service.getDailyContext(1, 10, "2026-10-24", 30, "default");
+
+        assertNotNull(ctx);
+        Map<String, Double> channels = (Map<String, Double>) ctx.get("channels");
+        assertNotNull(channels);
+        assertEquals(15.0, channels.get("微信收款码"), "微信收款码应为 15 元");
+        assertNull(channels.get("微信支付"), "微信支付不应出现 15 元（应为空或 0 元）");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void getDailyContext_default_isAllMerchants_restoresNormalUnsegmentedChannels() {
+        when(snapshotMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(snapshotMapper.selectOne(any())).thenReturn(null);
+        when(drawerSessionMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(orderService.count(any())).thenReturn(0);
+        when(orderService.list(any(Wrapper.class))).thenReturn(Collections.emptyList());
+
+        PaymentLedger cashLedger = PaymentLedger.builder()
+                .id(1L).shop_id(1).order_no("ORD-CASH").channel(PaymentLedger.CHANNEL_CASH).amount_fen(3000)
+                .entry_type(PaymentLedger.ENTRY_TYPE_PAYMENT).status(PaymentLedger.STATUS_SUCCEEDED).occurred_at(new Date()).build();
+        PaymentLedger wxLedger = PaymentLedger.builder()
+                .id(2L).shop_id(1).order_no("ORD-WX").channel(PaymentLedger.CHANNEL_WECHAT).merchant_key("default").amount_fen(5000)
+                .entry_type(PaymentLedger.ENTRY_TYPE_PAYMENT).status(PaymentLedger.STATUS_SUCCEEDED).occurred_at(new Date()).build();
+
+        when(paymentLedgerMapper.selectList(any())).thenReturn(Arrays.asList(cashLedger, wxLedger));
+        when(paymentLedgerMapper.selectCount(any())).thenReturn(2);
+        when(paymentService.list(any())).thenReturn(Collections.emptyList());
+
+        // Default call without merchantKey
+        Map<String, Object> ctx = service.getDailyContext(1, 10, "2026-10-24", 30);
+
+        assertNotNull(ctx);
+        assertEquals("ALL", ctx.get("current_merchant_key"), "默认应为 ALL（全部商户恢复正常）");
+        Map<String, Double> channels = (Map<String, Double>) ctx.get("channels");
+        assertNotNull(channels);
+        assertEquals(30.0, channels.get("现金"));
+        assertEquals(50.0, channels.get("微信支付"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void getDailyContext_smallAmountMerchant_isolatesChannelAndDoesNotPullDefaultData() {
+        when(snapshotMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(snapshotMapper.selectOne(any())).thenReturn(null);
+        when(drawerSessionMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(orderService.count(any())).thenReturn(0);
+        Order smallOrder = new Order();
+        smallOrder.setId(1);
+        smallOrder.setShop_id(1);
+        smallOrder.setOrder_no("ORD-WX-SM");
+        smallOrder.setMerchant_key("small_amount");
+        smallOrder.setTransac_status("success");
+        smallOrder.setSett_amount(20.0);
+        smallOrder.setPayment_method("微信支付");
+        when(orderService.list(any(Wrapper.class))).thenReturn(Collections.singletonList(smallOrder));
+
+        PaymentLedger cashLedger = PaymentLedger.builder()
+                .id(1L).shop_id(1).order_no("ORD-CASH").channel(PaymentLedger.CHANNEL_CASH).amount_fen(3000)
+                .entry_type(PaymentLedger.ENTRY_TYPE_PAYMENT).status(PaymentLedger.STATUS_SUCCEEDED).occurred_at(new Date()).build();
+        PaymentLedger defaultWxLedger = PaymentLedger.builder()
+                .id(2L).shop_id(1).order_no("ORD-WX-DEF").channel(PaymentLedger.CHANNEL_WECHAT).merchant_key("default").amount_fen(5000)
+                .entry_type(PaymentLedger.ENTRY_TYPE_PAYMENT).status(PaymentLedger.STATUS_SUCCEEDED).occurred_at(new Date()).build();
+        PaymentLedger smallWxLedger = PaymentLedger.builder()
+                .id(3L).shop_id(1).order_no("ORD-WX-SM").channel(PaymentLedger.CHANNEL_WECHAT).merchant_key("small_amount").amount_fen(2000)
+                .entry_type(PaymentLedger.ENTRY_TYPE_PAYMENT).status(PaymentLedger.STATUS_SUCCEEDED).occurred_at(new Date()).build();
+
+        when(paymentLedgerMapper.selectList(any())).thenReturn(Arrays.asList(cashLedger, defaultWxLedger, smallWxLedger));
+        when(paymentLedgerMapper.selectCount(any())).thenReturn(3);
+        when(paymentService.list(any())).thenReturn(Collections.emptyList());
+
+        Map<String, Object> ctx = service.getDailyContext(1, 10, "2026-10-24", 30, "small_amount");
+
+        assertNotNull(ctx);
+        assertEquals("small_amount", ctx.get("current_merchant_key"));
+        Map<String, Double> channels = (Map<String, Double>) ctx.get("channels");
+        assertNotNull(channels);
+        assertEquals(20.0, channels.get("微信支付"), "小额商户仅统计属于自己的微信支付");
+        assertFalse(channels.containsKey("现金"), "小额商户绝不拉取主商户的现金数据");
+
+        Map<String, Object> summary = (Map<String, Object>) ctx.get("summary");
+        assertEquals(20.0, summary.get("net_sales"));
+        assertEquals(1, summary.get("order_count"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void getDailyContext_allMerchants_aggregatesMultiMerchantOrdersAndChannels() {
+        when(snapshotMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(snapshotMapper.selectOne(any())).thenReturn(null);
+        when(drawerSessionMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(orderService.count(any())).thenReturn(0);
+
+        Order o1 = new Order();
+        o1.setId(1); o1.setShop_id(1); o1.setOrder_no("ORD-WX-DEF"); o1.setMerchantId("1"); o1.setMerchant_key("default");
+        o1.setTransac_status("success"); o1.setSett_amount(50.0); o1.setPayment_method("微信支付");
+        Order o2 = new Order();
+        o2.setId(2); o2.setShop_id(1); o2.setOrder_no("ORD-WX-SM"); o2.setMerchantId("2"); o2.setMerchant_key("small_amount");
+        o2.setTransac_status("success"); o2.setSett_amount(20.0); o2.setPayment_method("微信支付");
+        Order o3 = new Order();
+        o3.setId(3); o3.setShop_id(1); o3.setOrder_no("ORD-CASH"); o3.setMerchantId("1");
+        o3.setTransac_status("success"); o3.setSett_amount(30.0); o3.setPayment_method("现金");
+
+        when(orderService.list(any(Wrapper.class))).thenAnswer(invocation -> {
+            com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<Order> query = invocation.getArgument(0);
+            query.getSqlSegment();
+            Collection<Object> parameters = query.getParamNameValuePairs().values();
+            if (parameters.contains("small_amount")) return Collections.singletonList(o2);
+            if (parameters.contains("default")) return Arrays.asList(o1, o3);
+            return Arrays.asList(o1, o2, o3);
+        });
+
+        PaymentLedger cashLedger = PaymentLedger.builder()
+                .id(1L).shop_id(1).order_no("ORD-CASH").channel(PaymentLedger.CHANNEL_CASH).amount_fen(3000)
+                .entry_type(PaymentLedger.ENTRY_TYPE_PAYMENT).status(PaymentLedger.STATUS_SUCCEEDED).occurred_at(new Date()).build();
+        PaymentLedger defaultWxLedger = PaymentLedger.builder()
+                .id(2L).shop_id(1).order_no("ORD-WX-DEF").channel(PaymentLedger.CHANNEL_WECHAT).merchant_key("default").amount_fen(5000)
+                .entry_type(PaymentLedger.ENTRY_TYPE_PAYMENT).status(PaymentLedger.STATUS_SUCCEEDED).occurred_at(new Date()).build();
+        PaymentLedger smallWxLedger = PaymentLedger.builder()
+                .id(3L).shop_id(1).order_no("ORD-WX-SM").channel(PaymentLedger.CHANNEL_WECHAT).merchant_key("small_amount").amount_fen(2000)
+                .entry_type(PaymentLedger.ENTRY_TYPE_PAYMENT).status(PaymentLedger.STATUS_SUCCEEDED).occurred_at(new Date()).build();
+
+        when(paymentLedgerMapper.selectList(any())).thenReturn(Arrays.asList(cashLedger, defaultWxLedger, smallWxLedger));
+        when(paymentLedgerMapper.selectCount(any())).thenReturn(3);
+        when(paymentService.list(any())).thenReturn(Collections.emptyList());
+
+        // 1. ALL 测试：聚合所有商户（50 + 20 + 30 = 100元，3笔订单）
+        Map<String, Object> allCtx = service.getDailyContext(1, 10, "2026-10-24", 30, "ALL");
+        assertNotNull(allCtx);
+        assertEquals("ALL", allCtx.get("current_merchant_key"));
+        Map<String, Object> allSummary = (Map<String, Object>) allCtx.get("summary");
+        assertEquals(100.0, ((Number) allSummary.get("total_amount")).doubleValue(), 0.001, "ALL模式下总销售额必须聚合所有商户");
+        assertEquals(3, ((Number) allSummary.get("order_count")).intValue(), "ALL模式下订单总数必须聚合所有商户");
+        Map<String, Double> allChannels = (Map<String, Double>) allCtx.get("channels");
+        assertEquals(70.0, allChannels.get("微信支付"), "ALL模式下微信支付必须合并主商户与小额商户");
+        assertEquals(30.0, allChannels.get("现金"));
+
+        // 2. default 测试：仅主商户（50 微信 + 30 现金 = 80元，2笔订单）
+        Map<String, Object> defCtx = service.getDailyContext(1, 10, "2026-10-24", 30, "default");
+        assertNotNull(defCtx);
+        assertEquals("default", defCtx.get("current_merchant_key"));
+        Map<String, Object> defSummary = (Map<String, Object>) defCtx.get("summary");
+        assertEquals(80.0, ((Number) defSummary.get("total_amount")).doubleValue(), 0.001, "default主商户排除子商户后应为80元");
+        assertEquals(2, ((Number) defSummary.get("order_count")).intValue(), "default主商户排除子商户后应为2笔");
+        Map<String, Double> defChannels = (Map<String, Double>) defCtx.get("channels");
+        assertEquals(50.0, defChannels.get("微信支付"), "default主商户微信支付应为50元");
+        assertEquals(30.0, defChannels.get("现金"));
+
+        // 3. small_amount 测试：仅小额商户（20 微信，1笔订单）
+        Map<String, Object> smCtx = service.getDailyContext(1, 10, "2026-10-24", 30, "small_amount");
+        assertNotNull(smCtx);
+        assertEquals("small_amount", smCtx.get("current_merchant_key"));
+        Map<String, Object> smSummary = (Map<String, Object>) smCtx.get("summary");
+        assertEquals(20.0, ((Number) smSummary.get("total_amount")).doubleValue(), 0.001, "small_amount子商户仅包含自身20元");
+        assertEquals(1, ((Number) smSummary.get("order_count")).intValue(), "small_amount子商户仅包含自身1笔");
+        Map<String, Double> smChannels = (Map<String, Double>) smCtx.get("channels");
+        assertEquals(20.0, smChannels.get("微信支付"), "small_amount子商户微信支付应为20元");
+        assertFalse(smChannels.containsKey("现金"), "small_amount子商户绝无现金");
+    }
 }

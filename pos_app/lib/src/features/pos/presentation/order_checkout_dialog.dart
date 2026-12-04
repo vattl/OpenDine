@@ -339,7 +339,7 @@ class BalanceCheckoutDialog extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      '老肥会员',
+                      '门店会员',
                       style: TextStyle(
                         color: _checkoutInk,
                         fontSize: 26,
@@ -533,14 +533,21 @@ class _CashierForceCheckoutDialogState
   late String _selectedMethod;
   final _reasonController = TextEditingController();
 
+  bool _isForceCheckoutCompatible(PosPaymentMethod method) {
+    final kind = PosPaymentChannelKind.normalize(method.code);
+    return kind == PosPaymentChannelKind.cash ||
+        kind == PosPaymentChannelKind.wechat ||
+        kind == PosPaymentChannelKind.alipay;
+  }
+
   @override
   void initState() {
     super.initState();
-    final nonBalanceMethods = widget.paymentMethods
-        .where((m) => m.code != 'balance' && m.code != 'combined')
+    final compatibleMethods = widget.paymentMethods
+        .where(_isForceCheckoutCompatible)
         .toList(growable: false);
     _selectedMethod =
-        nonBalanceMethods.isNotEmpty ? nonBalanceMethods.first.code : 'cash';
+        compatibleMethods.isNotEmpty ? compatibleMethods.first.code : 'cash';
   }
 
   @override
@@ -552,7 +559,7 @@ class _CashierForceCheckoutDialogState
   @override
   Widget build(BuildContext context) {
     final availableMethods = widget.paymentMethods
-        .where((m) => m.code != 'combined')
+        .where(_isForceCheckoutCompatible)
         .toList(growable: false);
 
     return _CheckoutFrame(

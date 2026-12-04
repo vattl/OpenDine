@@ -5,7 +5,6 @@ import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
-import com.lanf.util.TakeoutZsqDispatchRecovery;
 import com.lanf.entity.Order;
 import com.lanf.entity.TakeoutDelivery;
 import com.lanf.event.TakeoutOrderAcceptedEvent;
@@ -18,6 +17,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.util.Collection;
 import java.util.Date;
@@ -29,6 +30,9 @@ import java.util.stream.Collectors;
 
 @Service
 public class TakeoutDeliveryServiceImpl extends ServiceImpl<TakeoutDeliveryMapper, TakeoutDelivery> implements ITakeoutDeliveryService {
+
+    @Autowired
+    private com.lanf.service.CourierCancellationRecovery cancellationRecovery;
 
     @Autowired
     private IOrderService orderService;
@@ -51,7 +55,7 @@ public class TakeoutDeliveryServiceImpl extends ServiceImpl<TakeoutDeliveryMappe
             if (after == null) {
                 after = entity;
             }
-            deliveryStatusNotifier.notifyIfChanged(before, after);
+            notifyDeliveryAfterCommit(before, after);
         }
         return ok;
     }
@@ -135,8 +139,12 @@ public class TakeoutDeliveryServiceImpl extends ServiceImpl<TakeoutDeliveryMappe
         if (update(new UpdateWrapper<TakeoutDelivery>()
                 .set("dispatch_status", "cancelled")
                 .eq("order_no", orderNo.trim())
+                .isNull("zsq_open_order_id").ne("zsq_dispatch_status","pending")
+                .apply("NOT EXISTS (SELECT 1 FROM t_courier_cancellation c WHERE c.delivery_id=t_takeout_delivery.id "
+                        + "AND c.shop_id=t_takeout_delivery.shop_id AND c.order_id=t_takeout_delivery.order_id "
+                        + "AND c.dispatch_attempt=COALESCE(t_takeout_delivery.zsq_dispatch_attempts,0) AND c.state IN ('WAIT_DISPATCH','LOOKUP_DISPATCH'))")
                 .eq("dispatch_status", "submitted"))) {
-            notifyAfterOrderNo(orderNo.trim(), before);
+            notifyDeliveryAfterCommit(before, resolveByOrderNoOrId(orderNo.trim(), null));
         }
     }
 
@@ -156,42 +164,48 @@ public class TakeoutDeliveryServiceImpl extends ServiceImpl<TakeoutDeliveryMappe
         if (d == null) {
             return false;
         }
-        TakeoutZsqDispatchRecovery.finalizeOperatorCancel(d);
-        TakeoutZsqDispatchRecovery.appendCancelRemark(d, reason);
-        d.setUpdated_at(new java.util.Date());
-        return updateById(d);
+        String remark = d.getMerchant_remark();
+        if (StringUtils.hasText(reason) && (remark == null || !remark.contains(reason))) {
+            remark = StringUtils.hasText(remark) ? remark+";"+reason : reason;
+        }
+        return update(new UpdateWrapper<TakeoutDelivery>().eq("id",d.getId())
+                .eq("order_id",orderId).eq("shop_id",shopId).isNull("zsq_open_order_id")
+                .ne("zsq_dispatch_status","pending")
+                .apply("NOT EXISTS (SELECT 1 FROM t_courier_cancellation c WHERE c.delivery_id=t_takeout_delivery.id "
+                        + "AND c.shop_id=t_takeout_delivery.shop_id AND c.order_id=t_takeout_delivery.order_id "
+                        + "AND c.dispatch_attempt=COALESCE(t_takeout_delivery.zsq_dispatch_attempts,0) AND c.state IN ('WAIT_DISPATCH','LOOKUP_DISPATCH'))")
+                .set("dispatch_status","cancelled").set("merchant_remark",remark == null ? null : remark.substring(0,Math.min(500,remark.length()))));
     }
 
     @Override
     public boolean updateDispatchStatus(Integer orderId, String newStatus, Integer shopId) {
-        if (orderId == null || !StringUtils.hasText(newStatus)) {
-            return false;
-        }
-        Order o = orderService.getById(orderId);
-        if (o == null || !"外卖".equals(o.getDineInOrTakeOut())) {
-            return false;
-        }
-        if (shopId != null && o.getShop_id() != null && !shopId.equals(o.getShop_id())) {
-            return false;
-        }
-        TakeoutDelivery d = getByOrderId(orderId);
-        if (d == null) {
-            return false;
-        }
-        String normalized = newStatus.trim().toLowerCase();
-        d.setDispatch_status(normalized);
-        if ("cancelled".equals(normalized)) {
-            TakeoutZsqDispatchRecovery.finalizeOperatorCancel(d);
-        } else if ("completed".equals(normalized)) {
-            if (!"off_order".equals(o.getOrder_receiving())) {
-                o.setOrder_receiving("off_order");
-                if (o.getOff_time() == null) {
-                    o.setOff_time(new Date());
-                }
-                orderService.updateById(o);
-            }
-        }
-        return updateById(d);
+        if (orderId == null || shopId == null || !StringUtils.hasText(newStatus)) return false;
+        Order order = orderService.getById(orderId);
+        if (order == null || !shopId.equals(order.getShop_id()) || !"外卖".equals(order.getDineInOrTakeOut())) return false;
+        String status = newStatus.trim().toLowerCase(java.util.Locale.ROOT);
+        if (!"accepted".equals(status) && !"delivering".equals(status) && !"completed".equals(status)) return false;
+        TakeoutDelivery expected = getByOrderId(orderId);
+        return expected != null && cancellationRecovery.updateMerchantStatus(shopId,expected,status);
+    }
+
+    @Override
+    public boolean updateTracking(TakeoutDelivery d, Long openOrderId, String parentOrderNo) {
+        UpdateWrapper<TakeoutDelivery> guard = new UpdateWrapper<TakeoutDelivery>()
+                .eq("id",d.getId()).eq("shop_id",d.getShop_id()).eq("order_id",d.getOrder_id())
+                .eq("zsq_open_order_id",openOrderId)
+                .apply("COALESCE(zsq_dispatch_attempts,0)={0}", d.getZsq_dispatch_attempts()==null ? 0 : d.getZsq_dispatch_attempts())
+                .apply("BINARY COALESCE(zsq_parent_order_no,'')=BINARY {0}", parentOrderNo==null ? "" : parentOrderNo)
+                .ne("zsq_dispatch_status","pending");
+        String protectedStates = d.getZsq_open_order_id()==null ? "('REQUESTED','UNKNOWN','CONFIRMED')" : "('CONFIRMED')";
+        guard.apply("NOT EXISTS (SELECT 1 FROM t_courier_cancellation c WHERE c.delivery_id=t_takeout_delivery.id "
+                + "AND c.shop_id=t_takeout_delivery.shop_id AND c.order_id=t_takeout_delivery.order_id "
+                + "AND c.open_order_id=t_takeout_delivery.zsq_open_order_id "
+                + "AND c.dispatch_attempt=COALESCE(t_takeout_delivery.zsq_dispatch_attempts,0) "
+                + "AND BINARY c.parent_order_no=BINARY COALESCE(t_takeout_delivery.zsq_parent_order_no,'') AND c.state IN "+protectedStates+")");
+        TakeoutDelivery before = getById(d.getId());
+        boolean updated = update(d, guard);
+        if (updated) deliveryStatusNotifier.notifyIfChanged(before, getById(d.getId()));
+        return updated;
     }
 
     @Override
@@ -199,7 +213,10 @@ public class TakeoutDeliveryServiceImpl extends ServiceImpl<TakeoutDeliveryMappe
         if (orderId == null) {
             return null;
         }
-        return getOne(new QueryWrapper<TakeoutDelivery>().eq("order_id", orderId).last("LIMIT 1"));
+        TakeoutDelivery row = getOne(new QueryWrapper<TakeoutDelivery>().eq("order_id", orderId).last("LIMIT 1"));
+        if (row != null && (row.getZsq_open_order_id() != null || "pending".equals(row.getZsq_dispatch_status())
+                || "failed".equals(row.getZsq_dispatch_status()))) cancellationRecovery.attach(java.util.Collections.singletonList(row));
+        return row;
     }
 
     @Override
@@ -224,6 +241,7 @@ public class TakeoutDeliveryServiceImpl extends ServiceImpl<TakeoutDeliveryMappe
         }
         IPage<TakeoutDelivery> page = page(new Page<>(pageNum, pageSize), q);
         if (page != null && page.getRecords() != null) {
+            cancellationRecovery.attach(page.getRecords());
             for (TakeoutDelivery td : page.getRecords()) {
                 if (td != null && td.getActual_delivery_fee() == null) {
                     td.setActual_delivery_fee(td.getZsq_actual_fee());
@@ -262,6 +280,7 @@ public class TakeoutDeliveryServiceImpl extends ServiceImpl<TakeoutDeliveryMappe
             return;
         }
         List<TakeoutDelivery> deliveries = list(new QueryWrapper<TakeoutDelivery>().in("order_id", ids));
+        cancellationRecovery.attach(deliveries);
         Map<Integer, TakeoutDelivery> byOrderId = new HashMap<>();
         for (TakeoutDelivery td : deliveries) {
             if (td.getOrder_id() != null) {
@@ -274,6 +293,7 @@ public class TakeoutDeliveryServiceImpl extends ServiceImpl<TakeoutDeliveryMappe
     }
 
     private static void clearTakeoutOnOrder(Order order) {
+        order.setTakeout_cancellation(null);
         order.setTakeout_delivery_id(null);
         order.setDelivery_fee(null);
         order.setActual_delivery_fee(null);
@@ -285,6 +305,7 @@ public class TakeoutDeliveryServiceImpl extends ServiceImpl<TakeoutDeliveryMappe
             clearTakeoutOnOrder(order);
             return;
         }
+        order.setTakeout_cancellation(d.getCancellation());
         order.setTakeout_delivery_id(d.getId());
         order.setDelivery_fee(d.getDelivery_fee() != null ? d.getDelivery_fee().doubleValue() : 0d);
         order.setActual_delivery_fee(d.getZsq_actual_fee() != null ? d.getZsq_actual_fee().doubleValue() : null);
@@ -356,6 +377,19 @@ public class TakeoutDeliveryServiceImpl extends ServiceImpl<TakeoutDeliveryMappe
             return getOne(new QueryWrapper<TakeoutDelivery>().eq("order_no", orderNo.trim()).last("LIMIT 1"));
         }
         return null;
+    }
+
+    private void notifyDeliveryAfterCommit(TakeoutDelivery before, TakeoutDelivery after) {
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    deliveryStatusNotifier.notifyIfChanged(before, after);
+                }
+            });
+            return;
+        }
+        deliveryStatusNotifier.notifyIfChanged(before, after);
     }
 
     private void notifyAfterOrderNo(String orderNo, TakeoutDelivery before) {

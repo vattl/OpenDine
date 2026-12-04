@@ -1,0 +1,9 @@
+{
+  "tests": "15",
+  "failures": "0",
+  "errors": "0",
+  "skipped": "0",
+  "source_sha256": "7e855f4fbef6a77551abd9e57008156cc08e03cd4e60332bba81155dc6e3aea3",
+  "test_sha256": "63a2a26e5f28587e22ac4dad632a117f5b1925ac160a86fd579529993346cee9",
+  "jar_sha256": "1a4f173618e67dac2409c415652676124c5f5403b8a799185ec6f9724baaa8d8"
+}

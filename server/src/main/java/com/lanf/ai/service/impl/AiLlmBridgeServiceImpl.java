@@ -130,7 +130,7 @@ public class AiLlmBridgeServiceImpl implements IAiLlmBridgeService {
         if (options != null && options.get("temperature") instanceof Number) {
             temp = ((Number) options.get("temperature")).doubleValue();
         } else {
-            String envTemp = System.getenv("LLM_TEMPERATURE");
+            String envTemp = getEnvOrProp("LLM_TEMPERATURE");
             if (envTemp != null && !envTemp.trim().isEmpty()) {
                 try { temp = Double.parseDouble(envTemp.trim()); } catch (Exception ignored) {}
             }
@@ -141,7 +141,7 @@ public class AiLlmBridgeServiceImpl implements IAiLlmBridgeService {
         if (options != null && options.get("max_tokens") instanceof Number) {
             maxTokens = ((Number) options.get("max_tokens")).intValue();
         } else {
-            String envTokens = System.getenv("LLM_MAX_TOKENS");
+            String envTokens = getEnvOrProp("LLM_MAX_TOKENS");
             if (envTokens != null && !envTokens.trim().isEmpty()) {
                 try { maxTokens = Integer.parseInt(envTokens.trim()); } catch (Exception ignored) {}
             }
@@ -227,8 +227,8 @@ public class AiLlmBridgeServiceImpl implements IAiLlmBridgeService {
         out.put("api_url_source_format", "full_endpoint_or_base_url_v1");
         out.put("read_timeout_seconds", getLlmReadTimeoutMs() / 1000);
         out.put("connect_timeout_seconds", getLlmConnectTimeoutMs() / 1000);
-        String proxyHost = System.getenv("LLM_PROXY_HOST");
-        String proxyPort = System.getenv("LLM_PROXY_PORT");
+        String proxyHost = getEnvOrProp("LLM_PROXY_HOST");
+        String proxyPort = getEnvOrProp("LLM_PROXY_PORT");
         if (proxyHost != null && !proxyHost.trim().isEmpty()) {
             out.put("proxy_configured", proxyHost.trim() + ":" + (proxyPort != null ? proxyPort.trim() : ""));
         } else {
@@ -261,8 +261,8 @@ public class AiLlmBridgeServiceImpl implements IAiLlmBridgeService {
         factory.setConnectTimeout(connectTimeout);
         factory.setReadTimeout(readTimeout);
 
-        String proxyHost = System.getenv("LLM_PROXY_HOST");
-        String proxyPortStr = System.getenv("LLM_PROXY_PORT");
+        String proxyHost = getEnvOrProp("LLM_PROXY_HOST");
+        String proxyPortStr = getEnvOrProp("LLM_PROXY_PORT");
         if (proxyHost != null && !proxyHost.trim().isEmpty() && proxyPortStr != null && !proxyPortStr.trim().isEmpty()) {
             try {
                 int proxyPort = Integer.parseInt(proxyPortStr.trim());
@@ -283,13 +283,13 @@ public class AiLlmBridgeServiceImpl implements IAiLlmBridgeService {
     }
 
     private int getLlmReadTimeoutMs() {
-        String sec = System.getenv("LLM_TIMEOUT_SECONDS");
+        String sec = getEnvOrProp("LLM_TIMEOUT_SECONDS");
         if (sec != null && !sec.trim().isEmpty()) {
             try {
                 return Math.max(1000, Integer.parseInt(sec.trim()) * 1000);
             } catch (Exception ignored) {}
         }
-        String ms = System.getenv("LLM_TIMEOUT_MS");
+        String ms = getEnvOrProp("LLM_TIMEOUT_MS");
         if (ms != null && !ms.trim().isEmpty()) {
             try {
                 return Math.max(1000, Integer.parseInt(ms.trim()));
@@ -299,7 +299,7 @@ public class AiLlmBridgeServiceImpl implements IAiLlmBridgeService {
     }
 
     private int getLlmConnectTimeoutMs() {
-        String sec = System.getenv("LLM_CONNECT_TIMEOUT_SECONDS");
+        String sec = getEnvOrProp("LLM_CONNECT_TIMEOUT_SECONDS");
         if (sec != null && !sec.trim().isEmpty()) {
             try {
                 return Math.max(1000, Integer.parseInt(sec.trim()) * 1000);
@@ -313,21 +313,21 @@ public class AiLlmBridgeServiceImpl implements IAiLlmBridgeService {
      */
     private Map<String, String> resolveLlmConfig() {
         // 1. API Key: LLM_API_KEY -> AI_API_KEY -> ARK_API_KEY -> configured
-        String key = System.getenv("LLM_API_KEY");
+        String key = getEnvOrProp("LLM_API_KEY");
         if (key == null || key.trim().isEmpty()) {
-            key = System.getenv("AI_API_KEY");
+            key = getEnvOrProp("AI_API_KEY");
         }
         if (key == null || key.trim().isEmpty()) {
-            key = System.getenv("ARK_API_KEY");
+            key = getEnvOrProp("ARK_API_KEY");
         }
         if (key == null || key.trim().isEmpty()) {
             key = configuredAiKey;
         }
 
         // 2. API URL: LLM_API_URL -> AI_API_URL -> configured -> default DeepSeek
-        String url = System.getenv("LLM_API_URL");
+        String url = getEnvOrProp("LLM_API_URL");
         if (url == null || url.trim().isEmpty()) {
-            url = System.getenv("AI_API_URL");
+            url = getEnvOrProp("AI_API_URL");
         }
         if (url == null || url.trim().isEmpty()) {
             url = configuredAiUrl;
@@ -338,12 +338,12 @@ public class AiLlmBridgeServiceImpl implements IAiLlmBridgeService {
         url = normalizeApiUrl(url);
 
         // 3. Model: LLM_MODEL -> AI_MODEL -> ARK_MODEL -> configured -> default deepseek-chat
-        String model = System.getenv("LLM_MODEL");
+        String model = getEnvOrProp("LLM_MODEL");
         if (model == null || model.trim().isEmpty()) {
-            model = System.getenv("AI_MODEL");
+            model = getEnvOrProp("AI_MODEL");
         }
         if (model == null || model.trim().isEmpty()) {
-            model = System.getenv("ARK_MODEL");
+            model = getEnvOrProp("ARK_MODEL");
         }
         if (model == null || model.trim().isEmpty()) {
             model = configuredAiModel;
@@ -521,6 +521,10 @@ public class AiLlmBridgeServiceImpl implements IAiLlmBridgeService {
             if (root.get("message") != null) return root.get("message").toString();
         } catch (Exception ignored) {}
         return body.length() > 200 ? body.substring(0, 200) + "..." : body;
+    }
+
+    private String getEnvOrProp(String name) {
+        return com.lanf.config.EnvFileLoader.get(name);
     }
 
     private String maskApiKey(String key) {

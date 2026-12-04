@@ -2,6 +2,10 @@ openapi: 3.0.3
 info:
   title: 微信小程序点餐系统 API
   description: |
+    - **v1.2.339（商户路由规则增加支付平台维度，匹配收银端与小程序支付）**：
+      - **多条件路由规则新增平台维度（`platforms`）**：在 `PaymentRoutingRuleMatcher` 中支持按支付发起平台/终端（`platforms`）进行商户路由分流（如 `["cashier"]`、`["mini_program"]`），支持中文别名与大小写归一化（`cashier`/`pos`/`收银端`/`收银台` 归一为 `cashier`；`mini_program`/`mp`/`小程序` 归一为 `mini_program`）。
+      - **支付链路平台感知**：`WechatNativePaymentService`（收银端主扫聚合码）与 `WechatMicropayService`（收银端被扫付款码）全链路自动注入 `platform = "cashier"`；`PaymentSettlementService`（小程序 JSAPI 预支付）全链路自动注入 `platform = "mini_program"`。
+      - **规则模拟与管理控制台协同**：`POST /admin/payment/routing-rules/simulate` 增补 `platform` 参数与 `inputPlatform` 回显；收银后台/管理后台路由规则编辑与列表卡片同步支持配置与展示支付平台标签。
     - **v1.2.338（全系统接口权限深度审计与 POS 别名及飞鹅云安全加固，WI-080）**：
       - **飞鹅云打印鉴权加固**：在 SysInterceptor 中将 /api/feieyun/ 正式纳入鉴权判定，杜绝未携带有效 JWT 越权调用打印机的高危安全漏洞。
       - **通知运维与监控端点补全**：/admin/notifications/channel-stats、/cashier/notifications/channel-stats、/admin/notifications/test-push、/cashier/notifications/test-push、/admin/notifications/cleanup 补齐权限映射。
@@ -17,6 +21,10 @@ info:
       - **国家规范电子税务局权威智能匹配**：新增 `TaxBureauResolver`，覆盖国家税务总局全国统一规范电子税务局总入口及全国 36 个省级/计划单列市官方电子税务局门户。优先匹配深圳、大连、青岛、宁波、厦门等计划单列市直属局，覆盖各省与核心地级市行政区划识别，地址为空或未识别时安全回退全国总平台。
       - **发票分页与门店摘要全域透出**：`/admin/order/invoice/list`（`/admin/order/invoice/page`）发票明细增强返回 `shop_address`（门店登记地址）、`tax_bureau_name`（所属国家官方电子税务局全称）、`tax_bureau_url`（开票门户 URL）；管理员登录 `/adminLogin` 的门店摘要同步增强返回 `address`、`taxBureauName`、`taxBureauUrl`。
       - **财务工作台一键直达与资料一键复制**：静态工作台页面（`/invoice/admin.html`）提供顶部一键打开税局、行内「🏛️ 税局开票」直达、全部门店税局清单导航抽屉，以及开票弹窗中销方税局直达与「📋 一键复制开票资料」工具，助力财务白天快速录入税局完成开具。
+    - **v1.2.337（智能餐饮经营助手与供应链调度 MCP 落地，WI-080）**：
+      - **B端经营参谋与供应链工具集 (T8~T12)**：新增 5 大标准远程 MCP 工具（`get_store_operation_metrics`、`analyze_menu_profit_matrix`、`get_kds_load_and_bottleneck`、`apply_profit_boost_strategy`、`calc_factory_supply_plan`），累计支持 12 大 MCP 工具；
+      - **双核自然语言交互 (/mcp/v1/chat)**：支持 `mode: "merchant"`（B端经营参谋）与 `mode: "customer"`（C端点餐助手）；经营模式自动注入门店日均 50 万分营收拆解、55:25:20 黄金品类结构、KDS 炭火烤台出餐时延与中央工厂穿透式穿串 BOM 成本快照，大模型生成无幻觉精准经营洞察；
+      - **KDS烤台泄洪排产与两阶段写确认**：烤台积压 >300 串或切换 `RELIEVE_GRILL` 模式时，智能配餐约束求解器自动注入 3 分钟凉菜与 5 分钟电磁炉滚烫副菜分流等待；`apply_profit_boost_strategy` 严格实行 `manager_confirmed = true` 与幂等键防线。
     - **v1.2.336（KDS 划菜整单完成外卖订单自动叫骑手联动，WI-076）**：
       - **后厨出餐与骑手履约自动化联动**：KDS 厨房显示系统中，整单菜品制作与划菜出餐完成（KdsOrderStatus.ALL_DONE / 40）并提交事务后，系统自动识别订单就餐方式。对于外卖订单（dine_in_or_take_out == '外卖'），自动调用聚合配送服务（真省钱/ZSQ）叫骑手派单，实现出品与配送无缝串联。
       - **三层幂等与并发防重**：严格校验外卖配送单状态。若订单已在配送中（dispatched / delivering / completed）或发起中（pending），自动跳过呼叫，杜绝重复向配送服务商发起呼叫或产生多次计费。
@@ -576,7 +584,7 @@ info:
     kds:operate: KDS 厨显操作（划菜、催菜、抓串）
     kds:config: KDS 档口/绑屏/门店模式/设备配置
 servers:
-  - url: https://www.laofei.com.cn
+  - url: https://api.opendine.example.com
     description: 生产环境
   - url: http://localhost
     description: 本地环境
@@ -867,10 +875,22 @@ paths:
       parameters:
         - name: scene
           in: query
-          required: true
+          required: false
           schema:
             type: string
-          description: 业务场景编码，如 MEAL_PICKUP_READY
+          description: 业务场景编码，支持单个或逗号分隔多场景（如 ORDER_PICKUP,ORDER_DELIVERY）
+        - name: scenes
+          in: query
+          required: false
+          schema:
+            type: string
+          description: 多业务场景编码别名参数
+        - name: trigger_point
+          in: query
+          required: false
+          schema:
+            type: string
+          description: 业务触发阶段（如 SUBMIT_ORDER, PAY_SUCCESS）
         - name: openid
           in: query
           required: true
@@ -1404,7 +1424,7 @@ paths:
       tags:
         - MCP服务
       summary: 获取远程 MCP 工具列表
-      description: 返回智能配餐与点餐标准 7 大工具元数据声明
+      description: 返回智能配餐与B端经营参谋助手标准 12 大工具元数据声明（T1~T12）
       responses:
         '200':
           description: OK
@@ -1461,7 +1481,7 @@ paths:
       tags:
         - MCP服务
       summary: MCP 大模型自然语言调用接口
-      description: 接收自然语言提示词或多轮上下文，基于环境变量（LLM_API_KEY/LLM_API_URL/LLM_MODEL）调用大模型生成配餐问答与推荐
+      description: 接收自然语言提示词或多轮上下文，支持 customer（C端点餐）与 merchant（B端经营参谋）双核模式，经营模式自动注入门店真实50万分拆解、55:25:20结构与KDS烤台积压数据快照，基于环境变量调用大模型生成专业建议
       requestBody:
         required: true
         content:
@@ -1862,6 +1882,9 @@ paths:
                   type: number
                 diningType:
                   type: string
+                platform:
+                  type: string
+                  description: 支付发起平台（cashier=收银端 / mini_program=小程序）
                 goodsItems:
                   type: array
                   items:
@@ -4682,7 +4705,7 @@ paths:
     get:
       tags: [系统配置]
       summary: 获取微信订阅消息模板 ID
-      description: 前端读取 `tmplIds` 后传给 `wx.requestSubscribeMessage`；同时返回具名的 `templates.orderStatus` 与 `templates.pickupNotice`。
+      description: 前端读取 tmplIds 后传给 wx.requestSubscribeMessage；同时返回具名的 templates.orderStatus、templates.pickupNotice、templates.couponGranted、templates.couponReceived、templates.couponExpiring、templates.orderDelivery、templates.takeoutOrder、templates.pointsChange、templates.lotteryResult、templates.refundResult。
       responses:
         '200':
           description: 成功，body 含 templates、tmplIds、subscribeTemplateId1、subscribeTemplateId2
@@ -6297,7 +6320,7 @@ paths:
     post:
       tags: [运营后台]
       summary: 拖拽更新类目排序
-      description: 当前门店独立分类排序。只写 `t_category_shop.sorting_override`，不修改全局 `t_category.sorting`；同店排序事务串行，成功后当前店全部分类为连续 `1..n`。
+      description: 当前门店与全局分类排序。原子更新 `t_category.sorting` 主数据及当前门店 `t_category_shop.sorting_override` 覆盖；同店排序事务串行，成功后当前店全部分类为连续 `1..n`，缺失门店上下文时作为全局排序生效。
       security: [{ BearerAuth: [] }]
       x-permission: dish:manage
       parameters:
@@ -6308,11 +6331,19 @@ paths:
           application/json:
             schema:
               type: object
-              description: 传入被拖拽类目 id 与当前门店分类列表中的目标位置 targetIndex（1-based）。生效排序按 (ifnull(门店覆盖, 总部sorting), id) 建立稳定全序，拖拽后只为当前门店重写连续 1..n。
-              required: [id, targetIndex]
+              description: 门店分类排序。支持全量顺序数组 categoryIds: [id1, id2, ...] 批量重排；亦兼容传入单个被拖拽类目 id 与当前门店分类列表中的目标位置 targetIndex（1-based）。生效排序按 (ifnull(门店覆盖, 总部sorting), id) 建立稳定全序，重排后为当前门店重写连续 1..n。
               properties:
-                id: { type: integer, description: 被拖拽的类目ID }
-                targetIndex: { type: integer, description: '拖拽后的目标位置（1-based 显示位置；传 0 等价于移到首位，越界自动收敛到首/末位）' }
+                categoryIds:
+                  type: array
+                  items:
+                    type: integer
+                  description: 全部分类按期望顺序排列的ID数组（批量全量排序）
+                id:
+                  type: integer
+                  description: 被拖拽的类目ID（单项拖拽兼容）
+                targetIndex:
+                  type: integer
+                  description: '拖拽后的目标位置（1-based 显示位置；传 0 等价于移到首位，越界自动收敛到首/末位）'
       responses:
         '200':
           description: 成功
@@ -6961,6 +6992,95 @@ paths:
           description: HTTP 200，body 中 code=410
         '500':
           description: 失败（非未结账、门店不一致、参数无效等）
+
+  /admin/orders/{orderNo}/void/preview:
+    get:
+      tags: [订单管理, 收银机端]
+      summary: 账单作废预检查与预览
+      security: [{ BearerAuth: [] }]
+      x-permission: order:operate|cashier:operate
+      description: |
+        核对订单状态、版本、流水、渠道应退金额、挂账处置、钱箱会话及营业日封账跨期状态。
+        遵循资金守恒公式：剩余可退 = 原实收 - 已退款 - 已冲正。
+      parameters:
+        - name: orderNo
+          in: path
+          required: true
+          schema: { type: string }
+          description: 订单业务编号
+        - $ref: '#/components/parameters/XShopId'
+      responses:
+        '200':
+          description: 预检预览成功
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  code: { type: integer, example: 0 }
+                  data:
+                    type: object
+                    properties:
+                      canVoid: { type: boolean }
+                      remainingRefundAmount: { type: number }
+                      requireOfflineConfirm: { type: boolean }
+                      isDailyClosed: { type: boolean }
+                      blockers: { type: array, items: { type: string } }
+                      channelRefunds: { type: array }
+
+  /admin/orders/{orderNo}/void:
+    post:
+      tags: [订单管理, 收银机端]
+      summary: 提交账单作废
+      security: [{ BearerAuth: [] }]
+      x-permission: order:operate|cashier:operate
+      description: |
+        提交账单作废终结订单，执行资金原路/线下退款、会员钱包退回、挂账撤销、优惠券释放、桌台重算与KDS作废通知。
+        已封账跨期订单生成账务跨期调整记录（t_financial_adjustment）。
+      parameters:
+        - name: orderNo
+          in: path
+          required: true
+          schema: { type: string }
+          description: 订单业务编号
+        - $ref: '#/components/parameters/XShopId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reason]
+              properties:
+                reason: { type: string, description: 作废原因 }
+                orderVersion: { type: integer, description: 订单乐观锁版本号 }
+                offlineConfirmed: { type: boolean, description: 线下退款确认 }
+                idempotencyKey: { type: string, description: 幂等防重键 }
+      responses:
+        '200':
+          description: 作废成功或处于处理中
+        '400':
+          description: 缺少参数或线下退款未明确确认
+        '409':
+          description: 业务阻断或并发版本冲突
+
+  /admin/orders/void/{voidNo}:
+    get:
+      tags: [订单管理, 收银机端]
+      summary: 查询作废工单详情与执行时间线
+      security: [{ BearerAuth: [] }]
+      x-permission: order:view|cashier:operate
+      description: 查询作废工单主表及各渠道退款/逆操作执行步骤时间线明细。
+      parameters:
+        - name: voidNo
+          in: path
+          required: true
+          schema: { type: string }
+          description: 作废工单号
+        - $ref: '#/components/parameters/XShopId'
+      responses:
+        '200':
+          description: 查询成功
 
   /admin/order/updateDiners:
     post:
@@ -7779,7 +7899,8 @@ paths:
         - 当请求体传 `shopId` 或请求头带 `X-Shop-Id` 时，自动限定查询本店会员，并自动计算该店统计数据。
         - 总部账号可传 `allShops=true` 查询全连锁全量会员。
         **有效会员口径（v1.2.301）**：仅返回已绑定手机号的有效会员（`phone IS NOT NULL AND TRIM(phone) != ''`），底层自动过滤未绑定手机号的匿名微信访客。
-        **D023（默认轻量）**：未传 `includeStats`（或 false）且未指定门店时，仅返回 `t_user` 基础字段与分页，4 个统计字段（`consume_amount`/`last_consume_time`/`invite_registered_count`/`available_coupon_count`）固定为 `null`；指定门店或传 `includeStats=true`/携带 `minAmount`/`maxAmount`/`amountSort` 时，自动聚合返回。
+        **D024（极速优化）**：底层门店会员过滤（`userShopMemberFilter`）重构为单一派生表 Semi-Join 物化并搭配 V066 覆盖索引，彻底根除多子查询循环扫描导致的超时，毫秒级极速响应。
+        **D023（默认轻量）**：未传 `includeStats`（或 false）且未指定门店时，仅返回 `t_user` 基础字段与分页，4 个统计字段（`consume_amount`/`last_consume_time`/`invite_registered_count`/`available_coupon_count`）固定为 `null`；显式传 `includeStats=false` 时即使指定门店也返回轻量数据（专为收银端分批极速获取设计，毫秒级响应）；指定门店且未显式指定 `includeStats` 时保持兼容全量聚合返回；若显式传 `includeStats=true` 或携带 `minAmount`/`maxAmount`/`amountSort` 时同样自动聚合返回。
         **敏感字段**：列表**不返回** session_key（微信会话密钥，属敏感凭据）；POST /admin/order/getOneUserInfo 同样将该字段置空后返回。
         **consume_amount**：`transac_status=success` 订单的实付净额（sett_amount−discount_amount+service_fee−refund_amount−pay_amount_gift），与会员画像/消费记录一致：同一笔订单若 **openid 与 pay_openid 不同**则分别计入对应用户；若相同则只计一次；仅 **openid** 有值时按 openid 计，仅 **pay_openid** 有值时按 pay_openid 计。
         **invite_registered_count**：`t_invite_record` 中 **`inviter_openid` 为本用户**且 **`invitee_openid` 非空**的记录数（表示已通过邀请链路绑定注册的被邀请人数）。
@@ -10657,6 +10778,34 @@ paths:
       responses:
         '200': { description: body 含 code、msg、action、idempotent、requestId、traceId，成功时含 table；桌台不存在 code=404，仍有未结账订单 code=409 }
         '500': { description: 失败 }
+  /cashier/order/sync-wechat:
+    post:
+      tags: [收银机端]
+      summary: 同步/核验微信支付状态
+      security: [{ BearerAuth: [] }]
+      x-permission: cashier:operate
+      description: |
+        收银端主动核验并同步微信支付状态。当顾客微信支付成功但服务端回调延迟或掉单时，
+        收银员调用此接口主动向微信官方查询该订单的支付结果。
+        若微信端返回已支付成功（SUCCESS），服务端将自动完成该订单的微信支付入账与结账，释放活动锁并结清桌台。
+      parameters:
+        - $ref: '#/components/parameters/XShopId'
+        - $ref: '#/components/parameters/XShopCode'
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [order_no]
+              properties:
+                order_no: { type: string, description: '订单号' }
+                orderNo: { type: string, description: '同 order_no' }
+      responses:
+        '200':
+          description: 同步成功（含 status 字段，若核验成功自动结账入账）
+        '500':
+          description: 查询或入账失败
+
   /cashier/table/checkout:
     post:
       tags: [收银机端]
@@ -12440,6 +12589,11 @@ paths:
           required: false
           schema: { type: integer, default: 30 }
           description: 超时未支付打包外卖单阈值分钟数（默认 30）
+        - name: merchant_key
+          in: query
+          required: false
+          schema: { type: string, default: default }
+          description: 商户唯一标识Key（默认 default，可选 ALL 查看全部门店商户汇总，或指定具体如 small_amount）
       responses:
         '200':
           description: 成功，返回日结全景上下文（含 stat_date, is_already_settled, can_settle, summary, channels, channel_details, blockers, warnings 等）
@@ -15206,7 +15360,7 @@ paths:
                 downloadUrl:
                   type: string
                   description: 待检测的下载直链 URL
-                  example: https://www.laofei.com.cn/admin/app/packages/windows/Cashier-2.1.0.exe
+                  example: https://api.opendine.example.com/admin/app/packages/windows/Cashier-2.1.0.exe
                 expectedSha256:
                   type: string
                   description: 期望匹配的 SHA-256 哈希值

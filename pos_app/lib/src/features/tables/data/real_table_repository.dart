@@ -1,14 +1,51 @@
 import '../../../core/admin_api_client.dart';
 import '../../../core/api_contract.dart';
+import '../../kds_local/runtime/cashier_offline_failover_manager.dart';
 import '../domain/dining_table.dart';
+import '../domain/payment_reminder.dart';
+import '../domain/reservation_order.dart';
 import '../domain/takeout_delivery.dart';
 import 'table_repository.dart';
 
 class RealTableRepository
     implements TableRepository, TakeoutDeliveryRepository {
-  const RealTableRepository(this.client);
+  RealTableRepository(this.client);
 
   final AdminApiClient client;
+  // Session-scoped facts survive credential/repository rebinding. Never store tokens.
+  static final Map<(String, int?, int), TakeoutDeliverySnapshot>
+  _observedCancellation = {};
+  (String, int?, int) _cancellationKey(int orderId) => (
+    client.baseUrl.trim().replaceFirst(RegExp(r"/+$"), ""),
+    client.shopId,
+    orderId,
+  );
+
+  TakeoutDeliverySnapshot _cancellationRead(
+    int orderId,
+    TakeoutDeliverySnapshot snapshot,
+  ) {
+    final key = _cancellationKey(orderId);
+    final merged = snapshot.preserveCancellationRead(
+      _observedCancellation[key],
+    );
+    _observedCancellation[key] = merged;
+    return merged;
+  }
+
+  Future<TakeoutDeliverySnapshot> _readUncertainCancellation(
+    FulfillmentOrder order,
+  ) async {
+    try {
+      final snapshot = await loadTakeoutDelivery(order);
+      if (snapshot != null) return snapshot;
+    } catch (_) {
+      // A failed read cannot authorize replay, including after credentials change.
+    }
+    return const TakeoutDeliverySnapshot(
+      delivery: TakeoutDeliveryInfo(),
+    ).requireCancellationRead();
+  }
 
   @override
   Future<TableOverview> loadTableOverview() async {
@@ -32,23 +69,176 @@ class RealTableRepository
     );
   }
 
+  @override
+  Future<ReservationOverview> loadReservationOrders({
+    String status = 'all',
+    String day = 'all',
+  }) async {
+    final data = await client.get(
+      orderReservationListEndpoint,
+      query: {'status': status, 'day': day},
+    );
+    final rawList = data is Map ? data['list'] : null;
+    final orders = rawList is List
+        ? rawList
+            .whereType<Map>()
+            .map((e) => ReservationOrder.fromJson(Map<String, dynamic>.from(e)))
+            .toList(growable: false)
+        : const <ReservationOrder>[];
+    final pendingCount = data is Map && data['pendingCount'] is num
+        ? (data['pendingCount'] as num).toInt()
+        : orders.where((o) => o.isPending).length;
+    final acceptedCount = data is Map && data['acceptedCount'] is num
+        ? (data['acceptedCount'] as num).toInt()
+        : orders.where((o) => o.isAccepted).length;
+    return ReservationOverview(
+      orders: orders,
+      pendingCount: pendingCount,
+      acceptedCount: acceptedCount,
+    );
+  }
+
+  @override
+  Future<ReservationOrder> acceptReservationOrder({
+    required int orderId,
+    String? tableNumber,
+  }) async {
+    final data = await client.post(
+      orderReservationAcceptEndpoint,
+      body: {
+        'orderId': orderId,
+        if (tableNumber != null && tableNumber.trim().isNotEmpty)
+          'tableNumber': tableNumber.trim(),
+      },
+    );
+    final rawOrder = data is Map ? data['order'] : null;
+    if (rawOrder is Map) {
+      return ReservationOrder.fromJson(Map<String, dynamic>.from(rawOrder));
+    }
+    return ReservationOrder(
+      id: orderId,
+      orderNo: '',
+      reservationTime: null,
+      contactName: '',
+      contactPhone: '',
+      diners: 0,
+      tableNumber: tableNumber?.trim() ?? '',
+      paidAmount: 0,
+      paymentMethod: '',
+      orderReceiving: '已接单',
+      stockLocked: true,
+      remark: '',
+      items: const [],
+    );
+  }
+
   /// 收银端桌台状态图（POST 无；GET /cashier/table/statusMap）优先；
   /// 聚合快照不可用（版本差异/网络/权限）时回退运营端 /admin/table/status，
   /// 保证收银台桌台列表始终可用。
   Future<List<DiningTable>> _loadTablesFromStatusMapOrFallback() async {
+    final shopId = client.shopId ?? 1;
     try {
       final data = await client.get(cashierTableStatusMapEndpoint);
       final rows = _statusMapRows(data);
       if (rows.isNotEmpty) {
-        return rows.map(DiningTable.fromJson).toList(growable: false)
-          ..sort(_compareTableNumber);
+        CashierOfflineFailoverManager.instance.saveTableSnapshot(shopId, rows);
+        return _overlayOfflineOrdersOnTables(
+          shopId,
+          rows.map(DiningTable.fromJson).toList(growable: false),
+        )..sort(_compareTableNumber);
       }
     } catch (_) {
       // Fall back to the legacy admin snapshot below.
     }
-    final data = await client.get(tableStatusEndpoint);
-    return objectList(data).map(DiningTable.fromJson).toList(growable: false)
-      ..sort(_compareTableNumber);
+    try {
+      final data = await client.get(tableStatusEndpoint);
+      final rows = objectList(data);
+      if (rows.isNotEmpty) {
+        CashierOfflineFailoverManager.instance.saveTableSnapshot(shopId, rows);
+      }
+      return _overlayOfflineOrdersOnTables(
+        shopId,
+        rows.map(DiningTable.fromJson).toList(growable: false),
+      )..sort(_compareTableNumber);
+    } catch (error) {
+      if (CashierOfflineFailoverManager.isCloudUnreachableError(error)) {
+        final cached =
+            CashierOfflineFailoverManager.instance.loadTableSnapshot(shopId);
+        if (cached != null && cached.isNotEmpty) {
+          return _overlayOfflineOrdersOnTables(
+            shopId,
+            cached.map(DiningTable.fromJson).toList(growable: false),
+          )..sort(_compareTableNumber);
+        }
+      }
+      rethrow;
+    }
+  }
+
+  /// KDS-CA-2.0: 将本地待同步离线单叠加到对应桌台卡片，保证离线期间桌台留单且金额可见。
+  List<DiningTable> _overlayOfflineOrdersOnTables(
+    int shopId,
+    List<DiningTable> tables,
+  ) {
+    final pendingOrders = CashierOfflineFailoverManager.instance
+        .pendingOfflineOrdersForShop(shopId);
+    if (pendingOrders.isEmpty) return tables;
+    final amountByTable = <String, double>{};
+    final dinersByTable = <String, int>{};
+    final openedAtByTable = <String, DateTime>{};
+    for (final order in pendingOrders) {
+      final tableNo = '${order['table_number'] ?? ''}'.trim();
+      if (tableNo.isEmpty || tableNo == '打包') continue;
+      final lines = order['lines'] as List? ?? const [];
+      var orderTotal = 0.0;
+      for (final line in lines) {
+        if (line is Map) {
+          final p = line['total_price'];
+          if (p is num) {
+            orderTotal += p.toDouble();
+          } else {
+            orderTotal += double.tryParse('$p') ?? 0.0;
+          }
+        }
+      }
+      amountByTable.update(
+        tableNo,
+        (v) => v + orderTotal,
+        ifAbsent: () => orderTotal,
+      );
+      final diners = order['number_of_diners'] is num
+          ? (order['number_of_diners'] as num).toInt()
+          : (int.tryParse('${order['number_of_diners'] ?? ''}') ?? 2);
+      dinersByTable.putIfAbsent(tableNo, () => diners > 0 ? diners : 2);
+      final createdMs = order['created_at_ms'] is num
+          ? (order['created_at_ms'] as num).toInt()
+          : DateTime.now().millisecondsSinceEpoch;
+      openedAtByTable.putIfAbsent(
+        tableNo,
+        () => DateTime.fromMillisecondsSinceEpoch(createdMs),
+      );
+    }
+    if (amountByTable.isEmpty) return tables;
+    return [
+      for (final table in tables)
+        if (amountByTable.containsKey(table.number.trim()))
+          table.copyWith(
+            status: table.status == TableStatus.empty
+                ? TableStatus.pending
+                : table.status,
+            amount: (table.amount?.toDouble() ?? 0.0) +
+                (amountByTable[table.number.trim()] ?? 0.0),
+            people: table.status == TableStatus.empty
+                ? (dinersByTable[table.number.trim()] ?? table.people)
+                : table.people,
+            openedAt: table.openedAt ?? openedAtByTable[table.number.trim()],
+            receivingStatus: table.receivingStatus.isEmpty
+                ? '离线待同步'
+                : table.receivingStatus,
+          )
+        else
+          table,
+    ];
   }
 
   Future<_OrderCounts> _loadOrderCounts() async {
@@ -66,10 +256,7 @@ class RealTableRepository
           if (shopId > 0) 'shop_id': shopId,
         },
       );
-      return _OrderCounts.fromRows(
-        objectList(data),
-        currentShopId: shopId,
-      );
+      return _OrderCounts.fromRows(objectList(data), currentShopId: shopId);
     } catch (_) {
       return const _OrderCounts();
     }
@@ -220,10 +407,7 @@ class RealTableRepository
 
   @override
   Future<void> deleteTable(int id) async {
-    await client.get(
-      tableDeleteEndpoint,
-      query: {'id': '$id'},
-    );
+    await client.get(tableDeleteEndpoint, query: {'id': '$id'});
   }
 
   @override
@@ -234,11 +418,7 @@ class RealTableRepository
     final account = username.trim();
     await client.post(
       adminLoginEndpoint,
-      body: {
-        'workNo': account,
-        'userName': account,
-        'password': password,
-      },
+      body: {'workNo': account, 'userName': account, 'password': password},
     );
   }
 
@@ -254,16 +434,41 @@ class RealTableRepository
     final detailMap = _responseMap(detailData);
     if (detailMap == null) return null;
     final detail = TakeoutDeliverySnapshot.fromJson(detailMap);
-    if (detail.delivery.zsqOpenOrderId <= 0) return detail;
+    if (detail.delivery.zsqOpenOrderId <= 0)
+      return _cancellationRead(order.id, detail);
     try {
       final trackingData = await client.get(
         takeoutDeliveryTrackingEndpoint,
         query: {'orderId': order.id},
       );
       final trackingMap = _responseMap(trackingData);
-      return trackingMap == null
-          ? detail
-          : TakeoutDeliverySnapshot.fromJson(trackingMap);
+      if (trackingMap == null) return _cancellationRead(order.id, detail);
+      final persistedDelivery = _namedMap(detailMap, 'delivery') ?? detailMap;
+      final trackedDelivery = _namedMap(trackingMap, 'delivery');
+      final mergedDelivery = <String, Object?>{
+        ...persistedDelivery,
+        ...?trackedDelivery,
+      };
+      final persistedBatch =
+          persistedDelivery['zsq_open_order_id'] ??
+          persistedDelivery['zsqOpenOrderId'];
+      final trackedBatch =
+          trackedDelivery?['zsq_open_order_id'] ??
+          trackedDelivery?['zsqOpenOrderId'];
+      if (trackedBatch != null &&
+          persistedBatch != trackedBatch &&
+          trackedDelivery?.containsKey('cancellation') != true) {
+        mergedDelivery.remove('cancellation');
+      }
+      return _cancellationRead(
+        order.id,
+        TakeoutDeliverySnapshot.fromJson({
+          ...trackingMap,
+          'order':
+              _namedMap(trackingMap, 'order') ?? _namedMap(detailMap, 'order'),
+          'delivery': mergedDelivery,
+        }).preserveCancellationRead(detail),
+      );
     } on ApiException catch (error) {
       if (error.code == 4091) {
         try {
@@ -273,19 +478,25 @@ class RealTableRepository
           );
           final refreshedMap = _responseMap(refreshedData);
           if (refreshedMap != null) {
-            return TakeoutDeliverySnapshot.fromJson(refreshedMap);
+            return _cancellationRead(
+              order.id,
+              TakeoutDeliverySnapshot.fromJson(refreshedMap),
+            );
           }
         } catch (_) {
           // The 4091 result is authoritative even if the follow-up detail read
           // fails; preserve receiver data while clearing stale rider/order IDs.
         }
-        return detail.asOrderMissing(error.message);
+        return _cancellationRead(
+          order.id,
+          detail.asOrderMissing(error.message),
+        );
       }
       // A temporary tracking failure must not hide persisted delivery details.
-      return detail;
+      return _cancellationRead(order.id, detail);
     } catch (_) {
       // A temporary tracking failure must not hide persisted delivery details.
-      return detail;
+      return _cancellationRead(order.id, detail);
     }
   }
 
@@ -297,13 +508,27 @@ class RealTableRepository
     if (order.type != FulfillmentType.takeout || order.id <= 0) {
       throw ArgumentError('仅有效外卖订单可以叫骑手');
     }
+    if (_observedCancellation[_cancellationKey(order.id)]
+            ?.cancellationPending ==
+        true) {
+      throw StateError('取消结果待确认，请先查询配送状态');
+    }
     final data = await client.post(
       redispatch ? takeoutZsqRedispatchEndpoint : takeoutZsqDispatchEndpoint,
       body: {'orderId': order.id},
     );
     final response = _responseMap(data);
     if (response != null && _namedMap(response, 'delivery') != null) {
-      return TakeoutDeliverySnapshot.fromJson(response);
+      // A successful explicit dispatch acknowledges a new delivery generation,
+      // including older servers without an attempt counter in the response.
+      final snapshot = TakeoutDeliverySnapshot.fromJson(response);
+      final cached = _observedCancellation[_cancellationKey(order.id)];
+      if (cached?.cancellation?.isConfirmed == true &&
+          snapshot.delivery.dispatchAttempts >=
+              cached!.delivery.dispatchAttempts) {
+        _observedCancellation.remove(_cancellationKey(order.id));
+      }
+      return _cancellationRead(order.id, snapshot);
     }
     final refreshed = await loadTakeoutDelivery(order);
     if (refreshed == null) throw StateError('叫骑手成功，但未返回配送信息');
@@ -317,17 +542,55 @@ class RealTableRepository
     if (order.type != FulfillmentType.takeout || order.id <= 0) {
       throw ArgumentError('仅有效外卖订单可以取消配送');
     }
-    final data = await client.post(
-      takeoutDeliveryStatusEndpoint,
-      body: {'orderId': order.id, 'dispatch_status': 'cancelled'},
-    );
-    final response = _responseMap(data);
-    if (response != null && _namedMap(response, 'delivery') != null) {
-      return TakeoutDeliverySnapshot.fromJson(response);
+    if (_observedCancellation[_cancellationKey(order.id)]
+            ?.cancellationPending ==
+        true)
+      return _readUncertainCancellation(order);
+    final previous = _observedCancellation[_cancellationKey(order.id)];
+    final pendingWrite =
+        (previous ??
+                const TakeoutDeliverySnapshot(delivery: TakeoutDeliveryInfo()))
+            .requireCancellationRead();
+    _observedCancellation[_cancellationKey(order.id)] = pendingWrite;
+    try {
+      final data = await client.post(
+        takeoutDeliveryStatusEndpoint,
+        body: {'orderId': order.id, 'dispatch_status': 'cancelled'},
+      );
+      final response = _responseMap(data);
+      if (response != null && _namedMap(response, 'delivery') != null) {
+        final snapshot = TakeoutDeliverySnapshot.fromJson(response);
+        // A successful legacy terminal response remains compatible. A read after
+        // lost transport alone never supplies this acknowledgement.
+        if (snapshot.delivery.cancellation != null || snapshot.canRedispatch) {
+          if (snapshot.delivery.cancellation == null &&
+              snapshot.canRedispatch) {
+            _observedCancellation.remove(_cancellationKey(order.id));
+          }
+          return _cancellationRead(order.id, snapshot);
+        }
+      }
+    } on ApiException catch (error) {
+      if (error.statusCode == 401 ||
+          error.statusCode == 403 ||
+          error.code == 401 ||
+          error.code == 403) {
+        if (identical(
+          _observedCancellation[_cancellationKey(order.id)],
+          pendingWrite,
+        )) {
+          if (previous == null) {
+            _observedCancellation.remove(_cancellationKey(order.id));
+          } else {
+            _observedCancellation[_cancellationKey(order.id)] = previous;
+          }
+        }
+        rethrow;
+      }
+    } catch (_) {
+      // The POST may already be durable. Reconcile with GET, never retry it here.
     }
-    final refreshed = await loadTakeoutDelivery(order);
-    if (refreshed == null) throw StateError('取消配送成功，但未返回配送信息');
-    return refreshed;
+    return _readUncertainCancellation(order);
   }
 
   @override
@@ -340,9 +603,9 @@ class RealTableRepository
             .map((e) => e.cast<String, dynamic>())
             .toList(growable: false);
       }
-      return objectList(res)
-          .map((e) => e.cast<String, dynamic>())
-          .toList(growable: false);
+      return objectList(
+        res,
+      ).map((e) => e.cast<String, dynamic>()).toList(growable: false);
     } catch (_) {
       return const [
         {'code': 'hall', 'name': '大厅散座', 'sort': 1},
@@ -398,6 +661,67 @@ class RealTableRepository
       }
     } catch (_) {}
     return null;
+  }
+
+  @override
+  Future<PaymentReminderStatus?> loadPaymentReminderStatus(
+    String orderNo,
+  ) async {
+    final trimmed = orderNo.trim();
+    if (trimmed.isEmpty) return null;
+    try {
+      final res = await client.get(
+        cashierOrderPaymentReminderStatusEndpoint(trimmed),
+      );
+      final map = _namedMap(res, 'data') ?? _responseMap(res);
+      if (map == null) return null;
+      return PaymentReminderStatus.fromJson(map);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  @override
+  Future<PaymentReminderSendResult> sendPaymentReminder(String orderNo) async {
+    final trimmed = orderNo.trim();
+    if (trimmed.isEmpty) {
+      return const PaymentReminderSendResult(
+        success: false,
+        message: '订单号为空，无法发送催付提醒',
+        reason: 'INVALID_ORDER_NO',
+      );
+    }
+    try {
+      final res = await client.post(
+        cashierOrderPaymentReminderSendEndpoint(trimmed),
+      );
+      final root = _responseMap(res);
+      final dataMap = _namedMap(res, 'data');
+      final status = dataMap != null
+          ? PaymentReminderStatus.fromJson(dataMap)
+          : null;
+      final msg = _string(root?['msg'] ?? root?['message']);
+      return PaymentReminderSendResult(
+        success: true,
+        message: msg.isNotEmpty ? msg : '已发送待支付提醒',
+        status: status,
+      );
+    } on ApiException catch (e) {
+      final rawData = e.data;
+      final reason = (e.reasonCode ?? '').trim().isNotEmpty
+          ? e.reasonCode!.trim()
+          : (rawData is Map ? _string(rawData['reason']) : '');
+      final dataMap = _namedMap(rawData, 'data') ?? _responseMap(rawData);
+      final status = dataMap != null && dataMap.containsKey('order_no')
+          ? PaymentReminderStatus.fromJson(dataMap)
+          : null;
+      return PaymentReminderSendResult(
+        success: false,
+        message: e.message.isNotEmpty ? e.message : '发送催付提醒失败',
+        reason: reason,
+        status: status,
+      );
+    }
   }
 }
 
@@ -553,7 +877,8 @@ class _OrderCounts {
 
 bool _isOrderForCurrentShop(Map<String, Object?> row, int currentShopId) {
   if (currentShopId <= 0) return true;
-  final hasShopKey = row.containsKey('shop_id') ||
+  final hasShopKey =
+      row.containsKey('shop_id') ||
       row.containsKey('shopId') ||
       row.containsKey('store_id') ||
       row.containsKey('storeId');

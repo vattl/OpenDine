@@ -134,11 +134,16 @@ public class AdminShopAccessServiceImpl implements IAdminShopAccessService {
         }
         List<Map<String, Object>> out = new ArrayList<>(shops.size());
         for (Shop s : shops) {
-            Map<String, Object> m = new HashMap<>(8);
+            Map<String, Object> m = new HashMap<>(12);
             m.put("id", s.getId());
             m.put("code", s.getCode());
             m.put("name", s.getName());
             m.put("address", s.getAddress());
+            java.time.LocalTime resolvedSettle =
+                    com.lanf.util.ShopBusinessWindowResolver.resolveSettleTimeOrDefault(s);
+            String settleStr = String.format("%02d:%02d", resolvedSettle.getHour(), resolvedSettle.getMinute());
+            m.put("settleTime", settleStr);
+            m.put("settle_time", settleStr);
             com.lanf.util.TaxBureauResolver.TaxBureauInfo taxInfo =
                     com.lanf.util.TaxBureauResolver.resolve(s.getAddress());
             m.put("taxBureauName", taxInfo.getName());

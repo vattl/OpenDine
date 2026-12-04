@@ -6,9 +6,43 @@ import 'table_repository.dart';
 
 class RealTableRepository
     implements TableRepository, TakeoutDeliveryRepository {
-  const RealTableRepository(this.client);
+  RealTableRepository(this.client);
 
   final AdminApiClient client;
+  // Session-scoped facts survive credential/repository rebinding. Never store tokens.
+  static final Map<(String, int?, int), TakeoutDeliverySnapshot>
+  _observedCancellation = {};
+  (String, int?, int) _cancellationKey(int orderId) => (
+    client.baseUrl.trim().replaceFirst(RegExp(r"/+$"), ""),
+    client.shopId,
+    orderId,
+  );
+
+  TakeoutDeliverySnapshot _cancellationRead(
+    int orderId,
+    TakeoutDeliverySnapshot snapshot,
+  ) {
+    final key = _cancellationKey(orderId);
+    final merged = snapshot.preserveCancellationRead(
+      _observedCancellation[key],
+    );
+    _observedCancellation[key] = merged;
+    return merged;
+  }
+
+  Future<TakeoutDeliverySnapshot> _readUncertainCancellation(
+    FulfillmentOrder order,
+  ) async {
+    try {
+      final snapshot = await loadTakeoutDelivery(order);
+      if (snapshot != null) return snapshot;
+    } catch (_) {
+      // A failed read cannot authorize replay, including after credentials change.
+    }
+    return const TakeoutDeliverySnapshot(
+      delivery: TakeoutDeliveryInfo(),
+    ).requireCancellationRead();
+  }
 
   @override
   Future<TableOverview> loadTableOverview() async {
@@ -66,10 +100,7 @@ class RealTableRepository
           if (shopId > 0) 'shop_id': shopId,
         },
       );
-      return _OrderCounts.fromRows(
-        objectList(data),
-        currentShopId: shopId,
-      );
+      return _OrderCounts.fromRows(objectList(data), currentShopId: shopId);
     } catch (_) {
       return const _OrderCounts();
     }
@@ -220,10 +251,7 @@ class RealTableRepository
 
   @override
   Future<void> deleteTable(int id) async {
-    await client.get(
-      tableDeleteEndpoint,
-      query: {'id': '$id'},
-    );
+    await client.get(tableDeleteEndpoint, query: {'id': '$id'});
   }
 
   @override
@@ -234,11 +262,7 @@ class RealTableRepository
     final account = username.trim();
     await client.post(
       adminLoginEndpoint,
-      body: {
-        'workNo': account,
-        'userName': account,
-        'password': password,
-      },
+      body: {'workNo': account, 'userName': account, 'password': password},
     );
   }
 
@@ -254,16 +278,41 @@ class RealTableRepository
     final detailMap = _responseMap(detailData);
     if (detailMap == null) return null;
     final detail = TakeoutDeliverySnapshot.fromJson(detailMap);
-    if (detail.delivery.zsqOpenOrderId <= 0) return detail;
+    if (detail.delivery.zsqOpenOrderId <= 0)
+      return _cancellationRead(order.id, detail);
     try {
       final trackingData = await client.get(
         takeoutDeliveryTrackingEndpoint,
         query: {'orderId': order.id},
       );
       final trackingMap = _responseMap(trackingData);
-      return trackingMap == null
-          ? detail
-          : TakeoutDeliverySnapshot.fromJson(trackingMap);
+      if (trackingMap == null) return _cancellationRead(order.id, detail);
+      final persistedDelivery = _namedMap(detailMap, 'delivery') ?? detailMap;
+      final trackedDelivery = _namedMap(trackingMap, 'delivery');
+      final mergedDelivery = <String, Object?>{
+        ...persistedDelivery,
+        ...?trackedDelivery,
+      };
+      final persistedBatch =
+          persistedDelivery['zsq_open_order_id'] ??
+          persistedDelivery['zsqOpenOrderId'];
+      final trackedBatch =
+          trackedDelivery?['zsq_open_order_id'] ??
+          trackedDelivery?['zsqOpenOrderId'];
+      if (trackedBatch != null &&
+          persistedBatch != trackedBatch &&
+          trackedDelivery?.containsKey('cancellation') != true) {
+        mergedDelivery.remove('cancellation');
+      }
+      return _cancellationRead(
+        order.id,
+        TakeoutDeliverySnapshot.fromJson({
+          ...trackingMap,
+          'order':
+              _namedMap(trackingMap, 'order') ?? _namedMap(detailMap, 'order'),
+          'delivery': mergedDelivery,
+        }).preserveCancellationRead(detail),
+      );
     } on ApiException catch (error) {
       if (error.code == 4091) {
         try {
@@ -273,19 +322,25 @@ class RealTableRepository
           );
           final refreshedMap = _responseMap(refreshedData);
           if (refreshedMap != null) {
-            return TakeoutDeliverySnapshot.fromJson(refreshedMap);
+            return _cancellationRead(
+              order.id,
+              TakeoutDeliverySnapshot.fromJson(refreshedMap),
+            );
           }
         } catch (_) {
           // The 4091 result is authoritative even if the follow-up detail read
           // fails; preserve receiver data while clearing stale rider/order IDs.
         }
-        return detail.asOrderMissing(error.message);
+        return _cancellationRead(
+          order.id,
+          detail.asOrderMissing(error.message),
+        );
       }
       // A temporary tracking failure must not hide persisted delivery details.
-      return detail;
+      return _cancellationRead(order.id, detail);
     } catch (_) {
       // A temporary tracking failure must not hide persisted delivery details.
-      return detail;
+      return _cancellationRead(order.id, detail);
     }
   }
 
@@ -297,13 +352,27 @@ class RealTableRepository
     if (order.type != FulfillmentType.takeout || order.id <= 0) {
       throw ArgumentError('仅有效外卖订单可以叫骑手');
     }
+    if (_observedCancellation[_cancellationKey(order.id)]
+            ?.cancellationPending ==
+        true) {
+      throw StateError('取消结果待确认，请先查询配送状态');
+    }
     final data = await client.post(
       redispatch ? takeoutZsqRedispatchEndpoint : takeoutZsqDispatchEndpoint,
       body: {'orderId': order.id},
     );
     final response = _responseMap(data);
     if (response != null && _namedMap(response, 'delivery') != null) {
-      return TakeoutDeliverySnapshot.fromJson(response);
+      // A successful explicit dispatch acknowledges a new delivery generation,
+      // including older servers without an attempt counter in the response.
+      final snapshot = TakeoutDeliverySnapshot.fromJson(response);
+      final cached = _observedCancellation[_cancellationKey(order.id)];
+      if (cached?.cancellation?.isConfirmed == true &&
+          snapshot.delivery.dispatchAttempts >=
+              cached!.delivery.dispatchAttempts) {
+        _observedCancellation.remove(_cancellationKey(order.id));
+      }
+      return _cancellationRead(order.id, snapshot);
     }
     final refreshed = await loadTakeoutDelivery(order);
     if (refreshed == null) throw StateError('叫骑手成功，但未返回配送信息');
@@ -317,17 +386,55 @@ class RealTableRepository
     if (order.type != FulfillmentType.takeout || order.id <= 0) {
       throw ArgumentError('仅有效外卖订单可以取消配送');
     }
-    final data = await client.post(
-      takeoutDeliveryStatusEndpoint,
-      body: {'orderId': order.id, 'dispatch_status': 'cancelled'},
-    );
-    final response = _responseMap(data);
-    if (response != null && _namedMap(response, 'delivery') != null) {
-      return TakeoutDeliverySnapshot.fromJson(response);
+    if (_observedCancellation[_cancellationKey(order.id)]
+            ?.cancellationPending ==
+        true)
+      return _readUncertainCancellation(order);
+    final previous = _observedCancellation[_cancellationKey(order.id)];
+    final pendingWrite =
+        (previous ??
+                const TakeoutDeliverySnapshot(delivery: TakeoutDeliveryInfo()))
+            .requireCancellationRead();
+    _observedCancellation[_cancellationKey(order.id)] = pendingWrite;
+    try {
+      final data = await client.post(
+        takeoutDeliveryStatusEndpoint,
+        body: {'orderId': order.id, 'dispatch_status': 'cancelled'},
+      );
+      final response = _responseMap(data);
+      if (response != null && _namedMap(response, 'delivery') != null) {
+        final snapshot = TakeoutDeliverySnapshot.fromJson(response);
+        // A successful legacy terminal response remains compatible. A read after
+        // lost transport alone never supplies this acknowledgement.
+        if (snapshot.delivery.cancellation != null || snapshot.canRedispatch) {
+          if (snapshot.delivery.cancellation == null &&
+              snapshot.canRedispatch) {
+            _observedCancellation.remove(_cancellationKey(order.id));
+          }
+          return _cancellationRead(order.id, snapshot);
+        }
+      }
+    } on ApiException catch (error) {
+      if (error.statusCode == 401 ||
+          error.statusCode == 403 ||
+          error.code == 401 ||
+          error.code == 403) {
+        if (identical(
+          _observedCancellation[_cancellationKey(order.id)],
+          pendingWrite,
+        )) {
+          if (previous == null) {
+            _observedCancellation.remove(_cancellationKey(order.id));
+          } else {
+            _observedCancellation[_cancellationKey(order.id)] = previous;
+          }
+        }
+        rethrow;
+      }
+    } catch (_) {
+      // The POST may already be durable. Reconcile with GET, never retry it here.
     }
-    final refreshed = await loadTakeoutDelivery(order);
-    if (refreshed == null) throw StateError('取消配送成功，但未返回配送信息');
-    return refreshed;
+    return _readUncertainCancellation(order);
   }
 
   @override
@@ -340,9 +447,9 @@ class RealTableRepository
             .map((e) => e.cast<String, dynamic>())
             .toList(growable: false);
       }
-      return objectList(res)
-          .map((e) => e.cast<String, dynamic>())
-          .toList(growable: false);
+      return objectList(
+        res,
+      ).map((e) => e.cast<String, dynamic>()).toList(growable: false);
     } catch (_) {
       return const [
         {'code': 'hall', 'name': '大厅散座', 'sort': 1},
@@ -553,7 +660,8 @@ class _OrderCounts {
 
 bool _isOrderForCurrentShop(Map<String, Object?> row, int currentShopId) {
   if (currentShopId <= 0) return true;
-  final hasShopKey = row.containsKey('shop_id') ||
+  final hasShopKey =
+      row.containsKey('shop_id') ||
       row.containsKey('shopId') ||
       row.containsKey('store_id') ||
       row.containsKey('storeId');

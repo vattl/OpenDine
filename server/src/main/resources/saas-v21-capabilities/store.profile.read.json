@@ -1,0 +1,22 @@
+{
+  "actionId": "store.profile.read",
+  "version": 1,
+  "description": "查询当前门店资料",
+  "risk": "READ",
+  "permission": "shop:manage",
+  "entitlement": "ai.chat.use",
+  "roles": [
+    "OWNER",
+    "MANAGER"
+  ],
+  "preconditions": [
+    "ACTIVE_STORE"
+  ],
+  "executorKey": "tenantContextResolver",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {},
+    "required": []
+  }
+}

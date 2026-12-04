@@ -130,13 +130,15 @@ public class BbqInboxController {
     private boolean validateInboxToken(String headerToken, String queryToken) {
         String configured = feishuProperties.getInboxToken();
         if (configured == null || configured.trim().isEmpty()) {
-            // 未配置 token 时默认允许访问（内网或受限网络环境）
+            // 未配置 token 时强制 fail-closed，禁止无鉴权暴露收件箱文件
+            return false;
+        }
+        byte[] expected = configured.trim().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        if (headerToken != null && java.security.MessageDigest.isEqual(
+                expected, headerToken.trim().getBytes(java.nio.charset.StandardCharsets.UTF_8))) {
             return true;
         }
-        configured = configured.trim();
-        if (headerToken != null && configured.equals(headerToken.trim())) {
-            return true;
-        }
-        return queryToken != null && configured.equals(queryToken.trim());
+        return queryToken != null && java.security.MessageDigest.isEqual(
+                expected, queryToken.trim().getBytes(java.nio.charset.StandardCharsets.UTF_8));
     }
 }

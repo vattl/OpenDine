@@ -2,19 +2,21 @@ package com.lanf.integration.config;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
 
+/**
+ * 真省钱配送集成基础参数配置。
+ * <p>各门店运力登录账号与密码仅保存在数据库表 {@code t_takeout_courier_platform}（AES-256-GCM 密文），
+ * 严禁在 YAML 或代码中配置全局账号密码。</p>
+ */
 @ConfigurationProperties(prefix = "zsq")
 public class ZsqProperties {
 
     /** 真省钱 API 根路径，如 https://zsq.wlhulian.com/api */
     private String apiBase = "https://zsq.wlhulian.com/api";
 
-    private String username;
-    private String password;
-
-    /** merchant=商户(type=2) | partner=接口方(type=1) */
+    /** 默认登录角色：merchant=商户(type=2) | partner=接口方(type=1) */
     private String role = "merchant";
 
-    /** password | sms */
+    /** 默认登录方式：password | sms */
     private String loginMode = "password";
 
     /** 骑手 ETA 估算速度（km/h），默认 20 */
@@ -36,22 +38,6 @@ public class ZsqProperties {
 
     public void setApiBase(String apiBase) {
         this.apiBase = apiBase;
-    }
-
-    public String getUsername() {
-        return username;
-    }
-
-    public void setUsername(String username) {
-        this.username = username;
-    }
-
-    public String getPassword() {
-        return password;
-    }
-
-    public void setPassword(String password) {
-        this.password = password;
     }
 
     public String getRole() {
@@ -103,10 +89,5 @@ public class ZsqProperties {
 
     public int loginType() {
         return "sms".equalsIgnoreCase(loginMode) ? 2 : 1;
-    }
-
-    public boolean hasConfiguredAccount() {
-        return username != null && !username.trim().isEmpty()
-                && password != null && !password.trim().isEmpty();
     }
 }

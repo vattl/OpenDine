@@ -461,6 +461,177 @@ public final class ShopBusinessWindowResolver {
         return isWithinBusinessHours(shop, LocalDateTime.now(ZONE));
     }
 
+    /**
+     * 日结时间窗口合规校验结果。
+     */
+    public static class DailyCloseWindowCheck {
+        private final boolean allowed;
+        private final String code;
+        private final String message;
+        private final String openTime;
+        private final String closeTime;
+        private final String settleTime;
+
+        public DailyCloseWindowCheck(boolean allowed, String code, String message, String openTime, String closeTime, String settleTime) {
+            this.allowed = allowed;
+            this.code = code;
+            this.message = message;
+            this.openTime = openTime;
+            this.closeTime = closeTime;
+            this.settleTime = settleTime;
+        }
+
+        public boolean isAllowed() {
+            return allowed;
+        }
+
+        public String getCode() {
+            return code;
+        }
+
+        public String getMessage() {
+            return message;
+        }
+
+        public String getOpenTime() {
+            return openTime;
+        }
+
+        public String getCloseTime() {
+            return closeTime;
+        }
+
+        public String getSettleTime() {
+            return settleTime;
+        }
+
+        public static DailyCloseWindowCheck allowed(String message, String openTime, String closeTime, String settleTime) {
+            return new DailyCloseWindowCheck(true, "OK", message, openTime, closeTime, settleTime);
+        }
+
+        public static DailyCloseWindowCheck blocked(String code, String message, String openTime, String closeTime, String settleTime) {
+            return new DailyCloseWindowCheck(false, code, message, openTime, closeTime, settleTime);
+        }
+    }
+
+    /**
+     * 校验日结时间合规性：
+     * 1. 不得在营业期间日结；
+     * 2. 不能提前日结；
+     * 3. 必须在营业结束时间打烊后、营业日切日（settle_time）前进行日结。
+     *
+     * @param shop          门店对象
+     * @param settlementDay 待日结的营业日
+     * @param now           当前系统时间
+     * @return 校验结果
+     */
+    public static DailyCloseWindowCheck validateDailyCloseWindow(Shop shop, LocalDate settlementDay, LocalDateTime now) {
+        if (shop == null || settlementDay == null || now == null) {
+            return DailyCloseWindowCheck.allowed("无限制", "--", "--", "--");
+        }
+
+        LocalTime settle = resolveSettleTimeOrDefault(shop);
+        String settleStr = String.format("%02d:%02d", settle.getHour(), settle.getMinute());
+
+        String openStr = shop.getOpen_time() != null ? shop.getOpen_time().trim() : "";
+        String closeStr = shop.getClose_time() != null ? shop.getClose_time().trim() : "";
+
+        // 若门店未配置营业时间，则不进行营业时段及打烊时钟硬拦截
+        if (openStr.isEmpty() && closeStr.isEmpty()) {
+            return DailyCloseWindowCheck.allowed("未配置营业时间，仅按日切基准执行", "--", "--", settleStr);
+        }
+
+        LocalTime open = parse(openStr);
+        LocalTime close = parse(closeStr);
+
+        if (open == null && close != null) {
+            open = LocalTime.of(16, 0);
+        } else if (open != null && close == null) {
+            close = settle;
+        }
+
+        if (open == null || close == null) {
+            return DailyCloseWindowCheck.allowed("营业时间格式未识别", openStr, closeStr, settleStr);
+        }
+
+        LocalDate currentOpDay = operationalBusinessDay(shop, now);
+
+        // 1. 若待结日期晚于当前营业日：未来营业日严禁提前日结
+        if (settlementDay.isAfter(currentOpDay)) {
+            return DailyCloseWindowCheck.blocked(
+                    "PREMATURE_DAILY_CLOSE",
+                    String.format("不得提前日结未来的营业日（%s），当前营业日为 %s", settlementDay, currentOpDay),
+                    openStr, closeStr, settleStr
+            );
+        }
+
+        // 2. 若待结日期早于当前营业日：属于历史未结营业日补日结
+        if (settlementDay.isBefore(currentOpDay)) {
+            // 补结历史营业日同样不得在营业期间进行
+            if (isWithinBusinessHours(shop, now)) {
+                return DailyCloseWindowCheck.blocked(
+                        "IN_BUSINESS_HOURS",
+                        String.format("当前处于门店营业时段（%s ~ %s），禁止进行日结关账，请在打烊后再补结历史账单", openStr, closeStr),
+                        openStr, closeStr, settleStr
+                );
+            }
+            return DailyCloseWindowCheck.allowed("非营业时段允许按时序补结历史营业日", openStr, closeStr, settleStr);
+        }
+
+        // 3. 待结日期即为当前活动营业日 settlementDay == currentOpDay：
+        // 核心规则：只能在营业日切日前，营业结束时间后进行日结
+        LocalDateTime openDateTime;
+        LocalDateTime closeDateTime;
+        LocalDateTime settleEndDateTime = LocalDateTime.of(settlementDay.plusDays(1), settle);
+
+        if (open.isBefore(close)) {
+            // 非跨天营业，如 10:00 ~ 22:00
+            openDateTime = LocalDateTime.of(settlementDay, open);
+            closeDateTime = LocalDateTime.of(settlementDay, close);
+        } else if (open.isAfter(close)) {
+            // 跨天营业，如 16:00 ~ 次日 02:00
+            openDateTime = LocalDateTime.of(settlementDay, open);
+            closeDateTime = LocalDateTime.of(settlementDay.plusDays(1), close);
+        } else {
+            // open == close 视为全天营业，仅在日切前可执行
+            openDateTime = LocalDateTime.of(settlementDay, open);
+            closeDateTime = settleEndDateTime;
+        }
+
+        // 判定 3.1：是否在营业结束之前（提前日结或营业期间日结）
+        if (now.isBefore(closeDateTime)) {
+            if (!now.isBefore(openDateTime)) {
+                // 处于营业期间 (openDateTime <= now < closeDateTime)
+                return DailyCloseWindowCheck.blocked(
+                        "IN_BUSINESS_HOURS",
+                        String.format("当前处于门店营业时段（%s ~ %s），禁止进行日结关账，请在营业结束打烊后（%s）且营业日切日前（%s）再执行日结",
+                                openStr, closeStr, closeStr, settleStr),
+                        openStr, closeStr, settleStr
+                );
+            } else {
+                // 处于营业开始前 (now < openDateTime)：开门营业前严禁提前日结
+                return DailyCloseWindowCheck.blocked(
+                        "PREMATURE_DAILY_CLOSE",
+                        String.format("当前营业日（%s）尚未营业结束，不得提前日结。只能在营业结束打烊后（%s）且营业日切日前（%s）进行日结",
+                                settlementDay, closeStr, settleStr),
+                        openStr, closeStr, settleStr
+                );
+            }
+        }
+
+        // 判定 3.2：若已达到或超过营业结束打烊时间 closeDateTime
+        // 由于 settlementDay == currentOpDay，按定义 now 必须严格小于 settleEndDateTime
+        if (now.isBefore(settleEndDateTime)) {
+            return DailyCloseWindowCheck.allowed(
+                    String.format("处于营业结束打烊后（%s）与日切分界点（%s）之间的合法日结时段", closeStr, settleStr),
+                    openStr, closeStr, settleStr
+            );
+        }
+
+        // 兜底
+        return DailyCloseWindowCheck.allowed("允许日结", openStr, closeStr, settleStr);
+    }
+
     private static String toText(Date date) {
         return new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss").format(date);
     }

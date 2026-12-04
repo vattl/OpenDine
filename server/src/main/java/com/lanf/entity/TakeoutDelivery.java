@@ -19,6 +19,9 @@ public class TakeoutDelivery {
     @TableId(type = IdType.AUTO)
     private Long id;
 
+    @TableField(exist = false)
+    private CourierCancellationView cancellation;
+
     private Integer order_id;
 
     private String order_no;

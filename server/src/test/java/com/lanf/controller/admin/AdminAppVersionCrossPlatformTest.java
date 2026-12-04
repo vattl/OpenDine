@@ -204,4 +204,34 @@ class AdminAppVersionCrossPlatformTest {
         assertEquals("web", data.get("platform"));
         assertFalse((Boolean) data.get("hasUpdate"));
     }
+
+    @Test
+    void versionEndpoint_resolvesRelativeDownloadUrlToAbsoluteUrl_forClientDownload() {
+        AdminAppVersion winPolicy = new AdminAppVersion();
+        winPolicy.setPlatform("windows");
+        winPolicy.setChannel("pos");
+        winPolicy.setLatest("2.2.0");
+        winPolicy.setVersion_code(20200);
+        winPolicy.setMin_supported("2.0.0");
+        winPolicy.setForce_update(0);
+        winPolicy.setInstall_mode("silent");
+        winPolicy.setPackage_type("full");
+        winPolicy.setFile_size(123456L);
+        winPolicy.setSha256("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+        winPolicy.setDownload_url("/admin/app/packages/windows/Cashier-Setup-2.2.0.exe");
+
+        when(versionMapper.findCurrent(eq("windows"), eq("pos"))).thenReturn(winPolicy);
+        ReflectionTestUtils.setField(controller, "publicBaseUrl", "https://opendine.example.com");
+
+        R res = controller.version("windows", "pos", "2.1.0", null, null, null, null, null);
+        assertEquals(0, res.get("code"));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> data = (Map<String, Object>) res.get("data");
+        assertNotNull(data);
+        assertEquals(true, data.get("hasUpdate"));
+        // 客户端检测到新版本时，必须返回绝对路径方便用户/浏览器直接下载
+        assertEquals("https://opendine.example.com/admin/app/packages/windows/Cashier-Setup-2.2.0.exe", data.get("downloadUrl"));
+        assertEquals("/admin/app/packages/windows/Cashier-Setup-2.2.0.exe", data.get("relativePath"));
+    }
 }

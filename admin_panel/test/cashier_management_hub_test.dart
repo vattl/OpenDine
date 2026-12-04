@@ -256,17 +256,16 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: CashierSettingsPage(
+          body: CashierManagementHubPage(
             repository: _FakeSettingsRepo(),
             paymentRepository: _FakePaymentRepo(),
             storeName: '测试门店',
             kdsAvailable: true,
+            initialDestination: SettingsDestination.store,
           ),
         ),
       ),
     );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('settings-tile-店铺信息')));
     await tester.pumpAndSettle();
     await tester.enterText(
       find.widgetWithText(TextField, '老肥油边王（太原街旗舰店）'),

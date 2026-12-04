@@ -1,15 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:admin_panel_flutter/src/features/cashier_settings/presentation/cashier_settings_detail_pages.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/presentation/cashier_settings_page.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/presentation/cashier_settings_shared.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/data/cashier_settings_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/domain/cashier_settings.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/domain/printing_template_models.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/presentation/cashier_management_hub_page.dart';
-import 'package:admin_panel_flutter/src/features/cashier_payment/data/cashier_payment_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_payment/domain/cashier_payment_config.dart';
+import 'package:pos_app/src/features/cashier_settings/presentation/cashier_settings_detail_pages.dart';
+import 'package:pos_app/src/features/cashier_settings/presentation/cashier_settings_page.dart';
+import 'package:pos_app/src/features/cashier_settings/presentation/cashier_settings_shared.dart';
+import 'package:pos_app/src/features/cashier_settings/data/cashier_settings_repository.dart';
+import 'package:pos_app/src/features/cashier_settings/domain/cashier_settings.dart';
+import 'package:pos_app/src/features/cashier_settings/domain/printing_template_models.dart';
+import 'package:pos_app/src/features/cashier_settings/presentation/cashier_management_hub_page.dart';
+import 'package:pos_app/src/features/cashier_payment/data/cashier_payment_repository.dart';
+import 'package:pos_app/src/features/cashier_payment/domain/cashier_payment_config.dart';
 
 class _FakeSettingsRepo implements CashierSettingsRepository {
   bool saveStoreSettingsCalled = false;
@@ -194,17 +194,19 @@ void main() {
       storeName: '测试门店', kdsAvailable: true,
     ))));
     await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextField, '老肥油边王（太原街旗舰店）'), '跨尺寸未保存');
+    final switchFinder = find.byType(SwitchListTile).first;
+    expect(tester.widget<SwitchListTile>(switchFinder).value, isTrue);
+    await tester.tap(switchFinder);
     await tester.binding.setSurfaceSize(const Size(800, 768));
     await tester.pumpAndSettle();
-    expect(find.text('跨尺寸未保存'), findsOneWidget);
+    expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile).first).value, isFalse);
     await tester.tap(find.byKey(const Key('settings-back')));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsOneWidget);
     await tester.tap(find.text('继续编辑'));
     await tester.pumpAndSettle();
-    expect(find.text('跨尺寸未保存'), findsOneWidget);
-    });
+    expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile).first).value, isFalse);
+  });
 
   testWidgets('retained inactive settings do not intercept navigation back', (tester) async {
     await tester.binding.setSurfaceSize(const Size(1366, 768));
@@ -220,7 +222,8 @@ void main() {
         const Text('当前业务页面'), Offstage(offstage: !enabled, child: TickerMode(enabled: enabled, child: child!)),
       ]), child: CashierManagementHubPage(repository: repository, paymentRepository: payment, storeName: '门店', kdsAvailable: true)))));
     await tester.pumpAndSettle();
-    await tester.enterText(find.widgetWithText(TextField, '老肥油边王（太原街旗舰店）'), '隐藏未保存');
+    final switchFinder = find.byType(SwitchListTile).first;
+    await tester.tap(switchFinder);
     active.value = false;
     await tester.pumpAndSettle();
     await navigation.currentState!.maybePop();
@@ -240,7 +243,7 @@ void main() {
     final switchFinder = find.byType(SwitchListTile).first;
     expect(tester.widget<SwitchListTile>(switchFinder).value, isTrue);
     await tester.tap(switchFinder);
-    await tester.tap(find.byKey(const Key('manage-nav-store')));
+    await tester.tap(find.byKey(const Key('manage-nav-delivery')));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsOneWidget);
     await tester.tap(find.text('继续编辑'));
@@ -256,22 +259,19 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: CashierSettingsPage(
+          body: CashierManagementHubPage(
             repository: _FakeSettingsRepo(),
             paymentRepository: _FakePaymentRepo(),
             storeName: '测试门店',
             kdsAvailable: true,
+            initialDestination: SettingsDestination.payment,
           ),
         ),
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('settings-tile-店铺信息')));
-    await tester.pumpAndSettle();
-    await tester.enterText(
-      find.widgetWithText(TextField, '老肥油边王（太原街旗舰店）'),
-      '未保存',
-    );
+    final switchFinder = find.byType(SwitchListTile).first;
+    await tester.tap(switchFinder);
     final context = tester.element(find.byType(SettingsDetailPage));
     await Navigator.of(context).maybePop();
     await tester.pumpAndSettle();
@@ -279,23 +279,23 @@ void main() {
     await tester.tap(find.text('继续编辑'));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
-    expect(find.text('未保存'), findsOneWidget);
+    expect(tester.widget<SwitchListTile>(switchFinder).value, isFalse);
   });
 
   testWidgets(
-    'management exposes all destinations and shares settings sections',
+    'management exposes all operational destinations',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(1366, 768));
       addTearDown(() => tester.binding.setSurfaceSize(null));
       final repository = _FakeSettingsRepo();
 
-    await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
-          body: CashierManagementHubPage(
-            repository: repository,
-            paymentRepository: _FakePaymentRepo(),
-            storeName: '测试门店',
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CashierManagementHubPage(
+              repository: repository,
+              paymentRepository: _FakePaymentRepo(),
+              storeName: '测试门店',
               kdsAvailable: true,
               permissions: const {'admin:super'},
             ),
@@ -303,19 +303,24 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('15 模块'), findsOneWidget);
+      expect(find.text('9 模块'), findsOneWidget);
       expect(find.byType(SettingsDetailPage), findsOneWidget);
-      for (final destination in SettingsDestination.values) {
+      for (final destination in const [
+        SettingsDestination.payment,
+        SettingsDestination.receivable,
+        SettingsDestination.delivery,
+        SettingsDestination.marketing,
+        SettingsDestination.coupon,
+        SettingsDestination.inventory,
+        SettingsDestination.kds,
+        SettingsDestination.printer,
+        SettingsDestination.apiConsole,
+      ]) {
         final id = destination == SettingsDestination.apiConsole
             ? 'api-console'
             : destination.name;
         expect(find.byKey(Key('manage-nav-$id')), findsOneWidget);
       }
-      expect(
-        find.byKey(const Key('settings-section-business-day')),
-        findsOneWidget,
-      );
-      expect(find.byKey(const Key('settings-section-notice')), findsOneWidget);
       await tester.enterText(
         find.byKey(const Key('manage-module-search')),
         '优惠券',
@@ -328,7 +333,7 @@ void main() {
   );
 
   testWidgets(
-    'management preserves dirty store input when module switch is cancelled',
+    'management preserves dirty payment input when module switch is cancelled',
     (tester) async {
       await tester.binding.setSurfaceSize(const Size(1366, 768));
       addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -339,23 +344,21 @@ void main() {
               repository: _FakeSettingsRepo(),
               paymentRepository: _FakePaymentRepo(),
               storeName: '测试门店',
-            kdsAvailable: true,
+              kdsAvailable: true,
+            ),
           ),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-      await tester.enterText(find.widgetWithText(TextField, '老肥油边王（太原街旗舰店）'),
-        '修改未保存',
       );
+      await tester.pumpAndSettle();
+      final switchFinder = find.byType(SwitchListTile).first;
+      expect(tester.widget<SwitchListTile>(switchFinder).value, isTrue);
+      await tester.tap(switchFinder);
       await tester.tap(find.byKey(const Key('manage-nav-delivery')));
-    await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsOneWidget);
-    expect(find.text('修改未保存'), findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsOneWidget);
       await tester.tap(find.text('继续编辑'));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('settings-section-notice')), findsOneWidget);
-    expect(find.text('修改未保存'), findsOneWidget);
-  },
+      await tester.pumpAndSettle();
+      expect(tester.widget<SwitchListTile>(switchFinder).value, isFalse);
+    },
   );
 }

@@ -15,6 +15,7 @@ public interface IDailyCloseService extends IService<DailyCloseSnapshot> {
      * 日结预检：检查阻断项 (open orders, open drawer sessions, pending payments, unapproved variances)
      * 返回结构化 blockers, warnings, preview, precheck_token
      */
+    @org.springframework.transaction.annotation.Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ, propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     default Map<String, Object> precheck(Integer shopId, String statDate) {
         return precheck(shopId, null, statDate);
     }
@@ -25,11 +26,17 @@ public interface IDailyCloseService extends IService<DailyCloseSnapshot> {
     /**
      * 日结页面全量上下文聚合：在单一原子时间窗口下获取营业日权威时序、销售汇总、支付渠道明细、预检阻断项及快照状态
      */
+    @org.springframework.transaction.annotation.Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ, propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     default Map<String, Object> getDailyContext(Integer shopId, String statDate) {
         return getDailyContext(shopId, null, statDate, 30);
     }
 
-    Map<String, Object> getDailyContext(Integer shopId, Integer adminId, String statDate, Integer staleMinutesThreshold);
+    @org.springframework.transaction.annotation.Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ, propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    default Map<String, Object> getDailyContext(Integer shopId, Integer adminId, String statDate, Integer staleMinutesThreshold) {
+        return getDailyContext(shopId, adminId, statDate, staleMinutesThreshold, null);
+    }
+
+    Map<String, Object> getDailyContext(Integer shopId, Integer adminId, String statDate, Integer staleMinutesThreshold, String merchantKey);
 
     /**
      * 一键作废营业日内超过指定时长的未支付打包单/外卖单
@@ -59,10 +66,20 @@ public interface IDailyCloseService extends IService<DailyCloseSnapshot> {
     Map<String, Object> settle(Integer shopId, Integer adminId, String statDate, String precheckToken,
                                String password, boolean force, String idempotencyKey);
 
+    default Map<String, Object> settle(Integer shopId, Integer adminId, String statDate, String precheckToken,
+                                       String password, boolean force, String idempotencyKey, String merchantKey) {
+        return settle(shopId, adminId, statDate, precheckToken, password, force, idempotencyKey);
+    }
+
     /**
      * 查询指定营业日的商用 Z 报表 (已日结读取不可变快照与调整，未日结提供实时 X 报表预览)
      */
     Map<String, Object> generateZReport(Integer shopId, String statDate);
+
+    @org.springframework.transaction.annotation.Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ, propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    default Map<String, Object> generateZReport(Integer shopId, String statDate, String merchantKey) {
+        return generateZReport(shopId, statDate);
+    }
 
     Map<String, Object> listZReports(Integer shopId, String dateFrom, String dateTo, Long cursor, Integer limit);
 

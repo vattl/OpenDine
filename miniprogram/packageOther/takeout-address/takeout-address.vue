@@ -65,6 +65,11 @@
       <button class="btn-fab" @click="goEdit()">+ 新建地址</button>
     </view>
     <view class="safe-bottom"></view>
+    <inline-auth-sheet
+      ref="authSheet"
+      @login-success="onForceLoginSuccess"
+      @success="onForceLoginSuccess"
+    />
   </view>
 </template>
 
@@ -90,6 +95,7 @@ export default {
       selectedId: null,
       mode: 'manage',
       actionLoading: false,
+      showForceLoginSheet: false,
     };
   },
   computed: {
@@ -98,11 +104,6 @@ export default {
     },
   },
   onLoad(options) {
-    if (!isLoggedIn()) {
-      wx.showToast({ title: '请先登录', icon: 'none' });
-      setTimeout(() => wx.navigateBack({ delta: 1 }), 400);
-      return;
-    }
     const m = (options && options.mode) || 'manage';
     this.mode = m === 'pick' ? 'pick' : 'manage';
     wx.setNavigationBarTitle({
@@ -114,10 +115,25 @@ export default {
         if (sid != null && sid !== '') this.selectedId = Number(sid);
       } catch (e) {}
     }
-	
+    if (!isLoggedIn()) {
+      this.loading = false;
+      this.list = [];
+      return;
+    }
     this.loadList();
   },
   methods: {
+    runSubmitAuth(actionFn, options = {}) {
+      if (this.$refs.authSheet && typeof this.$refs.authSheet.runSubmitAuth === 'function') {
+        return this.$refs.authSheet.runSubmitAuth(actionFn, options);
+      }
+      if (typeof actionFn === 'function') actionFn();
+      return true;
+    },
+    onForceLoginSuccess() {
+      this.showForceLoginSheet = false;
+      this.loadList();
+    },
 	_shopLocateLog(stage, detail = null) {
 	  if (detail == null) {
 	    console.info(`[menu-shop-locate] ${stage}`);
@@ -238,9 +254,18 @@ export default {
         this.goEdit(item.id);
       }
     },
-    async setDefaultAddress(item) {
+    setDefaultAddress(item) {
       if (!item || item.id == null || this.actionLoading) return;
-      if (!promptLoginIfNeeded({ toast: '请先登录' })) return;
+      this.runSubmitAuth(
+        () => this._doSetDefaultAddress(item),
+        {
+          loginTitle: '请先登录后修改默认地址',
+          phoneTitle: '绑定手机号同步配送资料',
+          skipPhoneText: '暂不绑定，继续设为默认',
+        }
+      );
+    },
+    async _doSetDefaultAddress(item) {
       const openid = this.getOpenid();
       if (!openid) return;
       this.actionLoading = true;
@@ -275,9 +300,18 @@ export default {
         },
       });
     },
-    async deleteAddress(item) {
+    deleteAddress(item) {
       if (!item || item.id == null) return;
-      if (!promptLoginIfNeeded({ toast: '请先登录' })) return;
+      this.runSubmitAuth(
+        () => this._doDeleteAddress(item),
+        {
+          loginTitle: '请先登录后删除地址',
+          phoneTitle: '绑定手机号同步配送资料',
+          skipPhoneText: '暂不绑定，确认删除地址',
+        }
+      );
+    },
+    async _doDeleteAddress(item) {
       const openid = this.getOpenid();
       if (!openid) return;
       this.actionLoading = true;
@@ -328,9 +362,6 @@ export default {
       wx.navigateBack({ delta: 1 });
     },
     goEdit(id) {
-      if (!promptLoginIfNeeded({ toast: '请先登录' })) {
-        return;
-      }
       const q = id != null ? '?id=' + encodeURIComponent(String(id)) : '';
       wx.navigateTo({
         url: '/packageOther/takeout-address/takeout-address-edit' + q,

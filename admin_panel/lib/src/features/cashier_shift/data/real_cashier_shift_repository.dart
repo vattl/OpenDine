@@ -373,9 +373,10 @@ class RealCashierShiftRepository implements CashierShiftRepository {
     String? statDate,
     int? shopId,
     int? minutes,
+    String? merchantKey,
   }) {
     final cleanDate = _cleanDate(statDate);
-    final key = '$shopId:$cleanDate:$minutes';
+    final key = '$shopId:$cleanDate:$minutes:$merchantKey';
     final existing = _dailyContextInFlight[key];
     if (existing != null) {
       return existing;
@@ -389,6 +390,8 @@ class RealCashierShiftRepository implements CashierShiftRepository {
                 if (cleanDate != null && cleanDate.isNotEmpty)
                   'stat_date': cleanDate,
                 if (minutes != null && minutes > 0) 'minutes': minutes,
+                if (merchantKey != null && merchantKey.isNotEmpty)
+                  'merchant_key': merchantKey,
               },
             );
         return DailyPrecheckResult.fromJson(_map(response));
@@ -569,6 +572,25 @@ class RealCashierShiftRepository implements CashierShiftRepository {
         'scenario': 'shift',
         'shift_id': shiftId,
         'is_reprint': true,
+      },
+    );
+  }
+
+  @override
+  Future<void> printDailyReport({
+    String? statDate,
+    int? shiftId,
+    String? printableText,
+  }) async {
+    final effectiveShiftId = (shiftId != null && shiftId > 0) ? shiftId : null;
+    await client.post(
+      cashierPrintDispatchEndpoint,
+      body: {
+        'scenario': 'shift',
+        if (effectiveShiftId != null) 'shift_id': effectiveShiftId,
+        if (printableText != null && printableText.isNotEmpty)
+          'custom_content': printableText,
+        'is_reprint': false,
       },
     );
   }

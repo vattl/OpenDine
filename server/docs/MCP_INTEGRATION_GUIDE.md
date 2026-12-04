@@ -1,7 +1,8 @@
 # 深圳烧烤店 AI 智能点餐系统 — Remote MCP 工具接入指南
 
 > **协议版本**：Model Context Protocol (MCP) v1.0 / Remote HTTP  
-> **服务基础路径**：`http(s)://<your-domain-or-ip>:8080/mcp/v1`  
+> **顾客服务基础路径**：`http(s)://<your-domain-or-ip>:8080/mcp/v1`
+> **后台经营基础路径**：`http(s)://<your-domain-or-ip>:8080/admin/mcp/v1`（WI-114，管理员 JWT + 门店上下文）
 > **适用端点**：Claude Desktop, Cursor, Dify, FastGPT, LangChain, 微信/企微智能体  
 > **文档维护**：研发团队 (WI-065)
 
@@ -14,7 +15,7 @@
 ### 核心设计守则（Hard Invariants）：
 1. **真实数据源原则（No Hallucination）**：所有菜品单价、库存、在售状态均源自门店云端数据库，禁止大模型臆造菜品或捏造单价。
 2. **资金安全原则（Integer Cents）**：所有金额字段严格使用**整数分**（例如 150 元表示为 `15000`），彻底消除浮点数精度漂移。
-3. **试点门店与统一字段**：MCP 工具入参已统一使用 **`shop_id`**（试点门店固定为 `3`；服务端保留对旧 `store_id` 的兼容回退）。非 3 号门店调用将直接返回 HTTP 403。
+3. **门店范围与统一字段**：菜单/单品查询支持全部门店；会话、履约及经营能力当前试点限定门店 `3`。统一使用 **`shop_id`**，兼容旧 `store_id`；经营字段必须与可信后台门店上下文一致，字段本身不授予权限。
 4. **确定性规划引擎**：大模型仅负责意图理解与用户友好解释，菜品组合与约束规划由原生 Java 规划求解器执行。
 5. **双重校价与强幂等落单**：正式提交订单前强制执行二次校价校库，落单需携带 `idempotency_key` 保证云端单一权威。
 
@@ -26,7 +27,7 @@
 
 ### 1. 工具清单发现（List Tools）
 - **请求方式**：`GET /mcp/v1/tools`
-- **说明**：返回所有已注册工具的名称、描述与符合 JSON Schema 规范的 `inputSchema`。
+- **说明**：公开清单仅返回顾客工具的名称、描述与 `inputSchema`；经营工具清单使用受保护的 `GET /admin/mcp/v1/tools`。
 
 ### 2. 工具执行（Call Tool）
 - **方式 A（RESTful 路径路由）**：
@@ -66,7 +67,15 @@
     "prompt": "我们 3 个人，预算 200，有 1 人不吃辣，推荐一下招牌烤串"
   }
   ```
-- **配置探测**：`GET /mcp/v1/config`（返回当前读取的环境变量与脱敏后的 API Key）
+- **配置探测（受保护）**：`GET /admin/mcp/v1/config`，必须携带现有有效管理员 JWT、`X-Shop-Id: 3` 及 `ai:ops:view` 权限，返回现有脱敏配置。旧公开 `GET /mcp/v1/config` 已拒绝；只向旧公开地址附加 Authorization 不会恢复访问。
+
+### 经营工具安全迁移（WI-114）
+
+本指南下文的公开路径与 Python 示例仅用于顾客工具。五个经营工具 `get_store_operation_metrics`、`analyze_menu_profit_matrix`、`get_kds_load_and_bottleneck`、`apply_profit_boost_strategy`、`calc_factory_supply_plan` 必须改用 `/admin/mcp/v1/tools/execute` 或 `/admin/mcp/v1/tools/{toolName}`；经营聊天使用 `/admin/mcp/v1/chat`。旧公开工具别名和 `mode: merchant` 均拒绝经营访问。
+
+后台请求复用现有管理员账号/令牌生命周期、精确权限和门店范围；当前仅支持门店3。只读工具需要 `ai:ops:view`，只读参数按各工具定义提供，不需要策略写入字段。策略写另需 `ai:strategy:manage`，先读 `/admin/mcp/v1/strategy` 获得版本，再调用 `/admin/mcp/v1/strategy/preview` 获得服务器规范摘要与严格v2审批上下文。最后提交稳定 `idempotency_key`、`expected_version`、`request_id`、`terminal_id`、明确模式及 `approval_token`；`manager_confirmed` 不能替代授权。现有 `/cashier/access/authorize` 发起流程另需操作者 `cashier:operate`，审批人需精确 `ai:strategy:manage:approve` 和对应门店权限。完整字段映射、重试/冲突、兼容性与 V075 部署约束见 [API.md 的 WI-114 MCP merchant security migration](API.md#wi-114-mcp-merchant-security-migration)。
+
+Merchant analytics currently return UNKNOWN with source UNAVAILABLE, null period, completeness NONE and AUTHORITATIVE_DATA_NOT_INTEGRATED. No sample data is a business fact. Strategy saved configuration does not prove solver execution.
 
 ### 5. 大模型环境变量配置字典
 
@@ -82,7 +91,9 @@
 
 ---
 
-## 三、7 大标准 MCP 工具契约详解
+## 三、7 个核心点餐 MCP 工具契约详解
+
+公开清单共9个工具，另含 `get_store_tables` 和 `chat_with_llm`；本节详述核心点餐路径。
 
 ```mermaid
 flowchart LR
@@ -98,14 +109,14 @@ flowchart LR
 ### 1. `get_store_menu`：获取门店菜单快照与防漂移版本
 - **描述**：获取当前门店所有在售菜品的基础属性与扩展画像，并返回 SHA-256 数据版本 Hash（`menu_version`）。
 - **参数 (`inputSchema`)**：
-  - `shop_id` (integer, 必填, 试点门店固定为 3)：门店ID（兼容 `store_id`）。
+  - `shop_id` (integer, 可选, 缺省3，支持全部门店)：门店ID（兼容 `store_id`）。
 - **返回核心字段**：`menu_version`、`shop_id`、`items`（菜品列表、单价分、月销量、图片、辣度、过敏原、是否可免辣等）。
 
 ### 2. `get_dish_profile`：查询单品画像详情
 - **描述**：查询单个菜品的原料、健康画像、过敏原及后厨免辣加工能力。
 - **参数 (`inputSchema`)**：
   - `dish_id` (integer, 必填)：菜品ID。
-  - `shop_id` (integer, 必填, 试点门店固定为 3)：门店ID（兼容 `store_id`）。
+  - `shop_id` (integer, 可选, 缺省3，支持全部门店)：门店ID（兼容 `store_id`）。
 - **返回核心字段**：`non_spicy_available`、`calories_kcal`、`verified_allergens`、`spice_options`。
 
 ### 3. `create_dining_session`：创建餐桌多人协同会话

@@ -125,8 +125,11 @@ class OrderRefundNotifyTest {
         String resp = callNotify(body);
 
         assertTrue(resp.contains("\"code\":\"SUCCESS\""));
-        verify(settlementService).settleNotification(
-                OUT_REFUND_NO, 100, "4200000001202609050000000000", "1900000001");
+        verify(settlementService).settleNotification(argThat(m ->
+                m != null
+                        && OUT_REFUND_NO.equals(m.get("out_refund_no"))
+                        && "4200000001202609050000000000".equals(m.get("transaction_id"))
+                        && "1900000001".equals(m.get("mchid"))));
     }
 
     @Test
@@ -179,8 +182,11 @@ class OrderRefundNotifyTest {
         callNotify(body);
         callNotify(body); // 微信重试同一条通知
 
-        verify(settlementService, times(1)).settleNotification(
-                OUT_REFUND_NO, 100, "4200000001202609050000000000", "1900000001");
+        verify(settlementService, times(1)).settleNotification(argThat(m ->
+                m != null
+                        && OUT_REFUND_NO.equals(m.get("out_refund_no"))
+                        && "4200000001202609050000000000".equals(m.get("transaction_id"))
+                        && "1900000001".equals(m.get("mchid"))));
     }
 
     @Test

@@ -1,0 +1,54 @@
+{
+  "actionId": "expense.create",
+  "version": 1,
+  "description": "生成当前门店的费用记录提案",
+  "risk": "LOW",
+  "permission": "operations:expense:manage",
+  "entitlement": "ai.chat.use",
+  "roles": [
+    "OWNER",
+    "MANAGER"
+  ],
+  "preconditions": [
+    "USER_CONFIRMATION",
+    "REVALIDATE_DOMAIN"
+  ],
+  "executorKey": "merchantActionDomains",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "category": {
+        "type": "string",
+        "enum": [
+          "RENT",
+          "UTILITIES",
+          "LABOR",
+          "SUPPLIES",
+          "OTHER"
+        ]
+      },
+      "businessDate": {
+        "type": "string",
+        "format": "date",
+        "minLength": 10,
+        "maxLength": 10
+      },
+      "amountFen": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "remark": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 500
+      }
+    },
+    "required": [
+      "category",
+      "businessDate",
+      "amountFen"
+    ]
+  }
+}

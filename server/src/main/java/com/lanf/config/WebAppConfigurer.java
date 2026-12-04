@@ -34,6 +34,8 @@ public class WebAppConfigurer implements WebMvcConfigurer {
     private static final List<String> EXCLUDE_PATHS = Arrays.asList(
             // 业务公开接口（已包含你的原有接口）
             "/adminLogin",
+            "/cashier/auth/login",
+            "/onboarding/**",
             "/product/**",
             "/invite/**",
             "/category/**",
@@ -55,6 +57,8 @@ public class WebAppConfigurer implements WebMvcConfigurer {
             "/config/wechat-prepay-ninefold", // 夜间九折规则只读，免签
             "/config/payment-capabilities", // 门店支付能力只读，免签
             "/config/invite-first-order-balance-reward", // 邀请首单余额返利规则只读，免签
+            "/config/recharge-tiers", // 小程序充值档位与充送规则只读，免签
+            "/config/miniprogram-status", // 租户小程序接入状态只读，免签
             "/config/contact", // C 端联系电话与基础配置，免签
             "/config/subscribe-templates", // 微信订阅消息模板 ID，免签
             "/config/app", // 小程序端通用配置，免签
@@ -62,15 +66,20 @@ public class WebAppConfigurer implements WebMvcConfigurer {
             "/image/**", // 图片资源（可选 ?q= 服务端裁图），免签
             "/packages/**", // 客户端更新安装包下载，免签
             "/admin/app/version", // 客户端版本检测（启动及免登录支持），免签
+            "/cashier/app/version", // 收银端版本检测，免签
             "/admin/app/packages/**", // 客户端安装包直接下载（适配 /admin/ 代理），免签
+            "/cashier/app/packages/**", // 收银客户端安装包直接下载，免签
             "/admin/table/qrcode", // 桌台微信小程序码直接获取与下载，免签
             "/order/**",
+            "/table-cart/**", // 同桌共享购物车 HTTP 快照与同步兜底，免签
             // The landing page is scanned by customers. Creating or confirming
             // a cashier collection session still requires the admin JWT.
             "/pay/offline-collect/jump",
+            "/saas/billing/wechat/notify", // 独立 SaaS 微信回调，入口验签和解密
             "/api/v1/personal-alipay/**", // 个人支付宝/微信收款监听 App 回调与 ping，免 JWT
             "/api/v1/notifications/**", // 统一实时消息通道增量同步与已读确认（支持 C 端 X-User-Token 与 B 端双轨）
             "/api/zsq/**", // 真省钱对接（使用真省钱 token，非本系统 JWT）
+            "/api/saas/v1/billing/callback/**", // SaaS 平台账单支付渠道异步回调（HMAC-SHA256 验签，免后台 JWT）
             "/api/v1/ai/**", // AI 智能配餐与点餐会话链路（小程序 C 端及智能体公开）
             "/api/v1/subscribe/**", // C 端微信订阅消息决策与授权回传，免签
             "/mcp/v1/**", // 标准远程 MCP 工具协议端点
@@ -139,7 +148,11 @@ public class WebAppConfigurer implements WebMvcConfigurer {
                 .addPathPatterns("/kds/**", "/api/v1/kds/**");
         registry.addInterceptor(userIdentityInterceptor)
                 .addPathPatterns("/order/**", "/coupon/**", "/invite/**", "/queue/**",
-                        "/takeout/**", "/parking/**", "/user/**");
+                        "/takeout/**", "/parking/**", "/user/**", "/api/v1/subscribe/**",
+                        "/api/v1/ai/dining-sessions", "/api/v1/ai/dining-sessions/**", "/api/v1/ai/meal-plans:solve",
+                        "/api/v1/ai/meal-plans/**", "/api/v1/ai/order-drafts", "/api/v1/ai/order-drafts/**", "/api/v1/ai/orders",
+                        "/mcp/v1/tools/execute", "/mcp/v1/tools/create_dining_session", "/mcp/v1/tools/solve_meal_plan", "/mcp/v1/tools/adjust_meal_plan",
+                        "/mcp/v1/tools/validate_order_draft", "/mcp/v1/tools/submit_order");
     }
 
     /**

@@ -1,0 +1,33 @@
+name: V1/V2 branch checks
+on:
+  pull_request:
+    branches: [main, dev, v1/stable, v2/integration]
+  push:
+    branches: [main, dev, v1/stable, v2/integration]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  route:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate branch scope
+        shell: bash
+        run: |
+          ref="${GITHUB_HEAD_REF:-$GITHUB_REF_NAME}"
+          case "$ref" in
+            main|dev|v1/stable|feature/*|hotfix/*|release/*|v2/integration|v2/feature/*) ;;
+            *) echo "Unsupported development branch: $ref"; exit 1 ;;
+          esac
+      - name: Check V2 environment defaults
+        shell: bash
+        run: |
+          test "$(grep -E '^AI_ENABLED=' .dev-environments/v2.env.example | cut -d= -f2-)" = "false"
+          test "$(grep -E '^SAAS_MULTI_TENANT_ENABLED=' .dev-environments/v2.env.example | cut -d= -f2-)" = "false"
+      - name: Report V2 sync status
+        if: github.ref == 'refs/heads/v2/integration'
+        shell: pwsh
+        run: ./scripts/check-v1-v2-sync.ps1 -StableRef refs/remotes/origin/v1/stable -V2Ref HEAD

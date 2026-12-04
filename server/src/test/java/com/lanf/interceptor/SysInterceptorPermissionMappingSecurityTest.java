@@ -5,6 +5,7 @@ import com.lanf.config.DbApiPermissionMapping;
 import com.lanf.constant.AdminDataScope;
 import com.lanf.entity.Admin;
 import com.lanf.filter.CachedBodyHttpServletRequest;
+import com.lanf.saas.SaasEndpoint;
 import com.lanf.security.JwtTokenService;
 import com.lanf.security.SecurityAuditService;
 import com.lanf.service.IAdminService;
@@ -78,6 +79,47 @@ class SysInterceptorPermissionMappingSecurityTest {
 
         assertTrue(allowed, "登录管理员必须能读取自己的权限，用于前端初始化");
         assertEquals(7, request.getAttribute(SysInterceptor.ATTR_ADMIN_ID));
+    }
+
+    @Test
+    void analyticsTenantRoutesRequireJwtButUseNoLegacyShopContext() throws Exception {
+        SysInterceptor interceptor = interceptorWithoutDbMappings();
+        for (String action : new String[]{"POST /admin/me/saas/tenants", "GET /admin/me/saas/stores"}) {
+            String[] route = action.split(" ", 2);
+            MockHttpServletRequest anonymous = new MockHttpServletRequest(route[0], route[1]);
+            MockHttpServletResponse denied = new MockHttpServletResponse();
+            assertFalse(interceptor.preHandle(anonymous, denied, handler()));
+            assertEquals(401, responseBody(denied).get("code"));
+
+            MockHttpServletRequest authenticated = adminRequest(route[0], route[1]);
+            authenticated.setParameter("adminId", "8");
+            assertTrue(interceptor.preHandle(authenticated, new MockHttpServletResponse(), handler()));
+            assertEquals(7, authenticated.getAttribute(SysInterceptor.ATTR_ADMIN_ID));
+        }
+    }
+
+    @Test
+    void saasTenantAuthorizationRequiresVerifiedAdminAndAnExplicitHandler() throws Exception {
+        SysInterceptor interceptor = interceptorWithoutDbMappings();
+        String path = "/admin/me/saas/lifecycle/members";
+        HandlerMethod tenantHandler = new HandlerMethod(new TestSaasController(),
+                TestSaasController.class.getDeclaredMethod("handle"));
+        MockHttpServletRequest signed = adminRequest("GET", path);
+        signed.setParameter("adminId", "777");
+        signed.setParameter("shopId", "888");
+        assertTrue(interceptor.preHandle(signed, new MockHttpServletResponse(), tenantHandler));
+        assertEquals(7, signed.getAttribute(SysInterceptor.ATTR_ADMIN_ID));
+        org.junit.jupiter.api.Assertions.assertNull(signed.getAttribute(SysInterceptor.ATTR_RESOLVED_SHOP_ID));
+
+        MockHttpServletResponse anonymous = new MockHttpServletResponse();
+        assertFalse(interceptor.preHandle(new MockHttpServletRequest("GET", path), anonymous, tenantHandler));
+        assertEquals(401, responseBody(anonymous).get("code"));
+        MockHttpServletResponse unmarked = new MockHttpServletResponse();
+        assertFalse(interceptor.preHandle(adminRequest("GET", path), unmarked, handler()));
+        assertEquals(403, responseBody(unmarked).get("code"));
+        MockHttpServletResponse wrongNamespace = new MockHttpServletResponse();
+        assertFalse(interceptor.preHandle(adminRequest("GET", "/admin/manage"), wrongNamespace, tenantHandler));
+        assertEquals(403, responseBody(wrongNamespace).get("code"));
     }
 
     @Test
@@ -207,6 +249,106 @@ class SysInterceptorPermissionMappingSecurityTest {
                 eq("permission_denied"), eq("order:operate:changePrice"));
     }
 
+    @Test
+    void saasMeAndNoticesSubPathsAllowedWithoutExplicitDbMapping() throws Exception {
+        SysInterceptor interceptor = interceptorWithoutDbMappings();
+        // /api/saas/v1/me/stores 虽不在 DB 权限映射中，但属于前缀白名单，必须允许通过并设置 adminId
+        MockHttpServletRequest request = adminRequest("GET", "/api/saas/v1/me/stores");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        boolean allowed = interceptor.preHandle(request, response, handler());
+
+        assertTrue(allowed, "SaaS me 子路由在未配 DB 映射时仍应放行");
+        assertEquals(7, request.getAttribute(SysInterceptor.ATTR_ADMIN_ID));
+
+        // /api/saas/v1/notices/88/read 子路径也应放行
+        MockHttpServletRequest noticeRequest = adminRequest("POST", "/api/saas/v1/notices/88/read");
+        MockHttpServletResponse noticeResponse = new MockHttpServletResponse();
+
+        boolean noticeAllowed = interceptor.preHandle(noticeRequest, noticeResponse, handler());
+
+        assertTrue(noticeAllowed, "SaaS notices 子路由在未配 DB 映射时仍应放行");
+        assertEquals(7, noticeRequest.getAttribute(SysInterceptor.ATTR_ADMIN_ID));
+    }
+
+    @Test
+    void purchaseWritesRequireManageWithinShopAndReadSurvivesExactRule() throws Exception {
+        String path="/admin/inventory/purchases";
+        com.lanf.mapper.ApiPermissionMapper mapper=mock(com.lanf.mapper.ApiPermissionMapper.class);
+        java.util.List<com.lanf.entity.ApiPermission> rules=new java.util.ArrayList<>();
+        for(String[] row:new String[][]{{"GET",path+"$","inventory:view|inventory:manage"},{"*",path,"inventory:manage"},{"*",path+"/","inventory:manage"}}) {
+            com.lanf.entity.ApiPermission rule=new com.lanf.entity.ApiPermission();
+            rule.setMethod(row[0]);rule.setPath_pattern(row[1]);rule.setPermission_code(row[2]);rules.add(rule);
+        }
+        when(mapper.selectList(org.mockito.ArgumentMatchers.any())).thenReturn(rules);
+        DbApiPermissionMapping mapping=new DbApiPermissionMapping();
+        ReflectionTestUtils.setField(mapping,"apiPermissionMapper",mapper); mapping.reload();
+        for(String method:new String[]{"GET","POST","PUT"}) {
+            for(String role:new String[]{"inventory:view","inventory:manage"}) {
+                SysInterceptor filter=interceptorWithRequiredPermission(null,false,Collections.singleton(role));
+                ReflectionTestUtils.setField(filter,"dbApiPermissionMapping",mapping);
+                for(int shop:new int[]{7,8}) {
+                    com.lanf.controller.admin.AdminInventoryPurchaseController controller=new com.lanf.controller.admin.AdminInventoryPurchaseController();
+                    com.lanf.inventory.service.InventoryService service=mock(com.lanf.inventory.service.InventoryService.class);
+                    ReflectionTestUtils.setField(controller,"inventoryService",service);
+                    com.lanf.inventory.web.InventoryWebSupport support=mock(com.lanf.inventory.web.InventoryWebSupport.class);
+                    when(support.requireShopId(org.mockito.ArgumentMatchers.any())).thenReturn(shop);
+                    when(support.currentAdminId(org.mockito.ArgumentMatchers.any())).thenReturn(7);
+                    ReflectionTestUtils.setField(controller,"support",support);
+                    org.springframework.test.web.servlet.MockMvc mvc=org.springframework.test.web.servlet.setup.MockMvcBuilders
+                            .standaloneSetup(controller).addInterceptors(filter).build();
+                    MockHttpServletResponse res=mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                            .request(org.springframework.http.HttpMethod.valueOf(method),path)
+                            .header("Authorization",adminRequest(method,path).getHeader("Authorization"))
+                            .header("X-Shop-Id",shop).contentType("application/json").content("{\"id\":2,\"action\":\"approve\"}"))
+                            .andReturn().getResponse();
+                    boolean allowed=shop==7 && ("GET".equals(method)||"inventory:manage".equals(role));
+                    if(allowed) {
+                        assertEquals(200,res.getStatus());
+                        if("POST".equals(method)) verify(service).createPurchase(eq(7),org.mockito.ArgumentMatchers.any(),eq(7));
+                        if("PUT".equals(method)) verify(service).updatePurchase(eq(7),eq(2L),org.mockito.ArgumentMatchers.any(),eq(7));
+                        if("GET".equals(method)) verify(service).listPurchases(7,null,1,20);
+                    } else {
+                        assertEquals(shop==8 && ("GET".equals(method)||"inventory:manage".equals(role))?4003:403,responseBody(res).get("code"));
+                        org.mockito.Mockito.verifyNoInteractions(service);
+                    }
+                }
+            }
+        }
+        assertEquals("inventory:manage",mapping.getRequiredPermission("GET",path+"/future"));
+        org.junit.jupiter.api.Assertions.assertNull(mapping.getRequiredPermission("POST",path+"-similar"));
+    }
+    @Test
+    void selectedShopDoesNotEnrollUnrelatedAdminOrCashierRequestsInV2TenantResolution() throws Exception {
+        SysInterceptor interceptor = interceptorWithRequiredPermission("report:view", false, Collections.singleton("report:view"));
+        com.lanf.saas.tenant.service.TenantContextResolver resolver = mock(com.lanf.saas.tenant.service.TenantContextResolver.class);
+        ReflectionTestUtils.setField(interceptor, "tenantIsolationEnabled", true);
+        ReflectionTestUtils.setField(interceptor, "tenantContextResolver", resolver);
+        for (String path : java.util.Arrays.asList("/admin/report/dashboard", "/cashier/report/overview")) {
+            MockHttpServletRequest request = adminRequest("GET", path);
+            request.addHeader("X-Shop-Id", "7");
+            assertTrue(interceptor.preHandle(request, new MockHttpServletResponse(), handler()));
+        }
+        org.mockito.Mockito.verifyNoInteractions(resolver);
+        MockHttpServletRequest scoped = adminRequest("GET", "/api/saas/v1/plans");
+        assertTrue(interceptor.preHandle(scoped, new MockHttpServletResponse(), handler()));
+        verify(resolver).resolveForAdmin(eq(7), isNull(), isNull());
+    }
+
+    @Test
+    void cashierDailyAliasAlsoRequiresTheCurrentAdminPermission() throws Exception {
+        SysInterceptor interceptor = interceptorWithRequiredPermission("cashier:operate", false, Collections.singleton("cashier:operate"));
+        DbApiPermissionMapping rules = mock(DbApiPermissionMapping.class);
+        ReflectionTestUtils.setField(interceptor, "dbApiPermissionMapping", rules);
+        when(rules.getRequiredPermission("POST", "/cashier/daily/settle")).thenReturn("cashier:operate");
+        when(rules.getRequiredPermission("POST", "/admin/daily/settle")).thenReturn("daily:settle");
+        MockHttpServletRequest request = adminRequest("POST", "/cashier/daily/settle");
+        request.addHeader("X-Shop-Id", "7");
+        MockHttpServletResponse response = new MockHttpServletResponse();
+        assertFalse(interceptor.preHandle(request, response, handler()));
+        assertEquals(403, responseBody(response).get("code"));
+    }
+
     private static SysInterceptor interceptorWithoutDbMappings() {
         return interceptorWithoutDbMappings(Collections.emptySet());
     }
@@ -287,6 +429,12 @@ class SysInterceptorPermissionMappingSecurityTest {
     }
 
     private static final class TestController {
+        public void handle() {
+        }
+    }
+
+    @SaasEndpoint
+    private static final class TestSaasController {
         public void handle() {
         }
     }

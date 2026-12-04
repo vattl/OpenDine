@@ -32,6 +32,9 @@ public class PaymentMerchantConfigEntity {
 
     private String mch_id;
 
+    /** 签约手续费率，如 0.0060 代表 0.6% */
+    private java.math.BigDecimal fee_rate;
+
     private String notify_url;
 
     private String refund_notify_url;

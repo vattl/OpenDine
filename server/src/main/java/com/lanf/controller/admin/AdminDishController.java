@@ -180,6 +180,13 @@ public class AdminDishController {
         if (dish.getServing_duration_minutes() != null) {
             link.setServing_duration_override(dish.getServing_duration_minutes());
         }
+        if (dish.getRecommend_tag() != null) {
+            String tag = dish.getRecommend_tag().trim();
+            if (tag.length() > 32) {
+                tag = tag.substring(0, 32);
+            }
+            link.setRecommend_tag_override(tag);
+        }
     }
 
     /**
@@ -198,6 +205,7 @@ public class AdminDishController {
         copy.setTypeId(dish.getTypeId());
         copy.setSorting(dish.getSorting());
         copy.setServing_duration_minutes(dish.getServing_duration_minutes());
+        copy.setRecommend_tag(dish.getRecommend_tag());
         return copy;
     }
 
@@ -305,6 +313,15 @@ public class AdminDishController {
         if (dish.getServing_duration_minutes() != null && dish.getServing_duration_minutes() <= 0) {
             return R.error("出餐时长必须为大于 0 的整数分钟");
         }
+        boolean clearHqRecommendTag = false;
+        if (dish.getRecommend_tag() != null) {
+            String trimmedTag = dish.getRecommend_tag().trim();
+            if (trimmedTag.length() > 32) {
+                trimmedTag = trimmedTag.substring(0, 32);
+            }
+            clearHqRecommendTag = trimmedTag.isEmpty();
+            dish.setRecommend_tag(trimmedTag);
+        }
         dish.setTime(new Date());
         Integer shopId = AdminShopRequest.getResolvedShopId(httpServletRequest);
         Integer reqStock = dish.getStock();
@@ -328,6 +345,9 @@ public class AdminDishController {
                 dish.setTypeId(null);
                 dish.setSorting(null);
                 dish.setServing_duration_minutes(null);
+                dish.setRecommend_tag(null);
+            } else if (clearHqRecommendTag) {
+                dish.setRecommend_tag(null);
             }
             dishService.updateById(dish);
             if (shopId != null) {
@@ -339,10 +359,15 @@ public class AdminDishController {
                 applyShopTextOverrides(link, shopOverrideRequest);
                 dishShopMapper.updateById(link);
             } else {
-                // 无门店上下文（总部维护模板）时才允许改 t_dish.stock
+                // 无门店上下文（总部维护模板）时才允许改 t_dish.stock 或清空推荐标签
                 if (dish.getStock() == null) {
                     dishService.update(new UpdateWrapper<Dish>()
                             .set("stock", null)
+                            .eq("id", dish.getId()));
+                }
+                if (clearHqRecommendTag) {
+                    dishService.update(new UpdateWrapper<Dish>()
+                            .set("recommend_tag", null)
                             .eq("id", dish.getId()));
                 }
             }

@@ -12,5 +12,6 @@ public class CategorySalesDTO {
     private String cid;
     private String category_name;
     private String total_sales;
+    private Long total_quantity;
 
 }

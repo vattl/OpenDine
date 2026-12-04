@@ -74,6 +74,10 @@ public final class DishShopOverrides {
             if (link.getServing_duration_override() != null) {
                 d.setServing_duration_minutes(link.getServing_duration_override());
             }
+            if (link.getRecommend_tag_override() != null) {
+                String trimmedTag = link.getRecommend_tag_override().trim();
+                d.setRecommend_tag(trimmedTag.isEmpty() ? null : trimmedTag);
+            }
         }
     }
 }

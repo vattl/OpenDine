@@ -34,10 +34,9 @@ public class Dish {
     private Float unitprice; // 商品单价
 
     /**
-     * 成本价（元），可选。
-     * 未执行 {@code docs/db_migration_dish_cost_price.sql} 前库表无此列，须标记 exist=false；迁移后去掉 exist=false，并把 AnalyticsMapper.selectDishSalesAgg 中 ref_cost_price 改为 {@code MAX(d.cost_price)}。
+     * 参考成本价（元），对应 t_dish.cost_price；多门店分摊到店成本优先见 t_dish_food_profile.factory_amortized_cost_fen。
      */
-    @TableField(value = "cost_price", exist = false)
+    @TableField(value = "cost_price")
     private BigDecimal cost_price;
 
     private String unit; // 商品单位
@@ -64,5 +63,7 @@ public class Dish {
     /** 预计出餐时长（分钟），用于 KDS 单品超时判断；历史与新增默认 10 分钟。 */
     private Integer serving_duration_minutes;
 
+    /** 推荐标签（如「店长推荐」「招牌必点」），非空时自动进入小程序点餐页侧栏「推荐」分类。 */
+    private String recommend_tag;
 
 }

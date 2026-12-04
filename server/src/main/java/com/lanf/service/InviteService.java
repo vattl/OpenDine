@@ -42,6 +42,8 @@ public interface InviteService extends IService<InviteRecord> {
      * @param inviteCode 邀请码
      * @param inviteeOpenid 被邀请者openid
      */
+    void registerVerifiedInvitation(String inviteCode,String physicalInvitee);
+
     void giveReward(String inviteCode, String inviteeOpenid);
 
     /**

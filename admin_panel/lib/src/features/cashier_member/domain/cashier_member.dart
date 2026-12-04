@@ -9,6 +9,8 @@ class CashierMember {
     this.level,
     this.points = 0,
     this.balance = 0,
+    this.principalBalance,
+    this.giftBalance,
   });
 
   factory CashierMember.fromJson(Map<String, Object?> json) => CashierMember(
@@ -21,6 +23,14 @@ class CashierMember {
     level: json['level'] == null ? null : _int(json['level']),
     points: _int(json['points']),
     balance: _double(json['balance']),
+    principalBalance: _firstNullableDouble(json, const [
+      'principal_balance',
+      'principalBalance',
+    ]),
+    giftBalance: _firstNullableDouble(json, const [
+      'gift_balance',
+      'giftBalance',
+    ]),
   );
 
   final int id;
@@ -32,6 +42,8 @@ class CashierMember {
   final int? level;
   final int points;
   final double balance;
+  final double? principalBalance;
+  final double? giftBalance;
 
   bool get hasOpenid => openid?.trim().isNotEmpty == true;
 }
@@ -236,6 +248,10 @@ class MemberRechargeRecord {
     required this.channel,
     required this.status,
     required this.createdAt,
+    this.bizType = 'RECHARGE',
+    this.paymentMethod = '',
+    this.remark = '',
+    this.name = '',
   });
 
   factory MemberRechargeRecord.fromJson(Map<String, Object?> json) {
@@ -245,6 +261,7 @@ class MemberRechargeRecord {
       'amount',
     ]);
     final gift = _firstDouble(json, const ['gift_amount', 'giftAmount']);
+    final bizType = _firstString(json, const ['biz_type', 'bizType']);
     return MemberRechargeRecord(
       id: _int(json['id']),
       orderNo: _firstString(json, const ['order_no', 'orderNo']),
@@ -261,6 +278,13 @@ class MemberRechargeRecord {
         'createdAt',
         'pay_time',
       ]),
+      bizType: bizType.isEmpty ? 'RECHARGE' : bizType,
+      paymentMethod: _firstString(json, const [
+        'payment_method',
+        'paymentMethod',
+      ]),
+      remark: _string(json['remark']),
+      name: _string(json['name']),
     );
   }
 
@@ -272,10 +296,22 @@ class MemberRechargeRecord {
   final String channel;
   final String status;
   final String createdAt;
+  final String bizType;
+  final String paymentMethod;
+  final String remark;
+  final String name;
+
+  bool get isDeduct =>
+      bizType.toUpperCase() == 'ADMIN_DEDUCT' || totalAmount < 0;
 }
 
 class MemberRechargeResult {
-  const MemberRechargeResult({this.newBalance});
+  const MemberRechargeResult({
+    this.newBalance,
+    this.principalBalance,
+    this.giftBalance,
+    this.idempotentReplay = false,
+  });
 
   factory MemberRechargeResult.fromJson(Object? value) {
     if (value is! Map) return const MemberRechargeResult();
@@ -287,10 +323,25 @@ class MemberRechargeResult {
         json['new_balance'] ??
         json['balance'] ??
         nestedBalance;
-    return MemberRechargeResult(newBalance: raw == null ? null : _double(raw));
+    return MemberRechargeResult(
+      newBalance: raw == null ? null : _double(raw),
+      principalBalance: _firstNullableDouble(json, const [
+        'principalBalance',
+        'principal_balance',
+      ]),
+      giftBalance: _firstNullableDouble(json, const [
+        'giftBalance',
+        'gift_balance',
+      ]),
+      idempotentReplay: json['idempotentReplay'] == true ||
+          json['idempotent_replay'] == true,
+    );
   }
 
   final double? newBalance;
+  final double? principalBalance;
+  final double? giftBalance;
+  final bool idempotentReplay;
 }
 
 List<String> _profileTags(Map<String, Object?> profile) {
@@ -396,9 +447,7 @@ class CashierMemberRow {
   factory CashierMemberRow.fromJson(Map<String, Object?> json) =>
       CashierMemberRow(
         id: _int(json['id']),
-        name: _string(json['name']).isEmpty
-            ? '未命名会员'
-            : _string(json['name']),
+        name: _string(json['name']).isEmpty ? '未命名会员' : _string(json['name']),
         phone: _string(json['phone']),
         level: json['level'] == null ? null : _int(json['level']),
         userType: json['user_type'] == null ? null : _int(json['user_type']),
@@ -445,8 +494,7 @@ class CashierMemberStats {
       CashierMemberStats(
         memberCount: _int(json['memberCount'] ?? json['member_count']),
         todayNewCount: _int(json['todayNewCount'] ?? json['today_new_count']),
-        totalBalance:
-            _double(json['totalBalance'] ?? json['total_balance']),
+        totalBalance: _double(json['totalBalance'] ?? json['total_balance']),
         totalPoints: _int(json['totalPoints'] ?? json['total_points']),
       );
 
@@ -476,29 +524,47 @@ class RechargeLogRow {
     this.name = '',
     this.phone = '',
     this.remark = '',
+    this.bizType = 'RECHARGE',
+    this.paymentMethod = '',
+    this.status = '',
   });
 
-  factory RechargeLogRow.fromJson(Map<String, Object?> json) => RechargeLogRow(
-    id: _int(json['id']),
-    orderNo: _firstString(json, const ['order_no', 'orderNo']),
-    name: _string(json['name']),
-    phone: _string(json['phone']),
-    rechargeAmount: _firstDouble(json, const [
-      'recharge_amount',
-      'rechargeAmount',
-      'amount',
-    ]),
-    giftAmount: _firstDouble(json, const ['gift_amount', 'giftAmount']),
-    totalAmount: _firstDouble(
-      json,
-      const ['total_amount', 'totalAmount'],
-      fallback: (_firstDouble(json, const ['recharge_amount', 'rechargeAmount'])) +
-          _firstDouble(json, const ['gift_amount', 'giftAmount']),
-    ),
-    channel: _string(json['channel']),
-    payTime: _firstString(json, const ['pay_time', 'payTime', 'created_at', 'createdAt']),
-    remark: _string(json['remark']),
-  );
+  factory RechargeLogRow.fromJson(Map<String, Object?> json) {
+    final bizType = _firstString(json, const ['biz_type', 'bizType']);
+    return RechargeLogRow(
+      id: _int(json['id']),
+      orderNo: _firstString(json, const ['order_no', 'orderNo']),
+      name: _string(json['name']),
+      phone: _string(json['phone']),
+      rechargeAmount: _firstDouble(json, const [
+        'recharge_amount',
+        'rechargeAmount',
+        'amount',
+      ]),
+      giftAmount: _firstDouble(json, const ['gift_amount', 'giftAmount']),
+      totalAmount: _firstDouble(
+        json,
+        const ['total_amount', 'totalAmount'],
+        fallback:
+            (_firstDouble(json, const ['recharge_amount', 'rechargeAmount'])) +
+            _firstDouble(json, const ['gift_amount', 'giftAmount']),
+      ),
+      channel: _string(json['channel']),
+      payTime: _firstString(json, const [
+        'pay_time',
+        'payTime',
+        'created_at',
+        'createdAt',
+      ]),
+      remark: _string(json['remark']),
+      bizType: bizType.isEmpty ? 'RECHARGE' : bizType,
+      paymentMethod: _firstString(json, const [
+        'payment_method',
+        'paymentMethod',
+      ]),
+      status: _string(json['status']),
+    );
+  }
 
   final int id;
   final String orderNo;
@@ -510,6 +576,12 @@ class RechargeLogRow {
   final String channel;
   final String payTime;
   final String remark;
+  final String bizType;
+  final String paymentMethod;
+  final String status;
+
+  bool get isDeduct =>
+      bizType.toUpperCase() == 'ADMIN_DEDUCT' || totalAmount < 0;
 }
 
 /// 充值记录分页结果。
@@ -559,7 +631,8 @@ class CashierCoupon {
   String get summary {
     switch (type) {
       case 'full_reduction':
-        if (minAmount > 0) return '满${_fmtMoney(minAmount)}减${_fmtMoney(discountValue)}';
+        if (minAmount > 0)
+          return '满${_fmtMoney(minAmount)}减${_fmtMoney(discountValue)}';
         return '减${_fmtMoney(discountValue)}';
       case 'discount':
         if (discountValue <= 0) return name;
@@ -604,10 +677,7 @@ String _fmtMoney(double value) {
 }
 
 class CashierPersonaTag {
-  const CashierPersonaTag({
-    required this.label,
-    required this.type,
-  });
+  const CashierPersonaTag({required this.label, required this.type});
 
   final String label;
   final String type;
@@ -616,6 +686,123 @@ class CashierPersonaTag {
     return CashierPersonaTag(
       label: json['label']?.toString() ?? '',
       type: json['type']?.toString() ?? 'behavior',
+    );
+  }
+}
+
+class DuplicateMemberAccount {
+  const DuplicateMemberAccount({
+    required this.id,
+    required this.name,
+    required this.phone,
+    required this.openid,
+    required this.balance,
+    required this.points,
+    this.principalBalance,
+    this.giftBalance,
+    this.createTime,
+  });
+
+  final int id;
+  final String name;
+  final String phone;
+  final String openid;
+  final double balance;
+  final int points;
+  final double? principalBalance;
+  final double? giftBalance;
+  final String? createTime;
+
+  factory DuplicateMemberAccount.fromJson(Map<String, dynamic> json) {
+    return DuplicateMemberAccount(
+      id: (json['id'] as num?)?.toInt() ?? 0,
+      name: (json['name'] ?? json['nickname'] ?? '普通会员').toString(),
+      phone: (json['phone'] ?? '').toString(),
+      openid: (json['openid'] ?? '').toString(),
+      balance: (json['balance'] as num?)?.toDouble() ?? 0.0,
+      points: (json['points'] as num?)?.toInt() ?? 0,
+      principalBalance:
+          ((json['principal_balance'] ?? json['principalBalance']) as num?)
+              ?.toDouble(),
+      giftBalance: ((json['gift_balance'] ?? json['giftBalance']) as num?)
+          ?.toDouble(),
+      createTime: json['create_time']?.toString() ?? json['time']?.toString(),
+    );
+  }
+}
+
+class DuplicateMemberGroup {
+  const DuplicateMemberGroup({
+    required this.phone,
+    required this.duplicateCount,
+    required this.totalBalance,
+    required this.totalPoints,
+    required this.accounts,
+  });
+
+  final String phone;
+  final int duplicateCount;
+  final double totalBalance;
+  final int totalPoints;
+  final List<DuplicateMemberAccount> accounts;
+
+  factory DuplicateMemberGroup.fromJson(Map<String, dynamic> json) {
+    final rawAccounts = json['accounts'] as List<dynamic>? ?? [];
+    return DuplicateMemberGroup(
+      phone: (json['phone'] ?? '').toString(),
+      duplicateCount:
+          (json['duplicateCount'] as num?)?.toInt() ?? rawAccounts.length,
+      totalBalance: (json['totalBalance'] as num?)?.toDouble() ?? 0.0,
+      totalPoints: (json['totalPoints'] as num?)?.toInt() ?? 0,
+      accounts: rawAccounts
+          .whereType<Map<String, dynamic>>()
+          .map(DuplicateMemberAccount.fromJson)
+          .toList(),
+    );
+  }
+}
+
+class MemberMergeResult {
+  const MemberMergeResult({
+    required this.primaryUserId,
+    required this.secondaryUserId,
+    required this.phone,
+    required this.mergedTotalBalance,
+    required this.mergedPrincipalBalance,
+    required this.mergedGiftBalance,
+    required this.mergedPoints,
+    required this.transferredCouponsCount,
+    required this.transferredOrdersCount,
+    required this.message,
+  });
+
+  final int primaryUserId;
+  final int secondaryUserId;
+  final String phone;
+  final double mergedTotalBalance;
+  final double mergedPrincipalBalance;
+  final double mergedGiftBalance;
+  final int mergedPoints;
+  final int transferredCouponsCount;
+  final int transferredOrdersCount;
+  final String message;
+
+  factory MemberMergeResult.fromJson(Map<String, dynamic> json) {
+    return MemberMergeResult(
+      primaryUserId: (json['primaryUserId'] as num?)?.toInt() ?? 0,
+      secondaryUserId: (json['secondaryUserId'] as num?)?.toInt() ?? 0,
+      phone: (json['phone'] ?? '').toString(),
+      mergedTotalBalance:
+          (json['mergedTotalBalance'] as num?)?.toDouble() ?? 0.0,
+      mergedPrincipalBalance:
+          (json['mergedPrincipalBalance'] as num?)?.toDouble() ?? 0.0,
+      mergedGiftBalance: (json['mergedGiftBalance'] as num?)?.toDouble() ?? 0.0,
+      mergedPoints: (json['mergedPoints'] as num?)?.toInt() ?? 0,
+      transferredCouponsCount:
+          (json['transferredCouponsCount'] as num?)?.toInt() ?? 0,
+      transferredOrdersCount:
+          (json['transferredOrdersCount'] as num?)?.toInt() ?? 0,
+      message: (json['message'] ?? '合并成功').toString(),
     );
   }
 }

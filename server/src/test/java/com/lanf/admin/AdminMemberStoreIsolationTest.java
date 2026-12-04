@@ -110,6 +110,7 @@ public class AdminMemberStoreIsolationTest {
         body.put("shopId", 5);
         body.put("page", 1);
         body.put("limit", 20);
+        body.put("includeStats", true);
 
         doAnswer(invocation -> {
             int[] holder = invocation.getArgument(1);
@@ -130,6 +131,37 @@ public class AdminMemberStoreIsolationTest {
         Map<String, Object> params = captor.getValue();
         assertEquals(5, params.get("shopId"));
         assertEquals(true, params.get("includeStats"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void testGetUserInfo_ExplicitIncludeStatsFalse_UsesLightweightQuery() {
+        Map<String, Object> body = new HashMap<>();
+        body.put("shopId", 5);
+        body.put("page", 1);
+        body.put("limit", 20);
+        body.put("includeStats", true);
+        body.put("includeStats", false);
+
+        doAnswer(invocation -> {
+            int[] holder = invocation.getArgument(1);
+            holder[0] = 5;
+            return null;
+        }).when(adminShopScopeGuard).resolveTargetShopId(eq(5), any(int[].class));
+
+        Map<String, Object> mockResult = new HashMap<>();
+        mockResult.put("records", Collections.emptyList());
+        mockResult.put("total", 10L);
+        when(userService.pageUserListWithStats(anyMap())).thenReturn(mockResult);
+
+        R r = adminOrderController.getUserInfo(body);
+        assertEquals(0, r.get("code"));
+
+        ArgumentCaptor<Map<String, Object>> captor = ArgumentCaptor.forClass(Map.class);
+        verify(userService, atLeastOnce()).pageUserListWithStats(captor.capture());
+        Map<String, Object> params = captor.getValue();
+        assertEquals(5, params.get("shopId"));
+        assertNull(params.get("includeStats"));
     }
 
     @Test
@@ -158,7 +190,7 @@ public class AdminMemberStoreIsolationTest {
         verify(userService).pageUserListWithStats(captor.capture());
         Map<String, Object> params = captor.getValue();
         assertEquals(3, params.get("shopId"));
-        assertEquals(true, params.get("includeStats"));
+        assertNull(params.get("includeStats"));
     }
 
     @Test

@@ -85,6 +85,54 @@ class PaymentMerchantConfigServiceTest {
     }
 
     @Test
+    void save_shouldPreserveExistingSecretsWhenEmptyOrMasked() {
+        PaymentMerchantConfigEntity row = new PaymentMerchantConfigEntity();
+        row.setId(1L); row.setShop_id(1); row.setChannel("wechat"); row.setMerchant_key("default");
+        row.setApi_v3_key_enc("existing_v3_enc"); row.setApi_v2_key_enc("existing_v2_enc");
+        row.setPrivate_key_ref("/certs/existing_private.pem");
+        PaymentMerchantConfigMapper mapper = mock(PaymentMerchantConfigMapper.class);
+        PaymentMerchantConfigHistoryMapper history = mock(PaymentMerchantConfigHistoryMapper.class);
+        when(mapper.selectById(1L)).thenReturn(row);
+        when(mapper.updateById(any(PaymentMerchantConfigEntity.class))).thenReturn(1);
+        when(mapper.selectList(any())).thenReturn(Collections.emptyList());
+        PaymentMerchantConfigService service = configuredService(mapper);
+        ReflectionTestUtils.setField(service, "merchantHistoryMapper", history);
+
+        HashMap<String, Object> body = new HashMap<>();
+        body.put("appId", "wx123456789");
+        body.put("apiV3Key", "******"); // masked
+        body.put("apiV2Key", ""); // empty
+        body.put("privateKeyRef", "******pem"); // masked ref
+
+        PaymentMerchantConfigEntity updated = service.save(1, 1L, body);
+        assertEquals("existing_v3_enc", updated.getApi_v3_key_enc());
+        assertEquals("existing_v2_enc", updated.getApi_v2_key_enc());
+        assertEquals("/certs/existing_private.pem", updated.getPrivate_key_ref());
+        assertEquals("wx123456789", updated.getApp_id());
+    }
+
+    @Test
+    void save_shouldReactivateRetiredMerchantWhenEnabled() {
+        PaymentMerchantConfigEntity row = new PaymentMerchantConfigEntity();
+        row.setId(1L); row.setShop_id(1); row.setChannel("wechat"); row.setMerchant_key("default");
+        row.setStatus("RETIRED"); row.setEnabled(0);
+        PaymentMerchantConfigMapper mapper = mock(PaymentMerchantConfigMapper.class);
+        PaymentMerchantConfigHistoryMapper history = mock(PaymentMerchantConfigHistoryMapper.class);
+        when(mapper.selectById(1L)).thenReturn(row);
+        when(mapper.updateById(any(PaymentMerchantConfigEntity.class))).thenReturn(1);
+        when(mapper.selectList(any())).thenReturn(Collections.emptyList());
+        PaymentMerchantConfigService service = configuredService(mapper);
+        ReflectionTestUtils.setField(service, "merchantHistoryMapper", history);
+
+        HashMap<String, Object> body = new HashMap<>();
+        body.put("enabled", true);
+
+        PaymentMerchantConfigEntity updated = service.save(1, 1L, body);
+        assertEquals(1, updated.getEnabled());
+        assertEquals("ACTIVE", updated.getStatus());
+    }
+
+    @Test
     void save_shouldRejectApiV3KeyThatIsNotExactly32Characters() {
         PaymentMerchantConfigEntity row = new PaymentMerchantConfigEntity();
         row.setId(1L);

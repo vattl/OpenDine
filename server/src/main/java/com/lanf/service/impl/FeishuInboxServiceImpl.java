@@ -50,7 +50,7 @@ public class FeishuInboxServiceImpl implements IFeishuInboxService {
     @Autowired
     private ObjectMapper objectMapper;
 
-    @Value("${app.public-base-url:https://laofei.com.cn}")
+    @Value("${app.public-base-url:https://opendine.example.com}")
     private String publicBaseUrl;
 
     private final CloseableHttpClient httpClient = HttpClients.custom()
@@ -632,7 +632,7 @@ public class FeishuInboxServiceImpl implements IFeishuInboxService {
 
     private String getNormalizedPublicBaseUrl() {
         if (publicBaseUrl == null || publicBaseUrl.trim().isEmpty()) {
-            return "https://laofei.com.cn";
+            return "https://opendine.example.com";
         }
         String base = publicBaseUrl.trim();
         if (base.endsWith("/")) {

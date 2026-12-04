@@ -71,6 +71,12 @@ public class SameTableMultipleOrdersKdsAuditTest {
         ReflectionTestUtils.setField(controller, "takeoutDeliveryService", deliveryService);
         ReflectionTestUtils.setField(controller, "comboMealService", comboMealService);
         ReflectionTestUtils.setField(controller, "serviceFeeConfig", serviceFeeConfig);
+        com.lanf.service.OrderCreationTransaction orderCreationTransaction = mock(com.lanf.service.OrderCreationTransaction.class);
+        when(orderCreationTransaction.execute(anyString(), any())).thenAnswer(inv -> {
+            java.util.function.Supplier<?> supplier = inv.getArgument(1);
+            return supplier.get();
+        });
+        ReflectionTestUtils.setField(controller, "orderCreationTransaction", orderCreationTransaction);
         doNothing().when(stockService).validateCanDeduct(any(), any());
         doNothing().when(stockService).deductForDetails(any(), any());
 

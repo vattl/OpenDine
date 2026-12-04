@@ -1,180 +1,177 @@
 <template>
   <view class="order-page">
-   
-    
-    <!-- 订单状态筛选栏 -->
+    <!-- 顶部极简 4 Tab 筛选栏 -->
     <view class="filter-bar">
-      <scroll-view scroll-x="true" class="filter-scroll" :show-scrollbar="false">
-        <view class="filter-items">
-          <view 
-            class="filter-item" 
-            :class="{ 'active': currentFilter === 'all' }"
-            @click="changeFilter('all')"
-          >
-            全部
-          </view>
-          <view 
-            class="filter-item" 
-            :class="{ 'active': currentFilter === 'mis_order' }"
-            @click="changeFilter('mis_order')"
-          >
-            待接单
-          </view>
-          <view 
-            class="filter-item" 
-            :class="{ 'active': currentFilter === 'rec_order' }"
-            @click="changeFilter('rec_order')"
-          >
-            已接单
-          </view>
-          <view 
-            class="filter-item" 
-            :class="{ 'active': currentFilter === 'off_order' }"
-            @click="changeFilter('off_order')"
-          >
-            已完成
-          </view>
-          
-        </view>
-      </scroll-view>
+      <view
+        class="filter-tab"
+        :class="{ active: currentFilter === 'all' }"
+        @click="changeFilter('all')"
+      >
+        <text>全部</text>
+      </view>
+      <view
+        class="filter-tab"
+        :class="{ active: currentFilter === 'mis_order' }"
+        @click="changeFilter('mis_order')"
+      >
+        <text>待接单</text>
+      </view>
+      <view
+        class="filter-tab"
+        :class="{ active: currentFilter === 'rec_order' }"
+        @click="changeFilter('rec_order')"
+      >
+        <text>已接单</text>
+      </view>
+      <view
+        class="filter-tab"
+        :class="{ active: currentFilter === 'off_order' }"
+        @click="changeFilter('off_order')"
+      >
+        <text>已完成</text>
+      </view>
     </view>
-    
+
     <!-- 订单列表内容区域 -->
     <view class="order-content">
-      <scroll-view 
-        scroll-y="true" 
-        class="order-scroll" 
-        enhanced 
+      <scroll-view
+        scroll-y="true"
+        class="order-scroll"
+        enhanced
         :show-scrollbar="false"
         @scrolltolower="loadMoreOrders"
       >
-        <!-- 订单列表 - 卡片式布局 -->
         <view class="order-list">
-          <view 
-            class="order-card" 
-            v-for="(order, index) in filteredOrders" 
-            :key="order.id"
+          <view
+            class="order-card"
+            v-for="(order, index) in filteredOrders"
+            :key="index"
             @click="navigateToDetail(order)"
           >
-            <!-- 卡片头部 - 包含店名和订单状态 -->
+            <!-- 头部：门店名 + 就餐方式标签 + 语义状态 -->
             <view class="card-header">
-              <view class="store-name">{{ getOrderStoreName(order) }}</view>
-              <view class="order-status" 
+              <view class="store-left">
+                <text class="store-name">{{ getOrderStoreName(order) }}</text>
+                <text class="mode-tag">{{ getOrderModeTag(order) }}</text>
+              </view>
+              <view
+                class="order-status"
                 :class="{
-                  'pending': isUnpaidOrder(order),
-                  'processing': isProcessingOrder(order),
-                  'completed': isPaidCompletedOrder(order),
-                  'cancelled': isCancelledOrder(order)
+                  pending: isUnpaidOrder(order),
+                  processing: isProcessingOrder(order),
+                  completed: isPaidCompletedOrder(order),
+                  cancelled: isCancelledOrder(order)
                 }"
               >
-                {{ getStatusText(order.transactionStatus,order.orderRece) }}
+                <text>{{ getStatusText(order.transactionStatus, order.orderRece) }}</text>
+                <text class="status-chevron">›</text>
               </view>
             </view>
-            
-            <!-- 卡片主体 - 主要信息 -->
+
+            <!-- 主体：左缩略图 + 摘要 + 时间，右实付金额 + 件数 -->
             <view class="card-body">
-              <view class="order-info-row">
-                <view class="info-item">
-                  <text class="info-icon">🍽️</text>
-                  <text class="info-text">{{
-                    order.dineInOrTakeOut === '堂食'
-                      ? '堂食'
-                      : order.dineInOrTakeOut === '外卖'
-                        ? '外卖'
-                        : '打包'
-                  }}</text>
+              <view class="goods-col">
+                <view class="goods-thumbs" v-if="order.orderDetails && order.orderDetails.length">
+                  <view
+                    class="thumb-box"
+                    v-for="(goods, gIndex) in order.orderDetails"
+                    :key="gIndex"
+                    v-if="gIndex < 3"
+                  >
+                    <image
+                      v-if="getGoodsThumbUrl(goods)"
+                      class="thumb-img"
+                      :src="getGoodsThumbUrl(goods)"
+                      mode="aspectFill"
+                      lazy-load
+                    ></image>
+                    <view v-else class="thumb-placeholder">
+                      <text class="thumb-ph-text">{{ getGoodsShortName(goods) }}</text>
+                    </view>
+                  </view>
                 </view>
-                <view class="info-item">
-                  <text class="info-icon">🕒</text>
-                  <text class="info-text">{{ formatTime(order.orderTime) }}</text>
-                </view>
+                <text class="goods-summary">{{ getOrderGoodsSummary(order) }}</text>
+                <text class="order-time">{{ formatTime(order.orderTime) }}</text>
               </view>
-              
-              <!-- 简要商品信息 -->
-              <view class="order-goods">
-                <view class="goods-item" v-for="(goods, gIndex) in order.orderDetails" :key="gIndex" v-if="gIndex < 2">
-                  <text>{{ goods.name }} x{{ goods.quantity }}</text>
-                </view>
-                <view class="goods-more" v-if="order.orderDetails.length > 2">
-                  <text>... 共{{ order.orderDetails.length }}件商品</text>
-                </view>
-              </view>
-              
-              <!-- 金额信息：实付=原价-优惠，原价已含新年服务费时展示“含服务费” -->
-              <view class="order-amount">
-                <text>合计</text>
-                <text class="amount-tag" v-if="order.serviceFee > 0">含服务费</text>
+
+              <view class="price-col">
                 <text class="amount-value">¥{{ order.totalAmount.toFixed(2) }}</text>
+                <text class="item-count">共 {{ getOrderItemTotalCount(order) }} 件</text>
+                <text class="fee-tag" v-if="order.serviceFee > 0">含服务费</text>
               </view>
             </view>
-            
-            <!-- 卡片底部 - 操作按钮（用 view+catchtap 阻止冒泡，避免触发卡片跳转详情） -->
-            <view class="card-footer" @tap.stop>
+
+            <!-- 底部操作栏（用 catchtap 阻止冒泡，避免触发详情跳转） -->
+            <view
+              class="card-footer"
+              v-if="hasOrderActions(order)"
+              @tap.stop
+            >
               <view class="order-actions">
-                <view 
-                  class="action-btn" 
+                <view
+                  class="action-btn"
                   hover-class="action-btn-hover"
                   v-if="isUnpaidOrder(order) && order.dineInOrTakeOut !== '堂食'"
                   @tap.stop="cancelOrder(order, index)"
                 >
                   取消订单
                 </view>
-                <view 
-                  class="action-btn" 
-                  hover-class="action-btn-hover"
-                  v-if="canShowCommentBtn(order)"
-                  @tap.stop="goComment(order)"
-                >
-                  去评价
-                </view>
-                <view 
-                  class="action-btn primary" 
-                  hover-class="action-btn-hover"
-                  v-if="isPaidCompletedOrder(order)"
-                  @tap.stop="reorder(order)"
-                >
-                  再次购买
-                </view>
-                <view 
-                  class="action-btn" 
+                <view
+                  class="action-btn"
                   hover-class="action-btn-hover"
                   v-if="isProcessingOrder(order)"
                   @tap.stop="contactMerchant(order.id)"
                 >
                   联系商家
                 </view>
+                <view
+                  class="action-btn"
+                  hover-class="action-btn-hover"
+                  v-if="canShowCommentBtn(order)"
+                  @tap.stop="goComment(order)"
+                >
+                  去评价
+                </view>
+                <view
+                  class="action-btn primary"
+                  hover-class="action-btn-hover"
+                  v-if="isPaidCompletedOrder(order)"
+                  @tap.stop="reorder(order)"
+                >
+                  再次购买
+                </view>
               </view>
             </view>
           </view>
         </view>
-        
+
         <!-- 空状态 -->
         <view class="empty-state" v-if="filteredOrders.length === 0 && !loading">
           <image :src="staticUrl('images/empty_order.png')" mode="widthFix" class="empty-img"></image>
-          <view class="empty-text">暂无相关订单</view>
-          
+          <text class="empty-text">{{ provenOrdersOnly ? '暂无可确认归属当前微信的相关订单' : '暂无相关订单' }}</text>
         </view>
-        
 
         <!-- 加载更多 -->
         <view class="loading-more" v-if="loading">
           <view class="loading-spinner"></view>
-          <view class="loading-text">加载中...</view>
+          <text class="loading-text">加载中...</text>
         </view>
-        
+
         <!-- 没有更多数据 -->
         <view class="no-more" v-if="!hasMore && filteredOrders.length > 0 && !loading">
-          没有更多数据了
+          没有更多订单了
         </view>
-        
-        <!-- 底部留白 -->
+
         <view class="bottom-space"></view>
       </scroll-view>
     </view>
-    
-    <!-- 已移除订单详情弹窗 -->
-    
+
     <global-activity-popup ref="globalActivityPopup" />
+    <global-loading />
+    <inline-auth-sheet
+      ref="authSheet"
+      @login-success="onForceLoginSuccess"
+    />
 
     <!-- 取消订单确认弹窗（契约：POST /order/cancel 传 order_no、openid） -->
     <view class="confirm-modal" v-if="showCancelConfirm">
@@ -183,14 +180,14 @@
         <view class="confirm-title">取消订单</view>
         <view class="confirm-message">确定要取消该订单吗？</view>
         <view class="confirm-input">
-          <textarea 
-            placeholder="请输入取消原因（选填）" 
+          <textarea
+            placeholder="请输入取消原因（选填）"
             v-model="cancelReason"
             maxlength="50"
           ></textarea>
         </view>
         <view class="confirm-buttons">
-          <view class="confirm-btn cancel" @tap="closeCancelConfirm">取消</view>
+          <view class="confirm-btn cancel" @tap="closeCancelConfirm">暂不取消</view>
           <view class="confirm-btn confirm" @tap="confirmCancelOrder">确认取消</view>
         </view>
       </view>
@@ -202,6 +199,7 @@
 import { getBaseUrl, requestUtil } from "../../utils/requestUtil.js";
 import { getCurrentShopSnapshot } from "../../utils/shopContext.js";
 import { staticUrl } from "../../utils/staticAssetUrl.js";
+import { dishImageUrlList } from "../../utils/imageUrl.js";
 import {
   canOrderBeCommented,
   openOrderComment,
@@ -215,6 +213,7 @@ export default {
       baseUrl: getBaseUrl(),
       orderListStoreLabel: "老肥油边王",
       shopNameById: {},
+      provenOrdersOnly: false,
       orders: [],               // 所有订单数据
       filteredOrders: [],       // 筛选后的订单
       currentFilter: 'all',     // 当前筛选条件（与文档 status 一致：all/mis_order/rec_order/off_order）
@@ -226,26 +225,52 @@ export default {
       cancelReason: '',
       cancelOrderId: null,
       cancelOrderNo: '',        // 取消订单时传 order_no（与文档约定一致）
-      cancelOrderIndex: -1
+      cancelOrderIndex: -1,
+      showForceLoginSheet: false,
     };
   },
   
   onLoad() {
     this.refreshOrderListStoreLabel();
     this.loadShopNameMap();
-    // 页面加载时获取订单数据
-    this.loadOrders();
+    if (this.checkExplicitLogin()) {
+      this.loadOrders();
+    } else {
+      this.orders = [];
+      this.filteredOrders = [];
+      this.hasMore = false;
+    }
   },
   async onShow() {
-    if (typeof app.guardToQueueIfReview === "function") {
-      const redirected = await app.guardToQueueIfReview();
-      if (redirected) return;
-    }
     this.refreshOrderListStoreLabel();
+    if (this.checkExplicitLogin() && this.orders.length === 0) {
+      this.loadOrders(true);
+    } else if (!this.checkExplicitLogin()) {
+      this.orders = [];
+      this.filteredOrders = [];
+      this.hasMore = false;
+    }
   },
   
   methods: {
     staticUrl,
+    checkExplicitLogin() {
+      if (app && typeof app.isExplicitlyLoggedIn === 'function') {
+        return Boolean(app.isExplicitlyLoggedIn());
+      }
+      return Boolean(app && app.globalData && app.globalData.isLogin && app.globalData.openid);
+    },
+    runSubmitAuth(actionFn, options = {}) {
+      if (this.$refs.authSheet && typeof this.$refs.authSheet.runSubmitAuth === 'function') {
+        return this.$refs.authSheet.runSubmitAuth(actionFn, options);
+      }
+      if (typeof actionFn === 'function') actionFn();
+      return true;
+    },
+    onForceLoginSuccess() {
+      this.showForceLoginSheet = false;
+      this.loadOrders(true);
+    },
     refreshOrderListStoreLabel() {
       const s = getCurrentShopSnapshot();
       const n = (s && s.name && String(s.name).trim()) || "";
@@ -282,6 +307,46 @@ export default {
       }
       return this.orderListStoreLabel;
     },
+    getOrderModeTag(order) {
+      if (!order) return "打包";
+      if (order.dineInOrTakeOut === "堂食") {
+        const tn = order.tableNumber != null ? String(order.tableNumber).trim() : "";
+        return tn ? ("堂食 · " + tn + "桌") : "堂食";
+      }
+      if (order.dineInOrTakeOut === "外卖") return "外卖";
+      return "打包";
+    },
+    getGoodsThumbUrl(goods) {
+      if (!goods || !goods.image) return "";
+      const img = String(goods.image).trim();
+      if (!img) return "";
+      return dishImageUrlList(img);
+    },
+    getGoodsShortName(goods) {
+      const n = goods && goods.name ? String(goods.name).trim() : "菜品";
+      return n.length > 3 ? n.slice(0, 3) : n;
+    },
+    getOrderGoodsSummary(order) {
+      const list = (order && Array.isArray(order.orderDetails)) ? order.orderDetails : [];
+      if (!list.length) return "订单商品明细";
+      const parts = list.slice(0, 2).map((g) => (g.name || "菜品") + " x" + (g.quantity || 1));
+      return list.length > 2 ? (parts.join("、") + " 等") : parts.join("、");
+    },
+    getOrderItemTotalCount(order) {
+      const list = (order && Array.isArray(order.orderDetails)) ? order.orderDetails : [];
+      if (!list.length) return 0;
+      const sum = list.reduce((acc, g) => acc + (Number(g && g.quantity) || 1), 0);
+      return sum > 0 ? sum : list.length;
+    },
+    hasOrderActions(order) {
+      if (!order) return false;
+      return (
+        (this.isUnpaidOrder(order) && order.dineInOrTakeOut !== "堂食") ||
+        this.isProcessingOrder(order) ||
+        this.canShowCommentBtn(order) ||
+        this.isPaidCompletedOrder(order)
+      );
+    },
     // 加载订单数据 - 与文档约定一致：支持 page、pageSize、status
     async loadOrders(refresh = false) {
       if (this.loading) return;
@@ -298,8 +363,10 @@ export default {
 
       try {
         const openid = app.globalData.openid;
-        if (!openid) {
-          wx.showToast({ title: '请先登录', icon: 'none' });
+        if (!this.checkExplicitLogin() || !openid) {
+          this.orders = [];
+          this.filteredOrders = [];
+          this.hasMore = false;
           this.loading = false;
           return;
         }
@@ -315,6 +382,7 @@ export default {
           method: "post"
         });
 
+        this.provenOrdersOnly = res.code === 0 && res.coverage && res.coverage.state === 'PROVEN_ONLY';
         if (res.code === 0 && res.hasHistory) {
           const formattedOrders = (res.orders || []).map(order => this.formatOrderData(order));
           if (refresh) {
@@ -449,26 +517,42 @@ export default {
     },
 
     /** 确认取消订单（契约：POST /order/cancel 请求体 { order_no, openid }） */
-    async confirmCancelOrder() {
+    confirmCancelOrder() {
       const orderNo = this.cancelOrderNo && this.cancelOrderNo.trim();
       if (!orderNo) {
         wx.showToast({ title: '订单号无效', icon: 'none' });
         return;
       }
+      this.runSubmitAuth(
+        () => this._doConfirmCancelOrder(orderNo),
+        {
+          loginTitle: '请先登录后取消订单',
+          phoneTitle: '绑定手机号同步订单状态',
+          skipPhoneText: '暂不绑定，确认取消订单',
+        }
+      );
+    },
+    async _doConfirmCancelOrder(orderNo) {
       const openid = app.globalData.openid;
       if (!openid) {
-        wx.showToast({ title: '请先登录', icon: 'none' });
         return;
       }
 
       this.loading = true;
       try {
+        const targetOrder = (this.cancelOrderIndex !== -1 && this.cancelOrderIndex < this.filteredOrders.length)
+          ? this.filteredOrders[this.cancelOrderIndex]
+          : null;
+        const cancelData = {
+          order_no: orderNo,
+          openid
+        };
+        if (targetOrder && (targetOrder.shop_id || targetOrder.shopId)) {
+          cancelData.shop_id = targetOrder.shop_id || targetOrder.shopId;
+        }
         const res = await requestUtil({
           url: "/order/cancel",
-          data: {
-            order_no: orderNo,
-            openid
-          },
+          data: cancelData,
           method: "post"
         });
         
@@ -597,369 +681,409 @@ export default {
 </script>
 
 <style scoped>
-/* 基础样式 */
 .order-page {
-  background-color: #f5f5f5;
+  background-color: #f6f6f6;
   min-height: 100vh;
-  
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
 }
 
-
-
-.nav-title {
-  font-size: 36rpx;
-  font-weight: bold;
-  color: #333;
-}
-
-/* 筛选栏样式 */
+/* 顶部极简 4 Tab 筛选栏 */
 .filter-bar {
-  background-color: #fff;
-  padding: 20rpx 0;
-  top: 120rpx;
-  left: 0;
-  right: 0;
-  z-index: 998;
-  border-bottom: 1px solid #eee;
+  position: sticky;
+  top: 0;
+  z-index: 98;
+  background-color: #ffffff;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  padding: 4rpx 16rpx 0;
+  border-bottom: 1rpx solid #f0f0f0;
 }
 
-.filter-scroll {
-  width: 100%;
-  white-space: nowrap;
+.filter-tab {
+  position: relative;
+  text-align: center;
+  padding: 24rpx 0 22rpx;
+  font-size: 27rpx;
+  color: #777777;
+  font-weight: 500;
 }
 
-.filter-items {
-  display: inline-flex;
-  padding: 0 20rpx;
+.filter-tab.active {
+  color: #1a1a1a;
+  font-weight: 700;
 }
 
-.filter-item {
-  padding: 10rpx 30rpx;
-  margin: 0 10rpx;
-  font-size: 28rpx;
-  border-radius: 30rpx;
-  color: #666;
+.filter-tab.active::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 0;
+  width: 44rpx;
+  height: 6rpx;
+  border-radius: 999rpx;
+  background-color: #1a1a1a;
 }
 
-.filter-item.active {
-  background-color: #ec0606;
-  color: #fff;
-  font-weight: bold;
+.order-content {
+  flex: 1;
 }
-
-
 
 .order-scroll {
-  min-height: calc(100vh - 200rpx);
-  padding-bottom: 40rpx;
+  min-height: calc(100vh - 96rpx);
 }
 
-/* 订单列表 - 卡片式布局 */
 .order-list {
-  padding: 20rpx;
+  padding: 24rpx 28rpx 0;
   display: flex;
   flex-direction: column;
-  gap: 20rpx;
+  gap: 24rpx;
 }
 
-/* 订单卡片样式 */
+/* 极简白底圆角订单卡片 */
 .order-card {
-  background-color: #fff;
-  border-radius: 20rpx;
-  padding: 30rpx;
-  box-shadow: 0 2rpx 10rpx rgba(0, 0, 0, 0.05);
-  display: flex;
-  flex-direction: column;
-  gap: 20rpx;
-  /* 增加点击反馈效果 */
-  transition: transform 0.2s, box-shadow 0.2s;
+  background-color: #ffffff;
+  border-radius: 30rpx;
+  padding: 28rpx 30rpx;
+  box-shadow: 0 8rpx 32rpx rgba(0, 0, 0, 0.045);
+  box-sizing: border-box;
 }
 
-/* 点击卡片时的效果 */
-.order-card:active {
-  transform: scale(0.99);
-  box-shadow: 0 1rpx 5rpx rgba(0, 0, 0, 0.03);
-}
-
-/* 卡片头部 */
 .card-header {
   display: flex;
-  justify-content: space-between;
   align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+  padding-bottom: 22rpx;
+  border-bottom: 1rpx solid #f4f4f4;
+}
+
+.store-left {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+  min-width: 0;
+  flex: 1;
 }
 
 .store-name {
-  font-size: 32rpx;
-  font-weight: bold;
-  color: #333;
+  font-size: 29rpx;
+  font-weight: 700;
+  color: #1a1a1a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mode-tag {
+  font-size: 20rpx;
+  color: #595959;
+  background: #f3f3f3;
+  padding: 4rpx 12rpx;
+  border-radius: 8rpx;
+  flex-shrink: 0;
 }
 
 .order-status {
-  padding: 5rpx 15rpx;
-  border-radius: 20rpx;
-  font-size: 24rpx;
-  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 4rpx;
+  font-size: 25rpx;
+  font-weight: 600;
+  color: #595959;
+  flex-shrink: 0;
+}
+
+.order-status.pending,
+.order-status.processing {
+  color: #d9383a;
+}
+
+.order-status.completed {
+  color: #1a1a1a;
+}
+
+.order-status.cancelled {
+  color: #999999;
+}
+
+.status-chevron {
+  font-size: 28rpx;
+  opacity: 0.7;
 }
 
 /* 卡片主体 */
 .card-body {
+  padding: 24rpx 0;
   display: flex;
-  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
   gap: 20rpx;
 }
 
-.order-info-row {
-  display: flex;
-  justify-content: space-between;
-  color: #666;
-  font-size: 26rpx;
-}
-
-.info-item {
-  display: flex;
-  align-items: center;
-  gap: 10rpx;
-}
-
-.info-icon {
-  font-size: 28rpx;
-}
-
-.order-goods {
-  padding: 10rpx 0;
-  border-top: 1px dashed #eee;
-  border-bottom: 1px dashed #eee;
-  font-size: 26rpx;
-  color: #666;
+.goods-col {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 10rpx;
+  gap: 12rpx;
 }
 
-.goods-more {
-  color: #999;
-  font-size: 24rpx;
-}
-
-.order-amount {
+.goods-thumbs {
   display: flex;
   align-items: center;
-  justify-content: flex-end;
-  gap: 10rpx;
-  font-size: 28rpx;
-  color: #333;
+  gap: 12rpx;
 }
 
-.amount-tag {
+.thumb-box {
+  width: 96rpx;
+  height: 96rpx;
+  border-radius: 18rpx;
+  overflow: hidden;
+  background: #f5f5f5;
+  flex-shrink: 0;
+}
+
+.thumb-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.thumb-placeholder {
+  width: 100%;
+  height: 100%;
+  background: #f0f0f0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 6rpx;
+  box-sizing: border-box;
+}
+
+.thumb-ph-text {
+  font-size: 20rpx;
+  color: #666666;
+  font-weight: 600;
+  text-align: center;
+}
+
+.goods-summary {
+  font-size: 24rpx;
+  color: #595959;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.order-time {
   font-size: 22rpx;
-  color: #b8860b;
-  background: #fff8e6;
+  color: #999999;
+}
+
+.price-col {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6rpx;
+  flex-shrink: 0;
+}
+
+.amount-value {
+  font-size: 32rpx;
+  font-weight: 800;
+  color: #1a1a1a;
+}
+
+.item-count {
+  font-size: 22rpx;
+  color: #999999;
+}
+
+.fee-tag {
+  font-size: 19rpx;
+  color: #d9383a;
+  background: #fff2f2;
   padding: 2rpx 10rpx;
   border-radius: 6rpx;
 }
 
-.amount-value {
-  color: #f5222d;
-  font-weight: bold;
-}
-
-/* 卡片底部 */
+/* 卡片底部操作按钮 */
 .card-footer {
+  padding-top: 20rpx;
+  border-top: 1rpx solid #f4f4f4;
   display: flex;
-  justify-content: flex-start; /* 按钮左对齐，因为移除了右侧的查看详情按钮 */
-  align-items: center;
-  padding-top: 10rpx;
+  justify-content: flex-end;
 }
 
 .order-actions {
   display: flex;
-  gap: 15rpx;
+  align-items: center;
+  gap: 16rpx;
 }
 
 .action-btn {
-  padding: 8rpx 20rpx;
+  height: 60rpx;
+  line-height: 58rpx;
+  padding: 0 28rpx;
+  border-radius: 999rpx;
   font-size: 24rpx;
-  border-radius: 20rpx;
-  background-color: #f5f5f5;
-  color: #666;
-  border: none;
+  font-weight: 500;
+  color: #333333;
+  background: #ffffff;
+  border: 1rpx solid #dcdcdc;
+  box-sizing: border-box;
 }
 
 .action-btn.primary {
-  background-color: #f7d45f;
-  color: #333;
+  background: #1a1a1a;
+  border-color: #1a1a1a;
+  color: #ffffff;
+  font-weight: 600;
 }
 
 .action-btn-hover {
-  opacity: 0.85;
+  opacity: 0.8;
 }
 
-/* 状态样式 */
-.order-status.pending {
-  background-color: #fff7e6;
-  color: #faad14;
-}
-
-.order-status.processing {
-  background-color: #e6f7ff;
-  color: #1890ff;
-}
-
-.order-status.completed {
-  background-color: #f6ffed;
-  color: #52c41a;
-}
-
-.order-status.cancelled {
-  background-color: #fef0f0;
-  color: #f5222d;
-}
-
-/* 空状态样式 */
+/* 空状态 / 加载 / 底栏 */
 .empty-state {
+  padding: 160rpx 40rpx;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
-  padding: 100rpx 0;
+  gap: 24rpx;
 }
 
 .empty-img {
-  width: 200rpx;
-  height: 200rpx;
-  margin-bottom: 40rpx;
+  width: 240rpx;
+  opacity: 0.85;
 }
 
 .empty-text {
-  font-size: 32rpx;
-  color: #666;
-  margin-bottom: 40rpx;
+  font-size: 26rpx;
+  color: #999999;
 }
 
-.empty-btn {
-  background-color: #f7d45f;
-  color: #333;
-  font-size: 28rpx;
-  padding: 20rpx 60rpx;
-  border-radius: 50rpx;
-}
-
-/* 加载更多样式 */
 .loading-more {
+  padding: 36rpx 0;
   display: flex;
-  flex-direction: column;
   align-items: center;
-  padding: 40rpx 0;
+  justify-content: center;
+  gap: 14rpx;
 }
 
 .loading-spinner {
-  width: 40rpx;
-  height: 40rpx;
-  border: 4rpx solid #eee;
-  border-top-color: #f7d45f;
+  width: 32rpx;
+  height: 32rpx;
+  border: 4rpx solid #e5e5e5;
+  border-top-color: #1a1a1a;
   border-radius: 50%;
-  animation: spin 1s linear infinite;
-  margin-bottom: 15rpx;
+  animation: spin 0.8s linear infinite;
 }
 
-.loading-text {
-  font-size: 26rpx;
-  color: #999;
+@keyframes spin {
+  0% { transform: rotate(0deg); }
+  100% { transform: rotate(360deg); }
 }
 
-/* 没有更多数据 */
+.loading-text,
 .no-more {
   text-align: center;
-  padding: 30rpx 0;
-  font-size: 26rpx;
-  color: #999;
+  padding: 32rpx 0;
+  font-size: 24rpx;
+  color: #999999;
 }
 
-/* 底部留白 */
 .bottom-space {
-  height: 40rpx;
+  height: 60rpx;
 }
 
-/* 动画 */
-@keyframes spin {
-  to { transform: rotate(360deg); }
-}
-
-/* 取消订单确认弹窗 */
+/* 取消订单确认弹窗（极简黑白圆角） */
 .confirm-modal {
   position: fixed;
   top: 0;
   left: 0;
   right: 0;
   bottom: 0;
-  z-index: 1000;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
+
 .confirm-mask {
   position: absolute;
   top: 0;
   left: 0;
   right: 0;
   bottom: 0;
-  background: rgba(0, 0, 0, 0.5);
+  background: rgba(0, 0, 0, 0.56);
 }
+
 .confirm-content {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
-  width: 85%;
-  max-width: 600rpx;
-  background: #fff;
-  border-radius: 20rpx;
-  padding: 40rpx 30rpx;
+  position: relative;
+  width: 82%;
+  max-width: 620rpx;
+  background: #ffffff;
+  border-radius: 32rpx;
+  padding: 40rpx 36rpx 34rpx;
   box-sizing: border-box;
 }
+
 .confirm-title {
+  text-align: center;
   font-size: 34rpx;
-  font-weight: bold;
-  text-align: center;
-  margin-bottom: 20rpx;
-  color: #333;
+  font-weight: 700;
+  color: #1a1a1a;
+  margin-bottom: 14rpx;
 }
+
 .confirm-message {
-  font-size: 28rpx;
-  color: #666;
   text-align: center;
+  font-size: 26rpx;
+  color: #666666;
   margin-bottom: 24rpx;
 }
+
+.confirm-input {
+  background: #f6f6f6;
+  border-radius: 18rpx;
+  padding: 18rpx 20rpx;
+  margin-bottom: 30rpx;
+}
+
 .confirm-input textarea {
   width: 100%;
-  min-height: 120rpx;
-  padding: 16rpx;
-  box-sizing: border-box;
-  border: 1rpx solid #eee;
-  border-radius: 12rpx;
+  height: 120rpx;
   font-size: 26rpx;
+  color: #1a1a1a;
 }
+
 .confirm-buttons {
   display: flex;
-  justify-content: space-between;
-  gap: 24rpx;
-  margin-top: 32rpx;
+  gap: 18rpx;
 }
+
 .confirm-btn {
   flex: 1;
-  height: 80rpx;
-  line-height: 80rpx;
+  height: 82rpx;
+  line-height: 82rpx;
   text-align: center;
-  font-size: 30rpx;
-  border-radius: 12rpx;
+  border-radius: 999rpx;
+  font-size: 27rpx;
+  font-weight: 600;
 }
+
 .confirm-btn.cancel {
-  background: #f5f5f5;
-  color: #666;
+  background: #f2f2f2;
+  color: #595959;
 }
+
 .confirm-btn.confirm {
-  background: #ec0606;
-  color: #fff;
-}
-.confirm-btn.confirm:active {
-  opacity: 0.9;
+  background: #1a1a1a;
+  color: #ffffff;
 }
 </style>
-    

@@ -1,9 +1,9 @@
 import 'dart:convert';
 
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/core/shop_summary.dart';
-import 'package:admin_panel_flutter/src/features/auth/data/auth_repository.dart';
-import 'package:admin_panel_flutter/src/features/auth/domain/auth_models.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/core/shop_summary.dart';
+import 'package:pos_app/src/features/auth/data/auth_repository.dart';
+import 'package:pos_app/src/features/auth/domain/auth_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_http_transport.dart';

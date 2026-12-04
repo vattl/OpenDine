@@ -1,0 +1,34 @@
+{
+  "actionId": "prep.forecast.read",
+  "version": 1,
+  "description": "查询当前单一门店的智能备货预测、菜品预计销量、BOM原料消耗缺口与今日采购预算参考（严禁跨店）",
+  "risk": "READ",
+  "permission": "inventory:view",
+  "entitlement": "ai.chat.use",
+  "roles": [
+    "OWNER",
+    "MANAGER",
+    "STAFF"
+  ],
+  "preconditions": [
+    "POS_MAPPED_STORE"
+  ],
+  "executorKey": "merchantReadQueryService",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "forecastDays": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 7
+      },
+      "historyDays": {
+        "type": "integer",
+        "minimum": 7,
+        "maximum": 90
+      }
+    },
+    "required": []
+  }
+}

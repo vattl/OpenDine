@@ -1,0 +1,35 @@
+{
+  "actionId": "report.overview.read",
+  "version": 1,
+  "description": "查询当前门店指定日期区间的营业概览、销售额、订单数、折扣、退款与渠道实收汇总",
+  "risk": "READ",
+  "permission": "report:view",
+  "entitlement": "ai.chat.use",
+  "roles": [
+    "OWNER",
+    "MANAGER"
+  ],
+  "preconditions": [
+    "POS_MAPPED_STORE"
+  ],
+  "executorKey": "merchantReadQueryService",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "fromDate": {
+        "type": "string",
+        "format": "date",
+        "minLength": 10,
+        "maxLength": 10
+      },
+      "toDate": {
+        "type": "string",
+        "format": "date",
+        "minLength": 10,
+        "maxLength": 10
+      }
+    },
+    "required": []
+  }
+}

@@ -230,6 +230,23 @@ class _VersionUpgradeContentState extends State<_VersionUpgradeContent> {
     return Row(
       mainAxisAlignment: MainAxisAlignment.end,
       children: [
+        if (widget.info.downloadUrl != null && widget.info.downloadUrl!.isNotEmpty) ...[
+          TextButton.icon(
+            key: const Key('version-upgrade-copy-url-button'),
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: widget.info.downloadUrl!));
+              ScaffoldMessenger.of(context).showSnackBar(
+                const SnackBar(
+                  content: Text('已复制安装包下载直链，可在浏览器中直接打开下载'),
+                  behavior: SnackBarBehavior.floating,
+                ),
+              );
+            },
+            icon: const Icon(Icons.link_rounded, size: 16),
+            label: const Text('复制直链', style: TextStyle(fontSize: 13)),
+          ),
+          const Spacer(),
+        ],
         if (!_isForce) ...[
           OutlinedButton(
             key: const Key('version-upgrade-postpone-button'),
@@ -446,6 +463,43 @@ class _VersionUpgradeContentState extends State<_VersionUpgradeContent> {
             ],
           ),
         ),
+        if (widget.info.downloadUrl != null && widget.info.downloadUrl!.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: const Color(0xfff1f5f9),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: const Color(0xffcbd5e1)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.link_rounded, size: 16, color: Color(0xff475569)),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    widget.info.downloadUrl!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12, color: Color(0xff334155)),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: widget.info.downloadUrl!));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('已复制安装包下载直链，可在浏览器中直接打开下载'),
+                        behavior: SnackBarBehavior.floating,
+                      ),
+                    );
+                  },
+                  child: const Text('复制直链', style: TextStyle(fontSize: 12)),
+                ),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 16),
         Row(
           mainAxisAlignment: MainAxisAlignment.end,

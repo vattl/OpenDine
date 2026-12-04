@@ -19,10 +19,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import com.lanf.payment.service.PaymentMerchantConfigService;
+import org.springframework.beans.factory.annotation.Autowired;
 
 @Service
 public class PaymentLedgerServiceImpl extends ServiceImpl<PaymentLedgerMapper, PaymentLedger>
         implements PaymentLedgerService {
+
+    @Autowired(required = false)
+    private PaymentMerchantConfigService paymentMerchantConfigService;
+
 
     @Override
     @Transactional(rollbackFor = Exception.class)
@@ -114,6 +120,8 @@ public class PaymentLedgerServiceImpl extends ServiceImpl<PaymentLedgerMapper, P
                     .operator_id(operatorId)
                     .entry_type(PaymentLedger.ENTRY_TYPE_PAYMENT)
                     .channel(channel)
+                    .merchant_key(resolveOrderMerchantKey(order, channel))
+                    .mch_id(resolveOrderMchId(order, resolveOrderMerchantKey(order, channel)))
                     .amount_fen(amountFen)
                     .status(PaymentLedger.STATUS_SUCCEEDED)
                     .source(PaymentLedger.SOURCE_NATIVE)
@@ -221,6 +229,8 @@ public class PaymentLedgerServiceImpl extends ServiceImpl<PaymentLedgerMapper, P
                 continue;
             }
 
+            CashRefundContext cashContext=PaymentLedger.CHANNEL_CASH.equals(original.getChannel())
+                    ? lockCashRefundContext(order.getShop_id(),bDay) : null;
             String revLedgerNo = "REV_" + order.getShop_id() + "_" + order.getOrder_no() + "_" + original.getChannel() + "_" + System.currentTimeMillis() + "_" + (seq++);
             PaymentLedger rev = PaymentLedger.builder()
                     .ledger_no(revLedgerNo)
@@ -228,9 +238,9 @@ public class PaymentLedgerServiceImpl extends ServiceImpl<PaymentLedgerMapper, P
                     .shop_id(order.getShop_id())
                     .order_id(order.getId() != null ? order.getId().longValue() : null)
                     .order_no(order.getOrder_no())
-                    .terminal_id(original.getTerminal_id())
-                    .drawer_session_id(original.getDrawer_session_id())
-                    .employee_shift_id(original.getEmployee_shift_id())
+                    .terminal_id(cashContext!=null?cashContext.terminalId:original.getTerminal_id())
+                    .drawer_session_id(cashContext!=null?cashContext.drawerId:original.getDrawer_session_id())
+                    .employee_shift_id(cashContext!=null?cashContext.shiftId:original.getEmployee_shift_id())
                     .operator_id(operatorId)
                     .entry_type(PaymentLedger.ENTRY_TYPE_REVERSAL)
                     .channel(original.getChannel())
@@ -241,7 +251,7 @@ public class PaymentLedgerServiceImpl extends ServiceImpl<PaymentLedgerMapper, P
                     .provider_transaction_id(original.getProvider_transaction_id())
                     .original_ledger_id(original.getId())
                     .occurred_at(occurredAt)
-                    .business_day(bDay)
+                    .business_day(cashContext!=null?cashContext.businessDay:bDay)
                     .created_at(new Date())
                     .build();
 
@@ -275,6 +285,19 @@ public class PaymentLedgerServiceImpl extends ServiceImpl<PaymentLedgerMapper, P
         String reqId = StringUtils.hasText(requestId) ? requestId.trim() : "REF_" + UUID.randomUUID().toString().replace("-", "");
         String bDay = StringUtils.hasText(businessDay) ? businessDay.trim() : java.time.LocalDate.now().toString();
 
+        // Provider refund metadata follows the immutable successful payment, never current order routing.
+        PaymentLedger providerOriginal=null;
+        if(PaymentLedger.CHANNEL_WECHAT.equals(channel)) {
+            providerOriginal=originalLedgerId!=null?getById(originalLedgerId):null;
+            if(providerOriginal==null||!PaymentLedger.ENTRY_TYPE_PAYMENT.equals(providerOriginal.getEntry_type())
+                    ||!PaymentLedger.STATUS_SUCCEEDED.equals(providerOriginal.getStatus())||!PaymentLedger.CHANNEL_WECHAT.equals(providerOriginal.getChannel())
+                    ||!PaymentLedger.SOURCE_NATIVE.equals(providerOriginal.getSource())||!PaymentLedger.TRUST_HIGH.equals(providerOriginal.getTrust_level())
+                    ||!Objects.equals(order.getShop_id(),providerOriginal.getShop_id())||!Objects.equals(order.getOrder_no(),providerOriginal.getOrder_no())
+                    ||!Objects.equals(order.getId().longValue(),providerOriginal.getOrder_id())||!StringUtils.hasText(providerOriginal.getMch_id())
+                    ||!StringUtils.hasText(providerOriginal.getProvider_transaction_id())||providerOriginal.getAmount_fen()==null||providerOriginal.getAmount_fen()<refundFen)
+                throw new IllegalStateException("微信退款原支付流水及商户凭证缺失或冲突");
+        }
+
         // 幂等防重
         PaymentLedger existing = getOne(new QueryWrapper<PaymentLedger>()
                 .eq("shop_id", order.getShop_id())
@@ -284,9 +307,14 @@ public class PaymentLedgerServiceImpl extends ServiceImpl<PaymentLedgerMapper, P
                 .last("LIMIT 1"));
         if (existing != null) {
             validateExistingRefund(order, channel, refundFen, originalLedgerId, providerRefundId, existing);
+            if(providerOriginal!=null&&(!Objects.equals(providerOriginal.getMch_id(),existing.getMch_id())
+                    ||!Objects.equals(providerOriginal.getMerchant_key(),existing.getMerchant_key())))
+                throw new IllegalStateException("既有微信退款流水商户与原支付凭证冲突，须核实");
             return existing;
         }
 
+        CashRefundContext cashContext=PaymentLedger.CHANNEL_CASH.equals(channel)
+                ? lockCashRefundContext(order.getShop_id(),bDay) : null;
         String refLedgerNo = "REF_" + order.getShop_id() + "_" + order.getOrder_no() + "_" + channel + "_" + System.currentTimeMillis();
         PaymentLedger refundLedger = PaymentLedger.builder()
                 .ledger_no(refLedgerNo)
@@ -294,12 +322,14 @@ public class PaymentLedgerServiceImpl extends ServiceImpl<PaymentLedgerMapper, P
                 .shop_id(order.getShop_id())
                 .order_id(order.getId() != null ? order.getId().longValue() : null)
                 .order_no(order.getOrder_no())
-                .terminal_id(null)
-                .drawer_session_id(null)
-                .employee_shift_id(null)
+                .terminal_id(cashContext!=null?cashContext.terminalId:null)
+                .drawer_session_id(cashContext!=null?cashContext.drawerId:null)
+                .employee_shift_id(cashContext!=null?cashContext.shiftId:null)
                 .operator_id(operatorId)
                 .entry_type(PaymentLedger.ENTRY_TYPE_REFUND)
                 .channel(channel)
+                .merchant_key(providerOriginal!=null?providerOriginal.getMerchant_key():resolveOrderMerchantKey(order,channel))
+                .mch_id(providerOriginal!=null?providerOriginal.getMch_id():resolveOrderMchId(order,resolveOrderMerchantKey(order,channel)))
                 .amount_fen(-Math.abs(refundFen))
                 .status(PaymentLedger.STATUS_SUCCEEDED)
                 .source(PaymentLedger.SOURCE_NATIVE)
@@ -307,7 +337,7 @@ public class PaymentLedgerServiceImpl extends ServiceImpl<PaymentLedgerMapper, P
                 .provider_transaction_id(providerRefundId)
                 .original_ledger_id(originalLedgerId)
                 .occurred_at(new Date())
-                .business_day(bDay)
+                .business_day(cashContext!=null?cashContext.businessDay:bDay)
                 .created_at(new Date())
                 .build();
 
@@ -315,6 +345,27 @@ public class PaymentLedgerServiceImpl extends ServiceImpl<PaymentLedgerMapper, P
             throw new IllegalStateException("权威退款流水写入失败");
         }
         return refundLedger;
+    }
+
+    /** Current server-owned default drawer protocol; no latest-shop or original-shift inference. */
+    private CashRefundContext lockCashRefundContext(Integer shopId,String trustedBusinessDay) {
+        List<Map<String,Object>> rows=baseMapper.lockDefaultCashRefundContext(shopId);
+        if(rows==null||rows.size()!=1)throw new com.lanf.common.ApiException(409,"CASH_REFUND_DRAWER_UNAVAILABLE","现金退款默认钱箱/当前班次不存在或不唯一，须核实");
+        Map<String,Object> row=rows.get(0);
+        Object drawer=row.get("drawer_id"),shift=row.get("shift_id");
+        String terminal=(String)row.get("terminal_id"),day=(String)row.get("business_day");
+        if(!(drawer instanceof Number)||((Number)drawer).longValue()<=0||!"POS-01".equals(terminal)
+                ||!StringUtils.hasText(day)||(shift!=null&&(!(shift instanceof Number)||((Number)shift).longValue()<=0)))
+            throw new com.lanf.common.ApiException(409,"CASH_REFUND_DRAWER_UNAVAILABLE","现金退款钱箱归属信息不完整，须核实");
+        try{java.time.LocalDate.parse(day);}catch(java.time.format.DateTimeParseException invalid){throw new com.lanf.common.ApiException(409,"CASH_REFUND_DRAWER_UNAVAILABLE","现金退款钱箱营业日无效，须核实");}
+        if(!Objects.equals(day,trustedBusinessDay))
+            throw new com.lanf.common.ApiException(409,"CASH_REFUND_BUSINESS_DAY_REQUIRES_REVIEW","当前退款营业日与活动钱箱营业日不一致，请核实交班后重试；尚未执行资金动作");
+        return new CashRefundContext(((Number)drawer).longValue(),shift==null?null:((Number)shift).longValue(),terminal,trustedBusinessDay);
+    }
+
+    private static final class CashRefundContext {
+        final Long drawerId,shiftId;final String terminalId,businessDay;
+        CashRefundContext(Long drawerId,Long shiftId,String terminalId,String businessDay){this.drawerId=drawerId;this.shiftId=shiftId;this.terminalId=terminalId;this.businessDay=businessDay;}
     }
 
     private static List<PaymentLedger> activePayments(List<PaymentLedger> lifecycle) {
@@ -333,17 +384,18 @@ public class PaymentLedgerServiceImpl extends ServiceImpl<PaymentLedgerMapper, P
 
     private static int remainingReversibleFen(PaymentLedger payment, List<PaymentLedger> lifecycle) {
         int paidFen = payment.getAmount_fen() != null ? Math.max(0, payment.getAmount_fen()) : 0;
-        long reversedFen = 0L;
+        long alreadyReturnedFen = 0L;
         if (payment.getId() != null && lifecycle != null) {
             for (PaymentLedger ledger : lifecycle) {
-                if (PaymentLedger.ENTRY_TYPE_REVERSAL.equals(ledger.getEntry_type())
+                if ((PaymentLedger.ENTRY_TYPE_REVERSAL.equals(ledger.getEntry_type())
+                        || PaymentLedger.ENTRY_TYPE_REFUND.equals(ledger.getEntry_type()))
                         && PaymentLedger.STATUS_SUCCEEDED.equals(ledger.getStatus())
                         && Objects.equals(payment.getId(), ledger.getOriginal_ledger_id())) {
-                    reversedFen += Math.abs((long) (ledger.getAmount_fen() != null ? ledger.getAmount_fen() : 0));
+                    alreadyReturnedFen += Math.abs((long) (ledger.getAmount_fen() != null ? ledger.getAmount_fen() : 0));
                 }
             }
         }
-        return (int) Math.max(0L, paidFen - reversedFen);
+        return (int) Math.max(0L, paidFen - alreadyReturnedFen);
     }
 
     private static void validateExistingRefund(
@@ -380,5 +432,31 @@ public class PaymentLedgerServiceImpl extends ServiceImpl<PaymentLedgerMapper, P
                 .eq("shop_id", shopId)
                 .eq("business_day", businessDay.trim())
                 .orderByAsc("id"));
+    }
+
+    private String resolveOrderMerchantKey(Order order, String channel) {
+        if (!PaymentLedger.CHANNEL_WECHAT.equals(channel)) {
+            return null;
+        }
+        if (order != null && StringUtils.hasText(order.getMerchant_key())) {
+            return order.getMerchant_key().trim();
+        }
+        if (order != null && ("2".equals(order.getMerchantId()) || "small_amount".equals(order.getMerchantId()))) {
+            return "small_amount";
+        }
+        return "default";
+    }
+
+    private String resolveOrderMchId(Order order, String merchantKey) {
+        if (order == null || !StringUtils.hasText(merchantKey)) return null;
+        if (paymentMerchantConfigService != null && order.getShop_id() != null) {
+            try {
+                com.lanf.payment.config.ResolvedWechatMerchant wm = paymentMerchantConfigService.resolveWechat(order.getShop_id(), merchantKey);
+                if (wm != null && StringUtils.hasText(wm.mchId)) {
+                    return wm.mchId;
+                }
+            } catch (Exception ignored) {}
+        }
+        return null;
     }
 }

@@ -3,6 +3,8 @@ import 'dart:collection';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show kReleaseMode;
+
 import 'api_debug_log.dart';
 import 'api_contract.dart';
 import 'crash_log.dart';
@@ -364,14 +366,16 @@ class AdminApiClient {
   Future<Object?> request(
     AdminEndpoint endpoint, {
     Object? body = const <String, Object?>{},
+    List<int>? bodyBytes,
     Map<String, Object?> query = const {},
     Map<String, String> headers = const {},
+    bool redactDebugPayload = false,
   }) async {
     final startedAt = DateTime.now();
     final stopwatch = Stopwatch()..start();
     final requestId = debugLog.nextRequestId();
     final uri = _uri(endpoint.path, compactBody(query));
-    final payload = endpoint.method == 'GET'
+    final payload = endpoint.method == 'GET' || bodyBytes != null
         ? null
         : (body is List
             ? jsonEncode(body)
@@ -384,12 +388,12 @@ class AdminApiClient {
                         : const <String, Object?>{}),
               )));
     _ensureBodyWithinBudget(
-      payload == null ? 0 : utf8.encode(payload).length,
+      bodyBytes?.length ?? (payload == null ? 0 : utf8.encode(payload).length),
       maxRequestBodyBytes,
       '请求正文',
     );
     final requestHeaders = {
-      ..._headers(endpoint, hasBody: payload != null),
+      ..._headers(endpoint, hasBody: payload != null || bodyBytes != null),
       ...headers,
     };
     HttpResponseData? response;
@@ -403,6 +407,7 @@ class AdminApiClient {
         uri: uri,
         headers: requestHeaders,
         body: payload,
+        bodyBytes: bodyBytes,
       );
       if (response.statusCode < 200 || response.statusCode >= 300) {
         throw _httpError(response, endpointPath: endpoint.path);
@@ -439,26 +444,34 @@ class AdminApiClient {
       rethrow;
     } finally {
       stopwatch.stop();
-      debugLog.add(
-        ApiDebugLogEntry(
-          id: requestId,
-          startedAt: startedAt,
-          method: endpoint.method,
-          uri: ApiDebugLogStore.sanitizeUri(uri),
-          requestHeaders: ApiDebugLogStore.sanitizeHeaders(requestHeaders),
-          requestBody: ApiDebugLogStore.sanitizeBody(payload),
-          statusCode: response?.statusCode,
-          responseBody: ApiDebugLogStore.sanitizeBody(response?.body),
-          duration: stopwatch.elapsed,
-          succeeded: failure == null,
-          error: ApiDebugLogStore.sanitizeBody(failure?.toString()),
-        ),
-      );
+      if (!kReleaseMode) {
+        debugLog.add(
+          ApiDebugLogEntry(
+            id: requestId,
+            startedAt: startedAt,
+            method: endpoint.method,
+            uri: ApiDebugLogStore.sanitizeUri(uri),
+            requestHeaders: ApiDebugLogStore.sanitizeHeaders(requestHeaders),
+            requestBody: redactDebugPayload
+                ? ApiDebugLogStore.redacted
+                : ApiDebugLogStore.sanitizeBody(payload),
+            statusCode: response?.statusCode,
+            responseBody: redactDebugPayload
+                ? ApiDebugLogStore.redacted
+                : ApiDebugLogStore.sanitizeBody(response?.body),
+            duration: stopwatch.elapsed,
+            succeeded: failure == null,
+            error: failure != null && redactDebugPayload
+                ? ApiDebugLogStore.redacted
+                : ApiDebugLogStore.sanitizeBody(failure?.toString()),
+          ),
+        );
+      }
     }
   }
 
   /// 会话生命周期钩子：根据服务端语义错误码通知调用方刷新权限或退出登录。
-  /// 登录接口与权限刷新接口（/admin/me/*）自身的错误不属于会话终止，跳过避免死循环；
+  /// 登录接口与权限刷新接口自身错误不属于会话终止，跳过避免死循环；
   /// 店长现场授权接口（/cashier/access/authorize）的 401/423 是授权人凭证或锁定错误，
   /// 由授权弹窗展示，不判定当前收银会话终止。
   void _notifyAccessState(Object? exception, AdminEndpoint endpoint) {
@@ -467,7 +480,7 @@ class AdminApiClient {
     final path = endpoint.path;
     if (path == '/adminLogin' ||
         path == '/admin/me/permissions' ||
-        path.startsWith('/admin/me/') ||
+        path == '/admin/me/shops' ||
         path.startsWith('/cashier/access/') ||
         path.startsWith('/admin/access/qr/')) {
       return;
@@ -477,7 +490,8 @@ class AdminApiClient {
     } else if (exception.isAccountDisabled ||
         exception.isAccountLocked ||
         exception.isSessionRevoked ||
-        exception.statusCode == 401) {
+        exception.statusCode == 401 ||
+        (exception.code == 401 && exception.message.contains('登录'))) {
       onSessionTerminated?.call();
     }
   }
@@ -538,25 +552,27 @@ class AdminApiClient {
       rethrow;
     } finally {
       stopwatch.stop();
-      debugLog.add(
-        ApiDebugLogEntry(
-          id: requestId,
-          startedAt: startedAt,
-          method: endpoint.method,
-          uri: ApiDebugLogStore.sanitizeUri(uri),
-          requestHeaders: ApiDebugLogStore.sanitizeHeaders(requestHeaders),
-          requestBody: ApiDebugLogStore.sanitizeBody(payload),
-          statusCode: response?.statusCode,
-          responseBody: ApiDebugLogStore.sanitizeBody(response?.body),
-          duration: stopwatch.elapsed,
-          succeeded:
-              failure == null &&
-              response != null &&
-              response.statusCode >= 200 &&
-              response.statusCode < 300,
-          error: ApiDebugLogStore.sanitizeBody(failure?.toString()),
-        ),
-      );
+      if (!kReleaseMode) {
+        debugLog.add(
+          ApiDebugLogEntry(
+            id: requestId,
+            startedAt: startedAt,
+            method: endpoint.method,
+            uri: ApiDebugLogStore.sanitizeUri(uri),
+            requestHeaders: ApiDebugLogStore.sanitizeHeaders(requestHeaders),
+            requestBody: ApiDebugLogStore.sanitizeBody(payload),
+            statusCode: response?.statusCode,
+            responseBody: ApiDebugLogStore.sanitizeBody(response?.body),
+            duration: stopwatch.elapsed,
+            succeeded:
+                failure == null &&
+                response != null &&
+                response.statusCode >= 200 &&
+                response.statusCode < 300,
+            error: ApiDebugLogStore.sanitizeBody(failure?.toString()),
+          ),
+        );
+      }
     }
   }
 
@@ -607,24 +623,27 @@ class AdminApiClient {
       throw exception;
     } catch (exception) {
       failure = exception;
+      _notifyAccessState(exception, endpoint);
       rethrow;
     } finally {
       stopwatch.stop();
-      debugLog.add(
-        ApiDebugLogEntry(
-          id: requestId,
-          startedAt: startedAt,
-          method: endpoint.method,
-          uri: ApiDebugLogStore.sanitizeUri(uri),
-          requestHeaders: ApiDebugLogStore.sanitizeHeaders(requestHeaders),
-          requestBody: '<multipart ${bodyBytes.length} bytes>',
-          statusCode: response?.statusCode,
-          responseBody: ApiDebugLogStore.sanitizeBody(response?.body),
-          duration: stopwatch.elapsed,
-          succeeded: failure == null,
-          error: ApiDebugLogStore.sanitizeBody(failure?.toString()),
-        ),
-      );
+      if (!kReleaseMode) {
+        debugLog.add(
+          ApiDebugLogEntry(
+            id: requestId,
+            startedAt: startedAt,
+            method: endpoint.method,
+            uri: ApiDebugLogStore.sanitizeUri(uri),
+            requestHeaders: ApiDebugLogStore.sanitizeHeaders(requestHeaders),
+            requestBody: '<multipart ${bodyBytes.length} bytes>',
+            statusCode: response?.statusCode,
+            responseBody: ApiDebugLogStore.sanitizeBody(response?.body),
+            duration: stopwatch.elapsed,
+            succeeded: failure == null,
+            error: ApiDebugLogStore.sanitizeBody(failure?.toString()),
+          ),
+        );
+      }
     }
   }
 

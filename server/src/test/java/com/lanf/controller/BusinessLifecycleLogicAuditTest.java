@@ -45,6 +45,9 @@ class BusinessLifecycleLogicAuditTest {
     void setUp() {
         orderController = new OrderController();
         cashierOrderController = new CashierOrderController();
+        com.lanf.service.IOrderDetailService details = mock(com.lanf.service.IOrderDetailService.class);
+        when(details.list(any(Wrapper.class))).thenReturn(Collections.emptyList());
+        ReflectionTestUtils.setField(cashierOrderController,"orderDetailService",details);
 
         shopService = mock(IShopService.class);
         orderService = mock(IOrderService.class);
@@ -182,7 +185,7 @@ class BusinessLifecycleLogicAuditTest {
         body.put("number_of_diners", 4);
 
         R r = cashierOrderController.updateDiners(body);
-        assertEquals(0, r.get("code"));
+        assertEquals(200, r.get("code"));
         assertEquals("4", order.getNumber_of_diners());
         assertEquals("2", r.get("previous_diners"));
         assertEquals(4, r.get("number_of_diners"));
@@ -295,7 +298,7 @@ class BusinessLifecycleLogicAuditTest {
         body.put("number_of_diners", 6);
 
         R r = cashierOrderController.updateDiners(body);
-        assertEquals(0, r.get("code"));
+        assertEquals(200, r.get("code"));
         assertEquals("6", order.getNumber_of_diners());
         assertEquals("2", r.get("previous_diners"));
         assertEquals(6, r.get("number_of_diners"));

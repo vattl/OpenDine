@@ -146,6 +146,7 @@ class _WechatMicropayCheckoutDialogState
   }
 
   Future<void> _submitPayment() async {
+    if (_submitting || _isUserPaying || _paymentSuccess) return;
     final rawCode = _authCodeController.text.trim();
     if (rawCode.isEmpty) {
       setState(() {
@@ -625,10 +626,17 @@ class _WechatMicropayCheckoutDialogState
                     borderSide: BorderSide(color: context.cashier.selected, width: 2),
                   ),
                 ),
-                onSubmitted: (_) => _submitPayment(),
+                onSubmitted: (_) {
+                  if (!_submitting && !_isUserPaying && !_paymentSuccess) {
+                    _submitPayment();
+                  }
+                },
                 onChanged: (val) {
                   // 扫码枪快速键入达到 18 位数字时自动触发提交
-                  if (val.trim().length == 18) {
+                  if (!_submitting &&
+                      !_isUserPaying &&
+                      !_paymentSuccess &&
+                      val.trim().length == 18) {
                     _submitPayment();
                   }
                 },

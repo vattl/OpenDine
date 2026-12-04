@@ -384,7 +384,7 @@ public class PayOfflineCollectController {
 
     private static String resolveCollectPayload(
             Shop shop, String channel, String merchantId) {
-        if ("wechat".equals(channel) && "2".equals(merchantId)) {
+        if ("wechat".equals(channel) && ("2".equals(merchantId) || "small_amount".equals(merchantId))) {
             return MERCHANT_TWO_WECHAT_PAYLOAD;
         }
         return "alipay".equals(channel)

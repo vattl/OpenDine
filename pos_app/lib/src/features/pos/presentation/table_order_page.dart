@@ -6,9 +6,12 @@ import 'package:flutter/material.dart';
 
 import '../../auth/data/access_approval_repository.dart';
 import '../../auth/domain/access_approval_models.dart';
+import '../../cashier_bills/domain/bill_void_models.dart';
+import '../../cashier_bills/presentation/full_order_void_dialog.dart';
 import '../../cashier_member/data/cashier_member_repository.dart';
 import '../../cashier_member/presentation/member_consumption_dialog.dart';
 import '../../cashier_shell/presentation/cashier_approval_dialog.dart';
+import '../../cashier_shell/presentation/cashier_feedback.dart';
 import '../../cashier_shell/presentation/cashier_tokens.dart';
 import '../../../core/crash_log.dart';
 import '../../tables/domain/dining_table.dart';
@@ -22,6 +25,7 @@ import 'order_discount_dialog.dart';
 import 'pos_hang_order_dialog.dart';
 import 'pos_notice_dialog.dart';
 import 'pos_update_diners_dialog.dart';
+import 'pos_bind_member_dialog.dart';
 import 'pos_ordering_view.dart';
 import 'pos_raw_print_result_dialog.dart';
 import 'refund_dish_dialog.dart';
@@ -107,7 +111,6 @@ class _TableOrderPageState extends State<TableOrderPage> {
   Set<String> pendingConfirmedChannels = const <String>{};
   bool pendingCombinedReady = false;
   bool orderAmountsFresh = true;
-  bool allowingPagePop = false;
   bool pagePopInProgress = false;
   bool _isDrawerOpen = true;
   String collectionSessionId = _newCollectionSessionId();
@@ -389,6 +392,32 @@ class _TableOrderPageState extends State<TableOrderPage> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _confirmAndOpenTable();
       });
+    }
+  }
+
+  Future<void> _bindMember([PosOrder? targetOrder]) async {
+    final repository = widget.memberRepository;
+    final order = targetOrder ?? workspace?.currentOrder;
+    if (order == null || order.id <= 0) {
+      await _showUnavailable("订单不存在，无法绑定会员");
+      return;
+    }
+    if (repository == null) {
+      await _showUnavailable("会员服务未就绪，暂无法绑定会员");
+      return;
+    }
+    final bound = await showPosBindMemberDialog(
+      context,
+      orderId: order.id,
+      orderNo: order.orderNo,
+      tableNumber: order.tableNumber.isNotEmpty
+          ? order.tableNumber
+          : (workspace?.table.number ?? widget.table.number),
+      repository: repository,
+      currentPhone: order.memberPhone,
+    );
+    if (bound == true && mounted) {
+      await _load(forceOrder: true);
     }
   }
 
@@ -757,12 +786,10 @@ class _TableOrderPageState extends State<TableOrderPage> {
           ),
         );
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('打包自提下单成功！订单号：${result.orderNo}'),
-          duration: const Duration(seconds: 2),
-          behavior: SnackBarBehavior.floating,
-        ),
+      CashierToast.success(
+        context,
+        '打包自提下单成功',
+        subtitle: '订单号：${result.orderNo}',
       );
     } catch (e) {
       if (mounted) {
@@ -855,12 +882,9 @@ class _TableOrderPageState extends State<TableOrderPage> {
           ),
         );
       });
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('已开台并成功下单至 ${selectedTable.number}号桌！'),
-          duration: const Duration(seconds: 2),
-          behavior: SnackBarBehavior.floating,
-        ),
+      CashierToast.success(
+        context,
+        '已开台并成功下单至 ${selectedTable.number}号桌',
       );
       await _load(forceOrder: true);
     } catch (e) {
@@ -1045,14 +1069,7 @@ class _TableOrderPageState extends State<TableOrderPage> {
       if (!mounted) return true;
       await onSuccess?.call();
       if (closeAfterSuccess) {
-        widget.onCompleted?.call();
-        if (widget.table.number.trim().isEmpty) {
-          _resetToInitialOrderingView();
-        } else if (Navigator.of(context).canPop()) {
-          Navigator.of(context).pop(true);
-        } else if (widget.onBack != null) {
-          widget.onBack!();
-        }
+        _completeCheckoutNavigation();
       } else if (reloadAfterSuccess) {
         // 强制重载云端订单：普通 _load 对空桌不请求订单详情，会把
         // 桌台明细顶回点餐页；forceOrder 拿不到订单时保留当前明细。
@@ -1161,13 +1178,7 @@ class _TableOrderPageState extends State<TableOrderPage> {
       await widget.repository.hangOrder(orderNo: orderNo, reason: reason);
       if (mounted) {
         widget.onCompleted?.call();
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('挂单成功，订单已移入挂单池'),
-            behavior: SnackBarBehavior.floating,
-            duration: Duration(seconds: 2),
-          ),
-        );
+        CashierToast.success(context, '挂单成功，订单已移入挂单池');
         if (Navigator.of(context).canPop()) {
           Navigator.of(context).pop(true);
         }
@@ -1266,6 +1277,134 @@ class _TableOrderPageState extends State<TableOrderPage> {
     _applyRefundLocally(line.id, result.quantity, orderNo: order.orderNo);
     if (!await _refreshWorkspaceSilently()) {
       await _showUnavailable('退菜已成功，但最新金额同步失败。重新获取金额前已暂停结账，请检查网络后重试。');
+    }
+  }
+
+  Future<void> _voidFullOrder([PosOrder? targetOrder]) async {
+    if (submitting) return;
+    final order = targetOrder ?? workspace?.currentOrder;
+    if (order == null || order.orderNo.trim().isEmpty) {
+      await _showUnavailable('订单号缺失，无法发起全单退单，请刷新桌台后重试。');
+      return;
+    }
+
+    setState(() => submitting = true);
+    BillVoidPreviewResult preview;
+    try {
+      preview = await widget.repository.previewVoidOrder(
+        orderNo: order.orderNo,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => submitting = false);
+      await showPosNotice(
+        context,
+        title: '全单退单预检失败',
+        message: error.toString().replaceFirst('Exception: ', ''),
+        tone: PosNoticeTone.error,
+      );
+      return;
+    }
+    if (!mounted) return;
+    setState(() => submitting = false);
+
+    if (!preview.canVoid && preview.blockers.isNotEmpty) {
+      await showPosNotice(
+        context,
+        title: '暂不可全单退单',
+        message: preview.blockers.join('\n'),
+        tone: PosNoticeTone.warning,
+      );
+      return;
+    }
+
+    final activeItemCount = order.lines.where((l) => !l.refunded).length;
+    final dialogResult = await showDialog<FullOrderVoidDialogResult>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => FullOrderVoidDialog(
+        preview: preview,
+        tableLabel: widget.table.number.isNotEmpty
+            ? '${widget.table.number} 桌'
+            : '',
+        activeItemCount: activeItemCount,
+      ),
+    );
+    if (dialogResult == null || !mounted) return;
+
+    setState(() => submitting = true);
+    try {
+      BillVoidSubmitResult? voidResult;
+      final executed = await runSensitiveWithApproval(
+        context: context,
+        repository: widget.approvalRepository,
+        request: CashierApprovalRequest(
+          title: '全单退单审批',
+          permission: refundPermission,
+          permissionLabel: '全单退单 / 退款',
+          bizType: 'ORDER',
+          bizId: order.orderNo,
+          amount: preview.remainingRefundAmount > 0
+              ? preview.remainingRefundAmount
+              : null,
+          reason: dialogResult.reason,
+          requiredRoles: '需店长或管理员现场授权',
+        ),
+        execute: (approvalToken) async {
+          voidResult = await widget.repository.submitVoidOrder(
+            orderNo: order.orderNo,
+            reason: dialogResult.reason,
+            stockAction: dialogResult.stockAction.wireValue,
+            offlineRefundConfirmed: dialogResult.offlineRefundConfirmed,
+            approvalToken: approvalToken,
+          );
+        },
+      );
+      if (!executed || !mounted) {
+        await _refreshWorkspaceSilently();
+        return;
+      }
+
+      if (voidResult?.isCompleted == true) {
+        CashierToast.success(context, '全单退单成功', subtitle: order.orderNo);
+        widget.onCompleted?.call();
+        if (mounted) {
+          Navigator.of(context).pop(true);
+        }
+        return;
+      }
+
+      final (title, message) = switch (voidResult?.status.toUpperCase()) {
+        'PROCESSING' => (
+          '退单处理中',
+          '订单 ${order.orderNo} 正在核验退款和关联资源，请稍后在账单页查询工单。',
+        ),
+        'MANUAL_INTERVENTION' => (
+          '退单需人工核实',
+          '请联系管理员核查订单 ${order.orderNo} 的退款和关联资源。',
+        ),
+        _ => ('退单状态待确认', '请先核查订单 ${order.orderNo} 的工单状态，勿重复操作。'),
+      };
+      final voidNo = voidResult?.voidNo.trim() ?? '';
+      await showPosNotice(
+        context,
+        title: title,
+        message: voidNo.isEmpty ? message : '$message\n工单编号 $voidNo',
+        tone: PosNoticeTone.warning,
+      );
+      await _refreshWorkspaceSilently();
+    } catch (error) {
+      if (!mounted) return;
+      final msg = error is ApiException ? error.message.trim() : '$error';
+      await showPosNotice(
+        context,
+        title: '全单退单失败',
+        message: msg.isEmpty ? '请先核查订单与工单状态，勿重复退款。' : msg,
+        tone: PosNoticeTone.error,
+      );
+      await _refreshWorkspaceSilently();
+    } finally {
+      if (mounted) setState(() => submitting = false);
     }
   }
 
@@ -1613,8 +1752,20 @@ class _TableOrderPageState extends State<TableOrderPage> {
             channelLabel: '微信支付',
           ),
         );
-        widget.onCompleted?.call();
+        _completeCheckoutNavigation();
       }
+    }
+  }
+
+  void _completeCheckoutNavigation() {
+    widget.onCompleted?.call();
+    if (!mounted) return;
+    if (widget.table.number.trim().isEmpty) {
+      _resetToInitialOrderingView();
+    } else if (Navigator.of(context).canPop()) {
+      Navigator.of(context).pop(true);
+    } else if (widget.onBack != null) {
+      widget.onBack!();
     }
   }
 
@@ -1653,7 +1804,7 @@ class _TableOrderPageState extends State<TableOrderPage> {
                 '客户挂账 (${claim.customerName.isNotEmpty ? claim.customerName : claim.claimNo})',
           ),
         );
-        widget.onCompleted?.call();
+        _completeCheckoutNavigation();
       }
     }
   }
@@ -1691,7 +1842,7 @@ class _TableOrderPageState extends State<TableOrderPage> {
             channelLabel: '微信付款码',
           ),
         );
-        widget.onCompleted?.call();
+        _completeCheckoutNavigation();
       }
     }
   }
@@ -1716,6 +1867,14 @@ class _TableOrderPageState extends State<TableOrderPage> {
     }
     if (normalizedKind == PosPaymentChannelKind.wechatNative) {
       await _showUnavailable('并台整桌暂不支持微信动态扫码结账，请使用现金或其它支付方式结账');
+      return;
+    }
+    if (normalizedKind == PosPaymentChannelKind.combined ||
+        normalizedKind == PosPaymentChannelKind.balance ||
+        normalizedKind == PosPaymentChannelKind.receivable ||
+        normalizedKind == PosPaymentChannelKind.wechat ||
+        normalizedKind == PosPaymentChannelKind.alipay) {
+      await _showUnavailable('并台整桌暂不支持该收款渠道直接结账，请先按单结账或改用现金结账');
       return;
     }
 
@@ -1767,6 +1926,43 @@ class _TableOrderPageState extends State<TableOrderPage> {
       ),
       closeAfterSuccess: true,
     );
+  }
+
+  Future<void> _syncWechatOrder([PosOrder? targetOrder]) async {
+    final order = targetOrder ?? workspace?.currentOrder;
+    if (order == null || order.orderNo.isEmpty) return;
+    if (submitting) return;
+    setState(() => submitting = true);
+    try {
+      final res = await widget.repository.syncWechatPayment(order.orderNo);
+      final code = res['code'];
+      final msg = res['msg'] ?? res['message'] ?? '微信支付对账完成';
+      if (code == 0 || code == null) {
+        await showPosNotice(
+          context,
+          title: '微信对账成功',
+          message: '$msg',
+          tone: PosNoticeTone.success,
+        );
+        await _load();
+      } else {
+        await showPosNotice(
+          context,
+          title: '微信对账提示',
+          message: '$msg',
+          tone: PosNoticeTone.warning,
+        );
+      }
+    } catch (e) {
+      await showPosNotice(
+        context,
+        title: '微信对账失败',
+        message: '$e'.replaceFirst('Exception: ', ''),
+        tone: PosNoticeTone.error,
+      );
+    } finally {
+      if (mounted) setState(() => submitting = false);
+    }
   }
 
   Future<void> _forceCheckout([PosOrder? targetOrder]) async {
@@ -2093,12 +2289,9 @@ class _TableOrderPageState extends State<TableOrderPage> {
       if (succeeded) {
         await _clearPendingExternalCheckout();
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('到账金额 ¥${payableAmount.toStringAsFixed(2)}'),
-              backgroundColor: const Color(0xff15803d),
-              duration: const Duration(seconds: 3),
-            ),
+          CashierToast.success(
+            context,
+            '收款成功 · 到账金额 ¥${payableAmount.toStringAsFixed(2)}',
           );
         }
       }
@@ -2191,12 +2384,9 @@ class _TableOrderPageState extends State<TableOrderPage> {
     if (succeeded) {
       await _clearPendingExternalCheckout();
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('到账金额 ¥${order.total.toStringAsFixed(2)}'),
-            backgroundColor: const Color(0xff15803d),
-            duration: const Duration(seconds: 3),
-          ),
+        CashierToast.success(
+          context,
+          '收款成功 · 到账金额 ¥${order.total.toStringAsFixed(2)}',
         );
       }
     }
@@ -2376,34 +2566,39 @@ class _TableOrderPageState extends State<TableOrderPage> {
 
   Future<void> _leavePage() async {
     if (pagePopInProgress) return;
-    if (pendingExternalOrderNo != null) {
-      pagePopInProgress = true;
-      final released = await _releasePendingCollectionSession();
-      if (!mounted) return;
-      if (!released) {
-        pagePopInProgress = false;
+    pagePopInProgress = true;
+    try {
+      final hadPendingCollection = pendingExternalOrderNo != null;
+      if (hadPendingCollection && !await _releasePendingCollectionSession()) {
         return;
       }
-      pagePopInProgress = false;
-    }
+      if (!mounted) return;
 
-    // 若最初是从无台号点餐（侧栏点餐入口）进入，且当前已经下单进入了订单明细：
-    // 点击返回应当返回到最初的无台号点菜页面（清空订单状态，重新开始点菜），而不是跳出到桌台大盘！
-    if (widget.table.number.trim().isEmpty && workspace?.currentOrder != null) {
-      _resetToInitialOrderingView();
-      return;
-    }
-
-    if (widget.onBack != null) {
-      widget.onBack!();
-      return;
-    }
-
-    if (mounted) {
-      final popped = await Navigator.maybePop(context);
-      if (!popped && mounted && Navigator.of(context).canPop()) {
-        Navigator.of(context).pop();
+      if (widget.table.number.trim().isEmpty && workspace?.currentOrder != null) {
+        _resetToInitialOrderingView();
+        return;
       }
+
+      if (widget.onBack != null) {
+        widget.onBack!();
+        return;
+      }
+
+      final navigator = Navigator.of(context);
+      if (hadPendingCollection) {
+        // The previous frame's PopScope can still block maybePop after release.
+        if (ModalRoute.of(context)?.isCurrent == true && navigator.canPop()) {
+          navigator.pop();
+        }
+        return;
+      }
+
+      final popped = await navigator.maybePop();
+      if (!popped && mounted && navigator.canPop()) {
+        navigator.pop();
+      }
+    } finally {
+      pagePopInProgress = false;
     }
   }
 
@@ -2785,12 +2980,50 @@ class _TableOrderPageState extends State<TableOrderPage> {
   @override
   Widget build(BuildContext context) {
     return PopScope(
-      canPop: allowingPagePop || pendingExternalOrderNo == null,
+      canPop: pendingExternalOrderNo == null,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) unawaited(_leavePage());
       },
       child: Scaffold(
         backgroundColor: context.cashier.canvas,
+        floatingActionButton:
+            !widget.pickupOrder &&
+                !widget.checkoutOnly &&
+                widget.repository is DiningInvitationRepository &&
+                workspace?.currentOrder != null
+            ? FloatingActionButton.small(
+                tooltip: '展示同桌加入码',
+                child: const Icon(Icons.group_add),
+                onPressed: () async {
+                  final no = workspace?.currentOrder?.orderNo;
+                  if (no == null) return;
+                  try {
+                    final code =
+                        await (widget.repository as DiningInvitationRepository)
+                            .issueDiningInvitation(no);
+                    if (!context.mounted) return;
+                    await showDialog<void>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        title: const Text('同桌加入码'),
+                        content: SelectableText('$code\n五分钟内有效，最多加入四人。'),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            child: const Text('关闭'),
+                          ),
+                        ],
+                      ),
+                    );
+                  } catch (error) {
+                    if (context.mounted)
+                      ScaffoldMessenger.of(
+                        context,
+                      ).showSnackBar(SnackBar(content: Text('生成加入码失败：$error')));
+                  }
+                },
+              )
+            : null,
         body: Stack(
           children: [
             LayoutBuilder(
@@ -3149,10 +3382,13 @@ class _TableOrderPageState extends State<TableOrderPage> {
         onGift: _giftDish,
         onDiscount: ([order]) => unawaited(_discountOrder(order)),
         onForceCheckout: ([order]) => unawaited(_forceCheckout(order)),
+        onVoidOrder: ([order]) => unawaited(_voidFullOrder(order)),
+        onSyncWechat: ([order]) => unawaited(_syncWechatOrder(order)),
         onPrintReceipt: (type, [order]) =>
             unawaited(_printReceiptTicket(type, order)),
         onUpdateDiners: _updateOrderDiners,
         onHang: () => unawaited(_hangOrder()),
+        onBindMember: widget.memberRepository != null ? _bindMember : null,
         paymentMethods: data.paymentMethods,
         onCheckout: _checkout,
         onBalanceCheckout: _balanceCheckout,

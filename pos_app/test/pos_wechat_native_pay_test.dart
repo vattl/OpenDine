@@ -1,10 +1,10 @@
 import 'dart:convert';
 
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/features/pos/data/pos_repository.dart';
-import 'package:admin_panel_flutter/src/features/pos/data/real_pos_repository.dart';
-import 'package:admin_panel_flutter/src/features/pos/domain/pos_models.dart';
-import 'package:admin_panel_flutter/src/features/pos/presentation/wechat_native_checkout_dialog.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/features/pos/data/pos_repository.dart';
+import 'package:pos_app/src/features/pos/data/real_pos_repository.dart';
+import 'package:pos_app/src/features/pos/domain/pos_models.dart';
+import 'package:pos_app/src/features/pos/presentation/wechat_native_checkout_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

@@ -1,6 +1,7 @@
 package com.lanf.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lanf.common.ApiException;
@@ -9,6 +10,9 @@ import com.lanf.mapper.*;
 import com.lanf.payment.support.PaymentChannelCatalog;
 import com.lanf.security.JwtTokenService;
 import com.lanf.service.*;
+import com.lanf.payment.entity.PaymentMerchantConfigEntity;
+import com.lanf.payment.mapper.PaymentMerchantConfigMapper;
+import org.springframework.util.StringUtils;
 import com.lanf.util.AdminNameResolver;
 import com.lanf.util.AdminPasswordUtil;
 import com.lanf.util.OrderNetRevenue;
@@ -72,6 +76,8 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
     private ObjectMapper objectMapper;
     @Autowired
     private JwtTokenService jwtTokenService;
+    @Autowired(required = false)
+    private PaymentMerchantConfigMapper paymentMerchantConfigMapper;
     @Autowired
     private com.lanf.payment.service.OrderLedgerConsistencyService orderLedgerConsistencyService;
     @Autowired
@@ -104,32 +110,41 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
     }
 
     @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ, propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public Map<String, Object> precheck(Integer shopId, Integer adminId, String statDate) {
         return precheck(shopId, adminId, statDate, 30);
     }
 
     @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ, propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public Map<String, Object> precheck(Integer shopId, Integer adminId, String statDate, Integer staleMinutesThreshold) {
+        return precheckSnapshot(shopId, adminId, statDate, staleMinutesThreshold, null);
+    }
+
+    private Map<String, Object> precheckSnapshot(Integer shopId, Integer adminId, String statDate,
+                                                Integer staleMinutesThreshold, DailyCloseSnapshot closedContext) {
         int thresholdMinutes = (staleMinutesThreshold != null && staleMinutesThreshold > 0) ? staleMinutesThreshold : 30;
         Shop shop = resolveShop(shopId);
         CloseSequenceContext sequence = resolveCloseSequence(shop);
-        LocalDate settlementDay = resolveCloseSettlementDay(shop, statDate, sequence);
+        LocalDate settlementDay = closedContext == null
+                ? resolveCloseSettlementDay(shop, statDate, sequence) : snapshotBusinessDay(closedContext);
         String businessDay = settlementDay.toString();
         Date[] win = settlementWindow(shop, businessDay, settlementDay);
 
         List<Map<String, Object>> blockers = new ArrayList<>();
         List<Map<String, Object>> warnings = new ArrayList<>();
 
-        // 0. 检查是否处于门店营业时段内，禁止在营业时段进行日结
+        // 0. 检查日结时间窗口：不得营业期间日结和不能提前日结，只能在营业日切日前，营业结束时间后进行日结
         LocalDateTime now = currentDateTime();
-        if (ShopBusinessWindowResolver.isWithinBusinessHours(shop, now)) {
+        ShopBusinessWindowResolver.DailyCloseWindowCheck timeCheck =
+                ShopBusinessWindowResolver.validateDailyCloseWindow(shop, settlementDay, now);
+        if (!timeCheck.isAllowed()) {
             Map<String, Object> b = new LinkedHashMap<>();
-            b.put("code", "IN_BUSINESS_HOURS");
-            String openStr = shop.getOpen_time() != null && !shop.getOpen_time().trim().isEmpty() ? shop.getOpen_time().trim() : "--";
-            String closeStr = shop.getClose_time() != null && !shop.getClose_time().trim().isEmpty() ? shop.getClose_time().trim() : "--";
-            b.put("message", String.format("当前处于门店营业时段（%s ~ %s），禁止进行日结关账，请在打烊后再执行日结", openStr, closeStr));
-            b.put("open_time", openStr);
-            b.put("close_time", closeStr);
+            b.put("code", timeCheck.getCode());
+            b.put("message", timeCheck.getMessage());
+            b.put("open_time", timeCheck.getOpenTime());
+            b.put("close_time", timeCheck.getCloseTime());
+            b.put("settle_time", timeCheck.getSettleTime());
             b.put("count", 1);
             blockers.add(b);
         }
@@ -162,8 +177,8 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
         // 2. 检查是否有未完成就餐或未结账订单 (transac_status = 'unsettled')
         QueryWrapper<Order> openOrderQ = new QueryWrapper<Order>()
                 .eq("shop_id", shop.getId())
-                .eq("merchantId", "1")
                 .eq("transac_status", "unsettled")
+                .and(w -> w.eq("is_test", 0).or().isNull("is_test"))
                 .ge("order_time", win[0]).lt("order_time", win[1]);
         int openOrderCount = orderService.count(openOrderQ);
         List<Order> openOrders = openOrderCount > 0 ? orderService.list(openOrderQ) : Collections.emptyList();
@@ -226,6 +241,7 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
         QueryWrapper<PaymentLedger> pendingLedgerQ = new QueryWrapper<PaymentLedger>()
                 .eq("shop_id", shop.getId())
                 .eq("status", "PENDING")
+                .and(w -> w.eq("is_test", 0).or().isNull("is_test"))
                 .ge("occurred_at", win[0]).lt("occurred_at", win[1]);
         Integer pendingCount = paymentLedgerMapper.selectCount(pendingLedgerQ);
         if (pendingCount != null && pendingCount > 0) {
@@ -269,12 +285,14 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
             warnings.add(w);
         }
 
-        // 6. 检查是否已结账
-        DailyCloseSnapshot existed = snapshotMapper.selectOne(
+        // 6. 全店关账阻断全局预检；具名商户的重复关账由 settle 按商户检查。
+        DailyCloseSnapshot existed = closedContext != null ? closedContext : snapshotMapper.selectOne(
                 new QueryWrapper<DailyCloseSnapshot>()
                         .eq("shop_id", shop.getId())
                         .eq("business_day", businessDay)
+                        .eq("merchant_key", "ALL")
                         .eq("state", DailyCloseSnapshot.STATE_CLOSED)
+                        .last("limit 1")
         );
         if (existed != null) {
             Map<String, Object> b = new LinkedHashMap<>();
@@ -303,8 +321,37 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
             blockers.add(b);
         }
 
-        // 8. 计算预览数据
+        // 8. 计算预览数据并执行反向台账核验（阻断非测试孤立支付台账混入日结；测试单资金保留在桥接与核验矩阵中透明提示）
         Map<String, Object> preview = calculateWindowSummary(shop, win, businessDay);
+        if (preview != null && preview.get("financial_bridge") instanceof Map) {
+            Map<?, ?> bridge = (Map<?, ?>) preview.get("financial_bridge");
+            List<?> unlinkedFacts = bridge.get("unlinked_payment_facts") instanceof List
+                    ? (List<?>) bridge.get("unlinked_payment_facts") : Collections.emptyList();
+            List<Object> nonTestUnlinked = new ArrayList<>();
+            long nonTestUnlinkedFen = 0L;
+            for (Object item : unlinkedFacts) {
+                if (item instanceof Map) {
+                    Map<?, ?> fact = (Map<?, ?>) item;
+                    if (!Boolean.TRUE.equals(fact.get("is_test"))) {
+                        nonTestUnlinked.add(fact);
+                        nonTestUnlinkedFen += toLong(fact.get("amount_fen"));
+                    }
+                } else if (item != null) {
+                    nonTestUnlinked.add(item);
+                }
+            }
+            if (!nonTestUnlinked.isEmpty() || nonTestUnlinkedFen != 0L) {
+                Map<String, Object> b = new LinkedHashMap<>();
+                b.put("code", "UNLINKED_PAYMENT_LEDGERS");
+                b.put("message", String.format(Locale.ROOT,
+                        "当前营业日存在 %d 笔未关联有效订单的支付台账（净额 ¥%.2f），请先核查孤立流水或异常订单后再日结",
+                        Math.max(1, nonTestUnlinked.size()), nonTestUnlinkedFen / 100.0));
+                b.put("count", Math.max(1, nonTestUnlinked.size()));
+                b.put("unlinked_payment_net_fen", nonTestUnlinkedFen);
+                b.put("details", nonTestUnlinked.size() > 50 ? nonTestUnlinked.subList(0, 50) : nonTestUnlinked);
+                blockers.add(b);
+            }
+        }
 
         Map<String, Long> watermarks = windowWatermarks(shop.getId(), win);
         boolean canSettle = blockers.isEmpty();
@@ -316,6 +363,7 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
             claims.put("business_day", businessDay);
             claims.put("admin_id", adminId != null ? adminId : 0);
             claims.putAll(watermarks);
+            claims.put("projection_fingerprint", windowProjectionFingerprint(shop.getId(), win));
             precheckToken = jwtTokenService.createToken(
                     UUID.randomUUID().toString(), PRECHECK_SUBJECT, PRECHECK_TTL_MILLIS, claims);
             precheckExpiresAt = OffsetDateTime.now(BUSINESS_OFFSET)
@@ -349,28 +397,45 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
     }
 
     @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ, propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public Map<String, Object> getDailyContext(Integer shopId, Integer adminId, String statDate, Integer staleMinutesThreshold) {
+        return getDailyContext(shopId, adminId, statDate, staleMinutesThreshold, "ALL");
+    }
+
+    @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ, propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public Map<String, Object> getDailyContext(Integer shopId, Integer adminId, String statDate, Integer staleMinutesThreshold, String merchantKey) {
         int thresholdMinutes = (staleMinutesThreshold != null && staleMinutesThreshold > 0) ? staleMinutesThreshold : 30;
         Shop shop = resolveShop(shopId);
         CloseSequenceContext sequence = resolveCloseSequence(shop);
-        LocalDate settlementDay = resolveCloseSettlementDay(shop, statDate, sequence);
+        LocalDate settlementDay = resolveRequestedCloseDay(shop, statDate, sequence);
         String businessDay = settlementDay.toString();
         Date[] win = settlementWindow(shop, businessDay, settlementDay);
 
+        String requestedMerchant = (merchantKey == null || merchantKey.trim().isEmpty()) ? "ALL" : merchantKey.trim();
         DailyCloseSnapshot existed = snapshotMapper.selectOne(
                 new QueryWrapper<DailyCloseSnapshot>()
                         .eq("shop_id", shop.getId())
                         .eq("business_day", businessDay)
+                        .eq("merchant_key", requestedMerchant)
                         .eq("state", DailyCloseSnapshot.STATE_CLOSED)
         );
 
-        Map<String, Object> precheckData = precheck(shopId, adminId, businessDay, thresholdMinutes);
+        if (existed == null || settlementDay.isAfter(sequence.currentBusinessDay)) {
+            resolveCloseSettlementDay(shop, statDate, sequence);
+        }
+
+        Map<String, Object> precheckData = precheckSnapshot(shopId, adminId, businessDay, thresholdMinutes, existed);
+        if (existed == null && !"ALL".equalsIgnoreCase(requestedMerchant)) {
+            precheckData.put("preview", calculateWindowSummary(shop, win, businessDay, requestedMerchant));
+        }
         Map<String, Object> result = new LinkedHashMap<>(precheckData);
 
         boolean isClosed = existed != null;
         result.put("stat_date", businessDay);
         result.put("is_already_settled", isClosed);
         result.put("settled", isClosed);
+        result.put("financial_record_status", existed == null ? "UNSEALED" : hasRecordedBridge(existed) ? "RECORDED_CURRENT" : "LEGACY_RECORDED");
 
         Map<String, Object> summary = new LinkedHashMap<>();
         Map<String, Double> channelsMap = new LinkedHashMap<>();
@@ -392,7 +457,7 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
             summary.put("order_count", existed.getOrder_count() != null ? existed.getOrder_count() : 0);
             summary.put("drawer_session_count", existed.getDrawer_session_count() != null ? existed.getDrawer_session_count() : 0);
             summary.put("total_cash_variance", variance);
-            summary.put("total_collections_fen", existed.getTotal_collections_fen() != null ? existed.getTotal_collections_fen() : 0L);
+            summary.put("total_collections_fen", recordedAncillaryExcluded(existed) ? null : valueOrZero(existed.getTotal_collections_fen()));
             summary.put("gross_sales_fen", existed.getTotal_sales_fen() != null ? existed.getTotal_sales_fen() : 0L);
             summary.put("discount_amount_fen", existed.getDiscount_amount_fen() != null ? existed.getDiscount_amount_fen() : 0L);
             summary.put("refund_amount_fen", existed.getRefund_amount_fen() != null ? existed.getRefund_amount_fen() : 0L);
@@ -465,7 +530,31 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
             result.put("settled_at", existed.getClosed_at());
             result.put("closed_at", existed.getClosed_at());
             result.put("existing_snapshot_no", existed.getSnapshot_no());
+            result.put("snapshot_no", existed.getSnapshot_no());
+            result.put("close_state", "CLOSED");
+            result.put("is_reopened", false);
+            result.put("operator_name", AdminNameResolver.resolveDisplayName(existed.getOperator_id(), adminService));
         } else {
+            DailyCloseSnapshot reopenedSnapshot = snapshotMapper.selectOne(
+                    new QueryWrapper<DailyCloseSnapshot>()
+                            .eq("shop_id", shop.getId())
+                            .eq("business_day", businessDay)
+                            .eq("state", DailyCloseSnapshot.STATE_REOPENED)
+                            .orderByDesc("id")
+                            .last("limit 1")
+            );
+            if (reopenedSnapshot != null) {
+                result.put("close_state", "REOPENED");
+                result.put("is_reopened", true);
+                result.put("reopened_at", reopenedSnapshot.getReopened_at());
+                result.put("reopened_by", reopenedSnapshot.getReopened_by());
+                result.put("reopened_by_name", AdminNameResolver.resolveDisplayName(reopenedSnapshot.getReopened_by(), adminService));
+                result.put("reopen_reason", reopenedSnapshot.getReopen_reason());
+                result.put("reopened_snapshot_no", reopenedSnapshot.getSnapshot_no());
+            } else {
+                result.put("close_state", "UNSETTLED");
+                result.put("is_reopened", false);
+            }
             // 未日结：以 precheck 计算出的同一时间窗口 preview 为准
             Map<String, Object> preview = (Map<String, Object>) precheckData.get("preview");
             if (preview != null) {
@@ -501,6 +590,22 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
         channelsMap.remove(null);
 
         // 统一顶层结构，满足前后端所有消费点
+        if (existed != null) {
+            summary.put("financial_bridge", recordedBridge(existed));
+            summary.put("member_recharge_summary", recordedAncillarySummary(new MemberRechargeSummary(
+                    existed.getMember_recharge_count() == null ? 0 : existed.getMember_recharge_count(),
+                    valueOrZero(existed.getMember_recharge_fen()), valueOrZero(existed.getMember_recharge_gift_fen())).toMap(), existed));
+            summary.put("receivable_summary", snapshotReceivableSummary(existed));
+            summary.put("drawer_summary", fromJsonMap(existed.getDrawer_summary_json()));
+            result.put("preview", summary);
+            result.put("window_start", existed.getWindow_start());
+            result.put("window_end", existed.getWindow_end());
+        }
+        Map<String, Object> verification = buildDailyVerification(summary, channelDetails);
+        summary.put("verification", verification);
+        result.put("verification", verification);
+        result.put("drawer_summary", summary.get("drawer_summary"));
+        result.put("financial_bridge", summary.get("financial_bridge"));
         result.put("summary", summary);
         result.put("income", summary.get("total_amount"));
         result.put("deduction", summary.get("discount_amount"));
@@ -509,15 +614,50 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
 
         // 重开判定（仅最新已结营业日可重开）
         boolean canReopen = false;
-        if (isClosed) {
+        if (isClosed && "ALL".equalsIgnoreCase(requestedMerchant)) {
             List<DailyCloseSnapshot> snapshots = snapshotMapper.selectList(
                     new QueryWrapper<DailyCloseSnapshot>()
                             .eq("shop_id", shop.getId())
+                            .eq("merchant_key", "ALL")
                             .orderByAsc("business_day"));
             LocalDate latestSnapshotDay = latestSnapshotDay(snapshots);
             canReopen = latestSnapshotDay != null && !settlementDay.isBefore(latestSnapshotDay);
         }
         result.put("can_reopen", canReopen);
+
+        // 商户筛选与列表
+        List<Map<String, Object>> availableMerchants = resolveAvailableMerchants(shop.getId());
+        result.put("available_merchants", availableMerchants);
+        String selectedKey = (merchantKey != null && !merchantKey.trim().isEmpty()) ? merchantKey.trim() : "ALL";
+        if ("all".equalsIgnoreCase(selectedKey)) {
+            selectedKey = "ALL";
+        }
+        if (existed != null) selectedKey = existed.getMerchant_key() == null ? "ALL" : existed.getMerchant_key();
+        result.put("current_merchant_key", selectedKey);
+
+        // 方案A：手续费与预计到账测算 (Fee & Net Receipt Calculation)
+        double currentFeeRate = 0.006; // 默认 0.6%
+        for (Map<String, Object> m : availableMerchants) {
+            if (selectedKey.equalsIgnoreCase(String.valueOf(m.get("key")))) {
+                if (m.get("fee_rate") instanceof Number) {
+                    currentFeeRate = ((Number) m.get("fee_rate")).doubleValue();
+                }
+                break;
+            }
+        }
+
+        double wxTotalYuan = channelsMap.getOrDefault("微信支付", 0.0);
+        if (wxTotalYuan < 0) wxTotalYuan = 0.0;
+        double estimatedFeeYuan = Math.round(wxTotalYuan * currentFeeRate * 100.0) / 100.0;
+        double estimatedNetReceiptYuan = Math.round((wxTotalYuan - estimatedFeeYuan) * 100.0) / 100.0;
+
+        Map<String, Object> feeSummary = new LinkedHashMap<>();
+        feeSummary.put("fee_rate", currentFeeRate);
+        feeSummary.put("fee_rate_percent", String.format("%.2f%%", currentFeeRate * 100.0));
+        feeSummary.put("wechat_gross_yuan", wxTotalYuan);
+        feeSummary.put("estimated_fee_yuan", estimatedFeeYuan);
+        feeSummary.put("estimated_net_receipt_yuan", estimatedNetReceiptYuan);
+        result.put("fee_summary", feeSummary);
 
         return result;
     }
@@ -533,20 +673,40 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
             boolean force,
             String idempotencyKey
     ) {
-        Shop shop = resolveShop(shopId);
-        CloseSequenceContext sequence = resolveCloseSequence(shop);
-        LocalDate settlementDay = resolveCloseSettlementDay(shop, statDate, sequence);
+        return settle(shopId, adminId, statDate, precheckToken, password, force, idempotencyKey, "ALL");
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class, isolation = Isolation.SERIALIZABLE)
+    public Map<String, Object> settle(
+            Integer shopId,
+            Integer adminId,
+            String statDate,
+            String precheckToken,
+            String password,
+            boolean force,
+            String idempotencyKey,
+            String merchantKey
+    ) {
+        Shop shop = resolveShop(shopId, true);
+        CloseSequenceContext sequence = resolveCloseSequence(shop, true);
+        LocalDate settlementDay = resolveRequestedCloseDay(shop, statDate, sequence);
         String businessDay = settlementDay.toString();
         Date[] win = settlementWindow(shop, businessDay, settlementDay);
         String normalizedIdempotencyKey = normalizeIdempotencyKey(idempotencyKey);
 
-        // 1. 防重复日结 & 幂等返回：如果当前营业日已存在 CLOSED 快照，直接幂等返回
+        String selectedMerchantKey = (merchantKey == null || merchantKey.trim().isEmpty()) ? "ALL" : merchantKey.trim();
         DailyCloseSnapshot existed = snapshotMapper.selectOne(
                 new QueryWrapper<DailyCloseSnapshot>()
                         .eq("shop_id", shop.getId())
                         .eq("business_day", businessDay)
+                        .eq("merchant_key", selectedMerchantKey)
                         .eq("state", DailyCloseSnapshot.STATE_CLOSED)
+                        .last("limit 1 FOR UPDATE")
         );
+        if (existed == null || settlementDay.isAfter(sequence.currentBusinessDay)) {
+            resolveCloseSettlementDay(shop, statDate, sequence);
+        }
         if (existed != null) {
             if (normalizedIdempotencyKey != null
                     && !normalizedIdempotencyKey.equals(existed.getSettle_idempotency_key())) {
@@ -569,17 +729,17 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
             resp.put("snapshot", existed);
             resp.put("dailyStat", ds);
             resp.put("idempotent", true);
+            resp.put("financial_record_status", hasRecordedBridge(existed) ? "RECORDED_CURRENT" : "LEGACY_RECORDED");
             resp.put("message", "该营业日已完成日结关账，已幂等返回既有快照");
             return resp;
         }
 
-        // 营业时段硬性阻断：禁止在营业时段进行日结
+        // 营业时段与日结时间窗口硬性阻断：不得营业期间日结，不能提前日结，只能在营业日切日前，营业结束时间后日结
         LocalDateTime now = currentDateTime();
-        if (ShopBusinessWindowResolver.isWithinBusinessHours(shop, now)) {
-            String openStr = shop.getOpen_time() != null && !shop.getOpen_time().trim().isEmpty() ? shop.getOpen_time().trim() : "--";
-            String closeStr = shop.getClose_time() != null && !shop.getClose_time().trim().isEmpty() ? shop.getClose_time().trim() : "--";
-            throw new ApiException(400, "DAILY_CLOSE_BLOCKED",
-                    String.format("当前处于门店营业时段（%s ~ %s），禁止进行日结关账，请在打烊后再执行日结", openStr, closeStr));
+        ShopBusinessWindowResolver.DailyCloseWindowCheck timeCheck =
+                ShopBusinessWindowResolver.validateDailyCloseWindow(shop, settlementDay, now);
+        if (!timeCheck.isAllowed()) {
+            throw new ApiException(400, "DAILY_CLOSE_BLOCKED", timeCheck.getMessage());
         }
 
         validatePrecheckToken(precheckToken, shop.getId(), adminId, businessDay, win);
@@ -601,15 +761,8 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
             throw new ApiException(400, "DAILY_CLOSE_BLOCKED", "日结预检未通过：" + firstMsg);
         }
 
-        // 4. 获取当前窗口内所有已结订单与销售合计
-        QueryWrapper<Order> orderQ = new QueryWrapper<Order>()
-                .eq("shop_id", shop.getId())
-                .eq("transac_status", "success")
-                .eq("merchantId", "1")
-                .and(w -> w.ge("pay_time", win[0]).lt("pay_time", win[1])
-                        .or(ow -> ow.isNull("pay_time").ge("order_time", win[0]).lt("order_time", win[1])))
-                .and(qw -> qw.in("order_receiving", "rec_order", "off_order").or().isNull("order_receiving"));
-        List<Order> orders = orderService.list(orderQ);
+        // 4. 获取当前窗口内、当前支付商户的已结订单与销售合计
+        List<Order> orders = successfulOrders(shop.getId(), win, selectedMerchantKey);
 
         double totalAmountYuan = orders.stream().mapToDouble(OrderNetRevenue::netRevenueYuan).sum();
         double discountAmountYuan = orders.stream().mapToDouble(o ->
@@ -617,29 +770,17 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
         double refundAmountYuan = orders.stream().mapToDouble(o ->
                 o.getRefund_amount() != null ? o.getRefund_amount() : 0).sum();
 
-        long totalSalesFen = Math.round((totalAmountYuan + discountAmountYuan) * 100);
+        long totalSalesFen = grossSalesFen(totalAmountYuan, discountAmountYuan, refundAmountYuan);
         long discountAmountFen = Math.round(discountAmountYuan * 100);
         long refundAmountFen = Math.round(refundAmountYuan * 100);
         long netSalesFen = Math.round(totalAmountYuan * 100);
-        MemberRechargeSummary rechargeSummary = rechargeSummary(shop.getId(), win);
-        ReceivableWindowSummary receivableSummary = receivableSummary(shop.getId(), win);
+        MemberRechargeSummary rechargeSummary = ("ALL".equalsIgnoreCase(selectedMerchantKey) || "default".equalsIgnoreCase(selectedMerchantKey))
+                ? rechargeSummary(shop.getId(), win) : MemberRechargeSummary.empty();
+        ReceivableWindowSummary receivableSummary = ("ALL".equalsIgnoreCase(selectedMerchantKey) || "default".equalsIgnoreCase(selectedMerchantKey))
+                ? receivableSummary(shop.getId(), win) : ReceivableWindowSummary.empty();
 
-        // 5. 渠道实收明细
-        QueryWrapper<Payment> paymentQ = new QueryWrapper<Payment>()
-                .eq("shop_id", shop.getId())
-                .ge("pay_time", win[0]).lt("pay_time", win[1]);
-        List<Payment> payments = paymentService.list(paymentQ);
-        Map<String, BigDecimal> channelSums = payments.stream().collect(
-                Collectors.groupingBy(Payment::getPayment_method,
-                        Collectors.reducing(BigDecimal.ZERO, Payment::getAmount, BigDecimal::add))
-        );
-        Map<String, Object> channelBreakdown = new LinkedHashMap<>();
-        channelSums.forEach((k, v) -> channelBreakdown.put(k, v.doubleValue()));
-        List<PaymentLedger> settledLedgers = paymentLedgerMapper.selectList(new QueryWrapper<PaymentLedger>()
-                .eq("shop_id", shop.getId())
-                .eq("status", PaymentLedger.STATUS_SUCCEEDED)
-                .ge("occurred_at", win[0]).lt("occurred_at", win[1])
-                .orderByAsc("id"));
+        // Confirmed immutable ledger is the only source for tender channels.
+        List<PaymentLedger> settledLedgers = succeededPaymentLedgers(shop.getId(), win, selectedMerchantKey);
         long paymentCollectionsFen = settledLedgers.stream()
                 .map(PaymentLedger::getAmount_fen).filter(Objects::nonNull)
                 .mapToLong(Integer::longValue).sum();
@@ -649,27 +790,19 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
             String code = PaymentChannelCatalog.reportingCode(
                     ledger.getChannel(), paymentMethodByOrderNo.get(ledger.getOrder_no()));
             Map<String, Object> row = structuredChannels.computeIfAbsent(code, ignored -> newChannelRow(code));
-            if (PaymentLedger.ENTRY_TYPE_REFUND.equals(ledger.getEntry_type())
-                    || PaymentLedger.ENTRY_TYPE_REVERSAL.equals(ledger.getEntry_type())) {
+            long amountFen = ledger.getAmount_fen() != null ? ledger.getAmount_fen() : 0L;
+            if (PaymentLedger.ENTRY_TYPE_REFUND.equals(ledger.getEntry_type())) {
                 row.put("refund_count", ((Integer) row.get("refund_count")) + 1);
+                row.put("refund_amount_fen", ((Long) row.get("refund_amount_fen")) + Math.abs(amountFen));
+            } else if (PaymentLedger.ENTRY_TYPE_REVERSAL.equals(ledger.getEntry_type())) {
+                row.put("success_count", Math.max(0, ((Integer) row.get("success_count")) - 1));
+                row.put("refund_amount_fen", ((Long) row.get("refund_amount_fen")) + Math.abs(amountFen));
             } else {
                 row.put("success_count", ((Integer) row.get("success_count")) + 1);
+                row.put("gross_amount_fen", ((Long) row.get("gross_amount_fen")) + Math.max(0L, amountFen));
             }
-            long amountFen = ledger.getAmount_fen() != null ? ledger.getAmount_fen() : 0L;
             row.put("net_amount_fen", ((Long) row.get("net_amount_fen")) + amountFen);
         }
-        // 迁移期兼容：门店尚无不可变账本记录时才回退旧支付表。
-        if (structuredChannels.isEmpty()) {
-            for (Payment payment : payments) {
-                String code = PaymentChannelCatalog.reportingCode(
-                        payment.getPayment_method(), payment.getPayment_method());
-                Map<String, Object> row = structuredChannels.computeIfAbsent(code, ignored -> newChannelRow(code));
-                row.put("success_count", ((Integer) row.get("success_count")) + 1);
-                long amountFen = payment.getAmount() != null ? payment.getAmount().movePointRight(2).longValue() : 0L;
-                row.put("net_amount_fen", ((Long) row.get("net_amount_fen")) + amountFen);
-            }
-        }
-
         long creditOrderCount = orders.stream()
                 .filter(DailyCloseServiceImpl::isReceivableOrder)
                 .count();
@@ -680,38 +813,43 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
             String code = PaymentChannelCatalog.RECEIVABLE;
             Map<String, Object> row = structuredChannels.computeIfAbsent(code, ignored -> newChannelRow(code));
             row.put("success_count", ((Integer) row.get("success_count")) + (int) creditOrderCount);
+            row.put("gross_amount_fen", ((Long) row.get("gross_amount_fen")) + creditNetFen);
             row.put("net_amount_fen", ((Long) row.get("net_amount_fen")) + creditNetFen);
-            channelBreakdown.put(PaymentChannelCatalog.NAME_RECEIVABLE, creditNetFen / 100.0);
         }
 
-        // 6. 钱箱会话与长短款累计
-        QueryWrapper<DrawerSession> sessionQ = new QueryWrapper<DrawerSession>()
-                .eq("shop_id", shop.getId())
-                .eq("business_day", businessDay);
-        List<DrawerSession> sessions = drawerSessionMapper.selectList(sessionQ);
+        // 6. 钱箱会话与长短款累计 (仅 ALL 与 default 核算物理钱箱)
+        boolean includePhysicalDrawer = "ALL".equalsIgnoreCase(selectedMerchantKey) || "default".equalsIgnoreCase(selectedMerchantKey);
         int totalVarianceFen = 0;
         int totalOpeningFloatFen = 0;
         int totalCountedCashFen = 0;
         List<Map<String, Object>> drawerSessions = new ArrayList<>();
-        for (DrawerSession s : sessions) {
-            if (s.getVariance_fen() != null) totalVarianceFen += s.getVariance_fen();
-            if (s.getOpening_float_fen() != null) totalOpeningFloatFen += s.getOpening_float_fen();
-            if (s.getCounted_cash_fen() != null) totalCountedCashFen += s.getCounted_cash_fen();
-            Map<String, Object> sessionRow = new LinkedHashMap<>();
-            sessionRow.put("session_id", s.getId());
-            sessionRow.put("terminal_id", s.getTerminal_id());
-            sessionRow.put("drawer_code", s.getDrawer_code());
-            sessionRow.put("operator_id", s.getOpened_by());
-            Admin sessionAdmin = s.getOpened_by() != null ? adminService.getById(s.getOpened_by()) : null;
-            sessionRow.put("operator_name", AdminNameResolver.resolveDisplayName(sessionAdmin));
-            sessionRow.put("expected_cash_fen", s.getExpected_cash_fen());
-            sessionRow.put("counted_cash_fen", s.getCounted_cash_fen());
-            sessionRow.put("variance_fen", s.getVariance_fen());
-            drawerSessions.add(sessionRow);
+        int sessionCount = 0;
+        if (includePhysicalDrawer) {
+            QueryWrapper<DrawerSession> sessionQ = new QueryWrapper<DrawerSession>()
+                    .eq("shop_id", shop.getId())
+                    .eq("business_day", businessDay);
+            List<DrawerSession> sessions = drawerSessionMapper.selectList(sessionQ);
+            sessionCount = sessions.size();
+            for (DrawerSession s : sessions) {
+                if (s.getVariance_fen() != null) totalVarianceFen += s.getVariance_fen();
+                if (s.getOpening_float_fen() != null) totalOpeningFloatFen += s.getOpening_float_fen();
+                if (s.getCounted_cash_fen() != null) totalCountedCashFen += s.getCounted_cash_fen();
+                Map<String, Object> sessionRow = new LinkedHashMap<>();
+                sessionRow.put("session_id", s.getId());
+                sessionRow.put("terminal_id", s.getTerminal_id());
+                sessionRow.put("drawer_code", s.getDrawer_code());
+                sessionRow.put("operator_id", s.getOpened_by());
+                Admin sessionAdmin = s.getOpened_by() != null ? adminService.getById(s.getOpened_by()) : null;
+                sessionRow.put("operator_name", AdminNameResolver.resolveDisplayName(sessionAdmin));
+                sessionRow.put("expected_cash_fen", s.getExpected_cash_fen());
+                sessionRow.put("counted_cash_fen", s.getCounted_cash_fen());
+                sessionRow.put("variance_fen", s.getVariance_fen());
+                drawerSessions.add(sessionRow);
+            }
         }
 
         Map<String, Object> drawerSummary = new LinkedHashMap<>();
-        drawerSummary.put("sessions_count", sessions.size());
+        drawerSummary.put("sessions_count", sessionCount);
         drawerSummary.put("opening_float_fen", totalOpeningFloatFen);
         drawerSummary.put("counted_cash_fen", totalCountedCashFen);
         drawerSummary.put("total_variance_fen", totalVarianceFen);
@@ -737,8 +875,17 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
         cutoffLedgerId = closeWatermarks.get("payment_ledger_id");
         cutoffMoveId = closeWatermarks.get("cash_event_id");
 
-        // 8. 生成快照编号与 SHA-256 数据防篡改哈希
-        DailyCloseSnapshot reopenedSnapshot = sequence.snapshotByDay.get(settlementDay);
+
+
+        // 8. 生成快照编号与 SHA-256 数据防篡改哈希 (包含 merchant_key 维度)
+        DailyCloseSnapshot reopenedSnapshot = snapshotMapper.selectOne(
+                new QueryWrapper<DailyCloseSnapshot>()
+                        .eq("shop_id", shop.getId())
+                        .eq("business_day", businessDay)
+                        .eq("merchant_key", selectedMerchantKey)
+                        .eq("state", DailyCloseSnapshot.STATE_REOPENED)
+                        .last("limit 1")
+        );
         boolean isReclose = reopenedSnapshot != null
                 && DailyCloseSnapshot.STATE_REOPENED.equals(reopenedSnapshot.getState());
         String snapshotNo = isReclose && reopenedSnapshot.getSnapshot_no() != null
@@ -748,19 +895,22 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
         String channelJson = toJson(new ArrayList<>(structuredChannels.values()));
         String drawerJson = toJson(drawerSummary);
 
-        long totalCollectionsFen = paymentCollectionsFen + receivableSummary.getCollectedFen()
+        Long totalCollectionsFen = ancillaryExcluded(selectedMerchantKey) ? null : paymentCollectionsFen + receivableSummary.getCollectedFen()
                 + rechargeSummary.getPrincipalFen();
-        String canonicalData = String.format("%s|%d|%s|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d",
-                snapshotNo, shop.getId(), businessDay, totalSalesFen, netSalesFen, orders.size(), cutoffLedgerId,
+        String canonicalData = String.format("%s|%d|%s|%s|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d",
+                snapshotNo, shop.getId(), businessDay, selectedMerchantKey, totalSalesFen, netSalesFen, orders.size(), cutoffLedgerId,
                 cutoffRechargeId, rechargeSummary.getPrincipalFen(), rechargeSummary.getGiftFen(),
                 rechargeSummary.getSuccessCount(), cutoffReceivableLedgerId, receivableSummary.getChargedFen(),
                 receivableSummary.getCollectedFen(), receivableSummary.getReversedFen(), totalCollectionsFen);
-        String snapshotHash = sha256Hex(canonicalData);
+        String bridgeJson = strictFinancialJson(com.lanf.util.FinancialProjectionBridge.observe(shop.getId(), businessDay,
+                selectedMerchantKey, win, orders, settledLedgers, receivableSummary, rechargeSummary));
+        String snapshotHash = sha256Hex(canonicalData + "|" + bridgeJson);
 
         DailyCloseSnapshot snapshot = DailyCloseSnapshot.builder()
                 .id(isReclose ? reopenedSnapshot.getId() : null)
                 .snapshot_no(snapshotNo)
                 .shop_id(shop.getId())
+                .merchant_key(selectedMerchantKey)
                 .business_day(businessDay)
                 .window_start(win[0])
                 .window_end(win[1])
@@ -775,17 +925,18 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
                 .refund_amount_fen(refundAmountFen)
                 .net_sales_fen(netSalesFen)
                 .order_count(orders.size())
-                .drawer_session_count(sessions.size())
+                .drawer_session_count(sessionCount)
                 .total_cash_variance_fen(totalVarianceFen)
-                .member_recharge_fen(rechargeSummary.getPrincipalFen())
-                .member_recharge_gift_fen(rechargeSummary.getGiftFen())
-                .member_recharge_count((int) rechargeSummary.getSuccessCount())
-                .receivable_charged_fen(receivableSummary.getChargedFen())
-                .receivable_collected_fen(receivableSummary.getCollectedFen())
-                .receivable_writeoff_fen(receivableSummary.getWriteoffFen())
-                .receivable_reversed_fen(receivableSummary.getReversedFen())
-                .receivable_outstanding_fen(receivableSummary.getOutstandingFen())
+                .member_recharge_fen(ancillaryExcluded(selectedMerchantKey) ? null : rechargeSummary.getPrincipalFen())
+                .member_recharge_gift_fen(ancillaryExcluded(selectedMerchantKey) ? null : rechargeSummary.getGiftFen())
+                .member_recharge_count(ancillaryExcluded(selectedMerchantKey) ? null : (int) rechargeSummary.getSuccessCount())
+                .receivable_charged_fen(ancillaryExcluded(selectedMerchantKey) ? null : receivableSummary.getChargedFen())
+                .receivable_collected_fen(ancillaryExcluded(selectedMerchantKey) ? null : receivableSummary.getCollectedFen())
+                .receivable_writeoff_fen(ancillaryExcluded(selectedMerchantKey) ? null : receivableSummary.getWriteoffFen())
+                .receivable_reversed_fen(ancillaryExcluded(selectedMerchantKey) ? null : receivableSummary.getReversedFen())
+                .receivable_outstanding_fen(ancillaryExcluded(selectedMerchantKey) ? null : receivableSummary.getOutstandingFen())
                 .total_collections_fen(totalCollectionsFen)
+                .financial_bridge_json(bridgeJson)
                 .channel_breakdown_json(channelJson)
                 .drawer_summary_json(drawerJson)
                 .snapshot_hash(snapshotHash)
@@ -804,39 +955,50 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
             snapshotMapper.insert(snapshot);
         }
 
-        // 9. 原子同步更新或插入 t_daily_stat（保持历史日结接口和仪表盘 100% 兼容）
-        Date statDateVal = java.sql.Date.valueOf(settlementDay);
-        QueryWrapper<DailyStat> dsq = new QueryWrapper<DailyStat>()
-                .eq("stat_date", statDateVal)
-                .eq("shop_id", shop.getId());
-        DailyStat dailyStat = dailyStatService.getOne(dsq);
-        if (dailyStat == null) {
-            dailyStat = new DailyStat();
-            dailyStat.setStat_date(statDateVal);
-            dailyStat.setShop_id(shop.getId());
+        // 9. 原子同步更新或插入 t_daily_stat（仅在全店或主商户维度更新）
+        DailyStat dailyStat = null;
+        if ("ALL".equalsIgnoreCase(selectedMerchantKey) || "default".equalsIgnoreCase(selectedMerchantKey)) {
+            Date statDateVal = java.sql.Date.valueOf(settlementDay);
+            QueryWrapper<DailyStat> dsq = new QueryWrapper<DailyStat>()
+                    .eq("stat_date", statDateVal)
+                    .eq("shop_id", shop.getId());
+            dailyStat = dailyStatService.getOne(dsq);
+            if (dailyStat == null) {
+                dailyStat = new DailyStat();
+                dailyStat.setStat_date(statDateVal);
+                dailyStat.setShop_id(shop.getId());
+            }
+            dailyStat.setTotal_amount(BigDecimal.valueOf(totalAmountYuan));
+            dailyStat.setDiscount_amount(BigDecimal.valueOf(discountAmountYuan));
+            dailyStat.setRefund_amount(BigDecimal.valueOf(refundAmountYuan));
+            dailyStat.setSettled_at(new Date());
+            dailyStat.setOperator_id(adminId);
+            dailyStat.setSnapshot_id(snapshot.getId());
+            dailyStatService.saveOrUpdate(dailyStat);
+            dailyStat.setOperator_name(AdminNameResolver.resolveDisplayName(dailyStat.getOperator_id(), adminService));
         }
-        dailyStat.setTotal_amount(BigDecimal.valueOf(totalAmountYuan));
-        dailyStat.setDiscount_amount(BigDecimal.valueOf(discountAmountYuan));
-        dailyStat.setRefund_amount(BigDecimal.valueOf(refundAmountYuan));
-        dailyStat.setSettled_at(new Date());
-        dailyStat.setOperator_id(adminId);
-        dailyStat.setSnapshot_id(snapshot.getId());
-        dailyStatService.saveOrUpdate(dailyStat);
 
         snapshot.setOperator_name(AdminNameResolver.resolveDisplayName(snapshot.getOperator_id(), adminService));
         snapshot.setReviewer_name(AdminNameResolver.resolveDisplayName(snapshot.getReviewer_id(), adminService));
-        dailyStat.setOperator_name(AdminNameResolver.resolveDisplayName(dailyStat.getOperator_id(), adminService));
 
         Map<String, Object> resp = new LinkedHashMap<>();
         resp.put("snapshot", snapshot);
         resp.put("dailyStat", dailyStat);
         resp.put("idempotent", false);
+        resp.put("financial_record_status", "RECORDED_CURRENT");
         resp.put("message", "日结关账成功");
         return resp;
     }
 
     @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ, propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public Map<String, Object> generateZReport(Integer shopId, String statDate) {
+        return generateZReport(shopId, statDate, "ALL");
+    }
+
+    @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ, propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public Map<String, Object> generateZReport(Integer shopId, String statDate, String merchantKey) {
         Shop shop = resolveShop(shopId);
         LocalDate settlementDay;
         if (statDate == null || statDate.trim().isEmpty()) {
@@ -847,12 +1009,13 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
         String businessDay = settlementDay.toString();
         Date[] win = settlementWindow(shop, businessDay, settlementDay);
 
-        DailyCloseSnapshot snapshot = snapshotMapper.selectOne(
-                new QueryWrapper<DailyCloseSnapshot>()
-                        .eq("shop_id", shop.getId())
-                        .eq("business_day", businessDay)
-                        .eq("state", DailyCloseSnapshot.STATE_CLOSED)
-        );
+        String selectedMerchantKey = (merchantKey == null || merchantKey.trim().isEmpty()) ? "ALL" : merchantKey.trim();
+        QueryWrapper<DailyCloseSnapshot> snapQ = new QueryWrapper<DailyCloseSnapshot>()
+                .eq("shop_id", shop.getId())
+                .eq("business_day", businessDay)
+                .eq("state", DailyCloseSnapshot.STATE_CLOSED);
+        snapQ.eq("merchant_key", "ALL".equalsIgnoreCase(selectedMerchantKey) ? "ALL" : selectedMerchantKey);
+        DailyCloseSnapshot snapshot = snapshotMapper.selectOne(snapQ.last("limit 1"));
 
         List<DailyAdjustment> adjustments = new ArrayList<>();
         if (snapshot != null) {
@@ -867,6 +1030,7 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
         boolean isClosed = snapshot != null;
         report.put("report_type", isClosed ? "Z_REPORT" : "X_REPORT");
         report.put("is_closed", isClosed);
+        report.put("financial_record_status", snapshot == null ? "UNSEALED" : hasRecordedBridge(snapshot) ? "RECORDED_CURRENT" : "LEGACY_RECORDED");
         report.put("shop_id", shop.getId());
         report.put("shop_name", shop.getName() != null ? shop.getName() : "连锁收银门店");
         report.put("business_day", businessDay);
@@ -874,6 +1038,11 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
         report.put("window_end", win[1]);
 
         if (isClosed) {
+            report.put("window_start", snapshot.getWindow_start());
+            report.put("window_end", snapshot.getWindow_end());
+            report.put("merchant_key", snapshot.getMerchant_key());
+            report.put("close_state", "CLOSED");
+            report.put("is_reopened", false);
             report.put("snapshot_no", snapshot.getSnapshot_no());
             report.put("closed_at", snapshot.getClosed_at());
             report.put("operator_id", snapshot.getOperator_id());
@@ -904,23 +1073,39 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
                     snapshot.getMember_recharge_count() != null ? snapshot.getMember_recharge_count() : 0,
                     valueOrZero(snapshot.getMember_recharge_fen()),
                     valueOrZero(snapshot.getMember_recharge_gift_fen()));
-            report.put("member_recharge_summary", rechargeSummary.toMap());
+            report.put("member_recharge_summary", recordedAncillarySummary(rechargeSummary.toMap(), snapshot));
             report.put("receivable_summary", snapshotReceivableSummary(snapshot));
-            report.put("total_collections_fen", valueOrZero(snapshot.getTotal_collections_fen()));
+            report.put("total_collections_fen", recordedAncillaryExcluded(snapshot) ? null : valueOrZero(snapshot.getTotal_collections_fen()));
+            report.put("financial_bridge", recordedBridge(snapshot));
 
             // 渠道明细从快照解析
             report.put("channels", fromJsonValue(snapshot.getChannel_breakdown_json()));
             report.put("drawer_summary", fromJsonMap(snapshot.getDrawer_summary_json()));
             report.put("total_cash_variance", snapshot.getTotal_cash_variance_fen() / 100.0);
-            Map<String, Long> watermarks = new LinkedHashMap<>();
-            watermarks.put("payment_ledger_id", valueOrZero(snapshot.getCutoff_ledger_id()));
-            watermarks.put("cash_event_id", valueOrZero(snapshot.getCutoff_movement_id()));
-            watermarks.put("order_id", valueOrZero(snapshot.getCutoff_order_id()));
-            watermarks.put("receivable_ledger_id", valueOrZero(snapshot.getCutoff_receivable_ledger_id()));
-            report.put("watermarks", watermarks);
+            report.put("watermarks", snapshotWatermarks(snapshot));
         } else {
+            DailyCloseSnapshot reopenedSnapshot = snapshotMapper.selectOne(
+                    new QueryWrapper<DailyCloseSnapshot>()
+                            .eq("shop_id", shop.getId())
+                            .eq("business_day", businessDay)
+                            .eq("state", DailyCloseSnapshot.STATE_REOPENED)
+                            .orderByDesc("id")
+                            .last("limit 1")
+            );
+            if (reopenedSnapshot != null) {
+                report.put("close_state", "REOPENED");
+                report.put("is_reopened", true);
+                report.put("reopened_at", reopenedSnapshot.getReopened_at());
+                report.put("reopened_by", reopenedSnapshot.getReopened_by());
+                report.put("reopened_by_name", AdminNameResolver.resolveDisplayName(reopenedSnapshot.getReopened_by(), adminService));
+                report.put("reopen_reason", reopenedSnapshot.getReopen_reason());
+                report.put("reopened_snapshot_no", reopenedSnapshot.getSnapshot_no());
+            } else {
+                report.put("close_state", "UNSETTLED");
+                report.put("is_reopened", false);
+            }
             // 实时预览 (X 报表)
-            Map<String, Object> live = calculateWindowSummary(shop, win, businessDay);
+            Map<String, Object> live = calculateWindowSummary(shop, win, businessDay, selectedMerchantKey);
             report.put("snapshot_no", "X-PREVIEW-" + businessDay);
             report.put("closed_at", null);
             report.put("operator_id", null);
@@ -933,6 +1118,7 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
             report.put("member_recharge_summary", live.get("member_recharge_summary"));
             report.put("receivable_summary", live.get("receivable_summary"));
             report.put("total_collections_fen", live.get("total_collections_fen"));
+            report.put("financial_bridge", live.get("financial_bridge"));
         }
 
         // 调整项
@@ -953,8 +1139,35 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
         }
         report.put("adjustments", adjList);
         report.put("total_adjustment", totalAdjustment);
-        double originalNet = isClosed ? (snapshot.getNet_sales_fen() / 100.0) : 0;
-        report.put("adjusted_net_sales", originalNet + totalAdjustment);
+        double originalNet = 0d;
+        if (isClosed) {
+            originalNet = snapshot.getNet_sales_fen() / 100.0;
+        } else if (report.get("sales_summary") instanceof Map) {
+            Object liveNet = ((Map<?, ?>) report.get("sales_summary")).get("net_sales");
+            if (liveNet instanceof Number) {
+                originalNet = ((Number) liveNet).doubleValue();
+            }
+        }
+        report.put("adjusted_net_sales", Math.round((originalNet + totalAdjustment) * 100.0) / 100.0);
+
+        // 财务交叉验证结果（5 项核心恒等式互验）
+        Map<String, Object> zVerifySource = new LinkedHashMap<>();
+        if (report.get("sales_summary") instanceof Map) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> ss = (Map<String, Object>) report.get("sales_summary");
+            zVerifySource.putAll(ss);
+        }
+        zVerifySource.put("financial_bridge", report.get("financial_bridge"));
+        zVerifySource.put("member_recharge_summary", report.get("member_recharge_summary"));
+        zVerifySource.put("receivable_summary", report.get("receivable_summary"));
+        zVerifySource.put("total_collections_fen", report.get("total_collections_fen"));
+        zVerifySource.put("cash_variance_fen", isClosed
+                ? (snapshot.getTotal_cash_variance_fen() != null ? snapshot.getTotal_cash_variance_fen() : 0)
+                : zVerifySource.getOrDefault("cash_variance_fen", 0));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> zChannels = report.get("channels") instanceof List
+                ? (List<Map<String, Object>>) report.get("channels") : Collections.emptyList();
+        report.put("verification", buildDailyVerification(zVerifySource, zChannels));
 
         // 生成热敏小票打印文本格式
         report.put("printable_text", buildPrintableZReportText(report));
@@ -1064,17 +1277,18 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
         item.put("closed_at", snapshot != null ? snapshot.getClosed_at() : null);
         item.put("net_sales_fen", snapshot != null ? snapshot.getNet_sales_fen() : null);
         item.put("order_count", snapshot != null ? snapshot.getOrder_count() : null);
+        item.put("financial_record_status", snapshot == null ? "UNSEALED" : hasRecordedBridge(snapshot) ? "RECORDED_CURRENT" : "LEGACY_RECORDED");
         item.put("member_recharge_summary", snapshot != null
-                ? new MemberRechargeSummary(
+                ? recordedAncillarySummary(new MemberRechargeSummary(
                 snapshot.getMember_recharge_count() != null ? snapshot.getMember_recharge_count() : 0,
                 valueOrZero(snapshot.getMember_recharge_fen()),
-                valueOrZero(snapshot.getMember_recharge_gift_fen())).toMap()
+                valueOrZero(snapshot.getMember_recharge_gift_fen())).toMap(), snapshot)
                 : MemberRechargeSummary.empty().toMap());
         item.put("receivable_summary", snapshot != null
                 ? snapshotReceivableSummary(snapshot)
                 : ReceivableWindowSummary.empty().toMap());
         item.put("total_collections_fen", snapshot != null
-                ? valueOrZero(snapshot.getTotal_collections_fen()) : null);
+                ? (recordedAncillaryExcluded(snapshot) ? null : valueOrZero(snapshot.getTotal_collections_fen())) : null);
         item.put("operator_id", snapshot != null ? snapshot.getOperator_id() : null);
         item.put("operator_name", snapshot != null
                 ? AdminNameResolver.resolveDisplayName(snapshot.getOperator_id(), adminService) : null);
@@ -1136,6 +1350,7 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
                         .eq("shop_id", shop.getId())
                         .eq("business_day", businessDay)
                         .eq("state", DailyCloseSnapshot.STATE_CLOSED)
+                        .last("limit 1")
         );
         if (snapshot == null) {
             Map<String, Object> empty = new LinkedHashMap<>();
@@ -1173,7 +1388,7 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
             String password,
             String reason
     ) {
-        Shop shop = resolveShop(shopId);
+        Shop shop = resolveShop(shopId, true);
         LocalDate settlementDay = resolveSettlementDay(shop, statDate);
         String businessDay = settlementDay.toString();
 
@@ -1191,7 +1406,9 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
                 new QueryWrapper<DailyCloseSnapshot>()
                         .eq("shop_id", shop.getId())
                         .eq("business_day", businessDay)
+                        .eq("merchant_key", "ALL")
                         .eq("state", DailyCloseSnapshot.STATE_CLOSED)
+                        .last("limit 1 FOR UPDATE")
         );
         if (snapshot == null) {
             throw new ApiException(404, "SNAPSHOT_NOT_FOUND", "当前营业日未执行过日结关账，无需重开");
@@ -1200,7 +1417,9 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
         List<DailyCloseSnapshot> snapshots = snapshotMapper.selectList(
                 new QueryWrapper<DailyCloseSnapshot>()
                         .eq("shop_id", shop.getId())
-                        .orderByAsc("business_day"));
+                        .eq("merchant_key", "ALL")
+                        .orderByAsc("business_day")
+                        .last("FOR UPDATE"));
         LocalDate latestSnapshotDay = latestSnapshotDay(snapshots);
         if (latestSnapshotDay != null && settlementDay.isBefore(latestSnapshotDay)) {
             Map<String, Object> details = new LinkedHashMap<>();
@@ -1224,8 +1443,13 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
                         .eq("shop_id", shop.getId())
         );
         if (ds != null) {
-            ds.setSettled_at(null);
-            dailyStatService.updateById(ds);
+            boolean updated = dailyStatService.update(new UpdateWrapper<DailyStat>()
+                    .eq("id", ds.getId())
+                    .eq("shop_id", shop.getId())
+                    .set("settled_at", null));
+            if (!updated) {
+                throw new IllegalStateException("日结重开时未能更新对应日报状态");
+            }
         }
 
         Map<String, Object> res = new LinkedHashMap<>();
@@ -1243,30 +1467,17 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
     // ==========================================
 
     private Map<String, Object> calculateWindowSummary(Shop shop, Date[] win, String businessDay) {
-        QueryWrapper<Order> orderQ = new QueryWrapper<Order>()
-                .eq("shop_id", shop.getId())
-                .eq("transac_status", "success")
-                .eq("merchantId", "1")
-                .and(w -> w.ge("pay_time", win[0]).lt("pay_time", win[1])
-                        .or(ow -> ow.isNull("pay_time").ge("order_time", win[0]).lt("order_time", win[1])))
-                .and(qw -> qw.in("order_receiving", "rec_order", "off_order").or().isNull("order_receiving"));
-        List<Order> orders = orderService.list(orderQ);
+        return calculateWindowSummary(shop, win, businessDay, "ALL");
+    }
+
+    private Map<String, Object> calculateWindowSummary(Shop shop, Date[] win, String businessDay, String merchantKey) {
+        List<Order> orders = successfulOrders(shop.getId(), win, merchantKey);
 
         double totalAmount = orders.stream().mapToDouble(OrderNetRevenue::netRevenueYuan).sum();
         double discountAmount = orders.stream().mapToDouble(o ->
                 o.getDiscount_amount() != null ? o.getDiscount_amount() : 0).sum();
         double refundAmount = orders.stream().mapToDouble(o ->
                 o.getRefund_amount() != null ? o.getRefund_amount() : 0).sum();
-
-        // 渠道
-        QueryWrapper<Payment> paymentQ = new QueryWrapper<Payment>()
-                .eq("shop_id", shop.getId())
-                .ge("pay_time", win[0]).lt("pay_time", win[1]);
-        List<Payment> payments = paymentService.list(paymentQ);
-        Map<String, BigDecimal> channels = payments.stream().collect(
-                Collectors.groupingBy(Payment::getPayment_method,
-                        Collectors.reducing(BigDecimal.ZERO, Payment::getAmount, BigDecimal::add))
-        );
 
         // 钱箱
         QueryWrapper<DrawerSession> sessionQ = new QueryWrapper<DrawerSession>()
@@ -1278,11 +1489,7 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
             if (s.getVariance_fen() != null) totalVarianceFen += s.getVariance_fen();
         }
 
-        List<PaymentLedger> ledgers = paymentLedgerMapper.selectList(new QueryWrapper<PaymentLedger>()
-                .eq("shop_id", shop.getId())
-                .eq("status", PaymentLedger.STATUS_SUCCEEDED)
-                .ge("occurred_at", win[0]).lt("occurred_at", win[1])
-                .orderByAsc("id"));
+        List<PaymentLedger> ledgers = succeededPaymentLedgers(shop.getId(), win, merchantKey);
         long paymentCollectionsFen = ledgers.stream()
                 .map(PaymentLedger::getAmount_fen).filter(Objects::nonNull)
                 .mapToLong(Integer::longValue).sum();
@@ -1293,25 +1500,18 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
                     ledger.getChannel(), paymentMethodByOrderNo.get(ledger.getOrder_no()));
             Map<String, Object> row = channelRows.computeIfAbsent(code, ignored -> newChannelRow(code));
             int amountFen = ledger.getAmount_fen() != null ? ledger.getAmount_fen() : 0;
-            if (PaymentLedger.ENTRY_TYPE_REFUND.equals(ledger.getEntry_type())
-                    || PaymentLedger.ENTRY_TYPE_REVERSAL.equals(ledger.getEntry_type())) {
+            if (PaymentLedger.ENTRY_TYPE_REFUND.equals(ledger.getEntry_type())) {
                 row.put("refund_count", ((Integer) row.get("refund_count")) + 1);
+                row.put("refund_amount_fen", ((Long) row.get("refund_amount_fen")) + Math.abs((long) amountFen));
+            } else if (PaymentLedger.ENTRY_TYPE_REVERSAL.equals(ledger.getEntry_type())) {
+                row.put("success_count", Math.max(0, ((Integer) row.get("success_count")) - 1));
+                row.put("refund_amount_fen", ((Long) row.get("refund_amount_fen")) + Math.abs((long) amountFen));
             } else {
                 row.put("success_count", ((Integer) row.get("success_count")) + 1);
+                row.put("gross_amount_fen", ((Long) row.get("gross_amount_fen")) + Math.max(0L, (long) amountFen));
             }
             row.put("net_amount_fen", ((Long) row.get("net_amount_fen")) + amountFen);
         }
-        if (channelRows.isEmpty()) {
-            for (Payment payment : payments) {
-                String code = PaymentChannelCatalog.reportingCode(
-                        payment.getPayment_method(), payment.getPayment_method());
-                Map<String, Object> row = channelRows.computeIfAbsent(code, ignored -> newChannelRow(code));
-                row.put("success_count", ((Integer) row.get("success_count")) + 1);
-                long amountFen = payment.getAmount() != null ? payment.getAmount().movePointRight(2).longValue() : 0L;
-                row.put("net_amount_fen", ((Long) row.get("net_amount_fen")) + amountFen);
-            }
-        }
-
         long creditOrderCount = orders.stream()
                 .filter(DailyCloseServiceImpl::isReceivableOrder)
                 .count();
@@ -1322,50 +1522,271 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
             String code = PaymentChannelCatalog.RECEIVABLE;
             Map<String, Object> row = channelRows.computeIfAbsent(code, ignored -> newChannelRow(code));
             row.put("success_count", ((Integer) row.get("success_count")) + (int) creditOrderCount);
+            row.put("gross_amount_fen", ((Long) row.get("gross_amount_fen")) + creditNetFen);
             row.put("net_amount_fen", ((Long) row.get("net_amount_fen")) + creditNetFen);
-            if (channels != null) {
-                channels.put(PaymentChannelCatalog.NAME_RECEIVABLE,
-                        BigDecimal.valueOf(creditNetFen).divide(BigDecimal.valueOf(100), 2, java.math.RoundingMode.HALF_UP));
-            }
+
         }
 
         long netSalesFen = Math.round(totalAmount * 100);
         long discountAmountFen = Math.round(discountAmount * 100);
         long refundAmountFen = Math.round(refundAmount * 100);
-        long grossSalesFen = netSalesFen + discountAmountFen + refundAmountFen;
-        MemberRechargeSummary rechargeSummary = rechargeSummary(shop.getId(), win);
-        ReceivableWindowSummary receivableSummary = receivableSummary(shop.getId(), win);
+        long grossSalesFen = grossSalesFen(totalAmount, discountAmount, refundAmount);
+        boolean shopWideAncillary = "ALL".equalsIgnoreCase(merchantKey) || "default".equalsIgnoreCase(merchantKey);
+        MemberRechargeSummary rechargeSummary = shopWideAncillary ? rechargeSummary(shop.getId(), win) : MemberRechargeSummary.empty();
+        ReceivableWindowSummary receivableSummary = shopWideAncillary ? receivableSummary(shop.getId(), win) : ReceivableWindowSummary.empty();
+
+        long totalOpeningFloatFen = 0L;
+        long totalCountedCashFen = 0L;
+        for (DrawerSession s : sessions) {
+            if (s.getOpening_float_fen() != null) totalOpeningFloatFen += s.getOpening_float_fen();
+            if (s.getCounted_cash_fen() != null) totalCountedCashFen += s.getCounted_cash_fen();
+        }
+        Map<String, Object> drawerSummary = new LinkedHashMap<>();
+        drawerSummary.put("sessions_count", sessions.size());
+        drawerSummary.put("opening_float_fen", totalOpeningFloatFen);
+        drawerSummary.put("counted_cash_fen", totalCountedCashFen);
+        drawerSummary.put("cash_variance_fen", totalVarianceFen);
 
         Map<String, Object> live = new LinkedHashMap<>();
         live.put("total_amount", totalAmount);
+        live.put("gross_sales", grossSalesFen / 100.0);
         live.put("discount_amount", discountAmount);
         live.put("refund_amount", refundAmount);
         live.put("net_sales", totalAmount);
         live.put("order_count", orders.size());
         live.put("drawer_session_count", sessions.size());
+        live.put("drawer_summary", drawerSummary);
         live.put("total_cash_variance", totalVarianceFen / 100.0);
-        live.put("channels", channels);
         live.put("gross_sales_fen", grossSalesFen);
         live.put("discount_amount_fen", discountAmountFen);
         live.put("refund_amount_fen", refundAmountFen);
         live.put("net_sales_fen", netSalesFen);
         live.put("cash_variance_fen", totalVarianceFen);
         live.put("channels", new ArrayList<>(channelRows.values()));
-        live.put("member_recharge_summary", rechargeSummary.toMap());
-        live.put("receivable_summary", receivableSummary.toMap());
-        live.put("total_collections_fen", paymentCollectionsFen + receivableSummary.getCollectedFen()
+        live.put("member_recharge_summary", ancillarySummary(rechargeSummary.toMap(), merchantKey));
+        live.put("receivable_summary", ancillarySummary(receivableSummary.toMap(), merchantKey));
+        live.put("total_collections_fen", ancillaryExcluded(merchantKey) ? null : paymentCollectionsFen + receivableSummary.getCollectedFen()
                 + rechargeSummary.getPrincipalFen());
+        live.put("financial_bridge", com.lanf.util.FinancialProjectionBridge.observe(shop.getId(), businessDay,
+                merchantKey, win, orders, ledgers, receivableSummary, rechargeSummary));
         return live;
     }
 
+    private static long grossSalesFen(double net, double discount, double refund) {
+        return Math.round(net * 100) + Math.round(discount * 100) + Math.round(refund * 100);
+    }
+
     private List<Order> successfulOrders(Integer shopId, Date[] win) {
-        return orderService.list(new QueryWrapper<Order>()
+        return successfulOrders(shopId, win, "ALL");
+    }
+
+    private List<Order> successfulOrders(Integer shopId, Date[] win, String merchantKey) {
+        QueryWrapper<Order> query = new QueryWrapper<Order>()
                 .eq("shop_id", shopId)
                 .eq("transac_status", "success")
-                .eq("merchantId", "1")
+                .and(w -> w.eq("is_test", 0).or().isNull("is_test"))
                 .and(w -> w.ge("pay_time", win[0]).lt("pay_time", win[1])
                         .or(ow -> ow.isNull("pay_time").ge("order_time", win[0]).lt("order_time", win[1])))
-                .and(qw -> qw.in("order_receiving", "rec_order", "off_order").or().isNull("order_receiving")));
+                .and(qw -> qw.in("order_receiving", "rec_order", "off_order").or().isNull("order_receiving"));
+        if (!"ALL".equalsIgnoreCase(merchantKey)) {
+            if ("default".equalsIgnoreCase(merchantKey)) {
+                query.and(qw -> qw.isNull("merchant_key").or().eq("merchant_key", "").or().eq("merchant_key", "default"));
+            } else {
+                query.eq("merchant_key", merchantKey);
+            }
+        }
+        return orderService.list(query);
+    }
+
+    private List<PaymentLedger> succeededPaymentLedgers(Integer shopId, Date[] win, String merchantKey) {
+        // Reporting classification is not evidence that a confirmed financial event disappeared.
+        List<PaymentLedger> ledgers = paymentLedgerMapper.selectList(new QueryWrapper<PaymentLedger>()
+                .eq("shop_id", shopId)
+                .eq("status", PaymentLedger.STATUS_SUCCEEDED)
+                .ge("occurred_at", win[0]).lt("occurred_at", win[1])
+                .orderByAsc("id"));
+        if (!"ALL".equalsIgnoreCase(merchantKey)) {
+            return ledgers.stream().filter(l -> merchantKey.equalsIgnoreCase(
+                    (l.getMerchant_key() == null || l.getMerchant_key().trim().isEmpty())
+                            ? "default" : l.getMerchant_key().trim())).collect(Collectors.toList());
+        }
+        return ledgers;
+    }
+
+    /**
+     * 5 项日结财务交叉核验引擎：确保销售恒等式、订单与关联台账、孤立台账、渠道合计、总收款与钱箱五维互验透明可追溯。
+     */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> buildDailyVerification(
+            Map<String, Object> summary, List<Map<String, Object>> channelDetails) {
+        long grossFen = toLong(summary.get("gross_sales_fen"));
+        long discountFen = toLong(summary.get("discount_amount_fen"));
+        long refundFen = toLong(summary.get("refund_amount_fen"));
+        long netFen = toLong(summary.get("net_sales_fen"));
+        long cashVarianceFen = toLong(summary.get("cash_variance_fen"));
+        Long totalCollectionsFen = summary.get("total_collections_fen") instanceof Number
+                ? ((Number) summary.get("total_collections_fen")).longValue() : null;
+
+        Map<String, Object> bridge = summary.get("financial_bridge") instanceof Map
+                ? (Map<String, Object>) summary.get("financial_bridge") : Collections.emptyMap();
+        boolean hasBridge = !bridge.isEmpty() && !"NOT_RECORDED".equals(String.valueOf(bridge.get("status")));
+        long ledgerNetFen = hasBridge ? toLong(bridge.get("payment_ledger_net_fen")) : 0L;
+        long receivableSalesFen = hasBridge ? toLong(bridge.get("eligible_receivable_sales_fen")) : 0L;
+        long linkedNonGiftFen = hasBridge ? toLong(bridge.get("linked_payment_excluding_gift_fen")) : 0L;
+        long unlinkedNetFen = hasBridge ? toLong(bridge.get("unlinked_payment_net_fen")) : 0L;
+        long salesVsLinkedDiffFen = hasBridge ? toLong(bridge.get("sales_vs_linked_settlement_difference_fen")) : 0L;
+        List<Object> unlinkedFacts = bridge.get("unlinked_payment_facts") instanceof List
+                ? (List<Object>) bridge.get("unlinked_payment_facts") : Collections.emptyList();
+
+        Map<String, Object> rechargeMap = summary.get("member_recharge_summary") instanceof Map
+                ? (Map<String, Object>) summary.get("member_recharge_summary") : Collections.emptyMap();
+        long rechargePrincipalFen = toLong(rechargeMap.get("principal_fen"));
+        Map<String, Object> receivableMap = summary.get("receivable_summary") instanceof Map
+                ? (Map<String, Object>) summary.get("receivable_summary") : Collections.emptyMap();
+        long receivableCollectedFen = toLong(receivableMap.get("collected_fen"));
+
+        long channelSumFen = 0L;
+        int channelCountSum = 0;
+        if (channelDetails != null) {
+            for (Map<String, Object> row : channelDetails) {
+                channelSumFen += toLong(row.get("net_amount_fen"));
+                channelCountSum += (int) toLong(row.get("success_count"));
+            }
+        }
+
+        List<Map<String, Object>> checks = new ArrayList<>();
+
+        // 1. 销售恒等式：gross - discount - refund == net
+        long expectedNetFen = grossFen - discountFen - refundFen;
+        checks.add(verificationRow(
+                "SALES_IDENTITY",
+                "销售恒等式",
+                "理论销售总额 - 商家折扣 - 退款金额 = 订单净销售额",
+                expectedNetFen,
+                netFen,
+                expectedNetFen - netFen,
+                expectedNetFen == netFen,
+                expectedNetFen == netFen ? "销售原额、折扣、退款与净销售额完全一致" : "理论销售扣减折扣退款后与净销售额存在差额"
+        ));
+
+        // 2. 订单净销 vs 关联资金台账 + 新增挂账
+        long orderNetMinusAr = netFen - receivableSalesFen;
+        boolean check2Pass = !hasBridge || salesVsLinkedDiffFen == 0L;
+        checks.add(verificationRow(
+                "ORDER_VS_LINKED_LEDGER",
+                "订单净销与关联台账核对",
+                "订单净销售额 - 新增挂账 = 关联订单的非赠送金台账净额",
+                orderNetMinusAr,
+                hasBridge ? linkedNonGiftFen : orderNetMinusAr,
+                hasBridge ? salesVsLinkedDiffFen : 0L,
+                check2Pass,
+                !hasBridge ? "历史快照未记录 bridge 明细（跳过）"
+                        : (check2Pass ? "订单实收与关联资金台账完全平账" : "存在订单金额与关联支付台账不平")
+        ));
+
+        // 3. 无孤立/未关联有效订单的支付台账
+        boolean check3Pass = !hasBridge || (unlinkedNetFen == 0L && unlinkedFacts.isEmpty());
+        String check3Detail = !hasBridge ? "历史快照未记录 bridge 明细（跳过）"
+                : (check3Pass ? "窗口内全部支付台账均已关联有效订单"
+                : String.format(Locale.ROOT, "发现 %d 笔未关联有效订单的支付台账（净额 ¥%.2f），导致渠道合计与订单净销出现差额",
+                Math.max(1, unlinkedFacts.size()), unlinkedNetFen / 100.0));
+        checks.add(verificationRow(
+                "NO_UNLINKED_LEDGER",
+                "孤立/未关联支付台账检查",
+                "未关联有效订单的支付台账净额 = 0",
+                unlinkedNetFen,
+                0L,
+                unlinkedNetFen,
+                check3Pass,
+                check3Detail
+        ));
+
+        // 4. 渠道明细合计 vs 支付台账净额 + 新增挂账
+        long expectedChannelSum = hasBridge ? (ledgerNetFen + receivableSalesFen) : netFen;
+        long chDiff = channelSumFen - expectedChannelSum;
+        boolean check4Pass = (channelDetails == null || channelDetails.isEmpty()) || chDiff == 0L;
+        checks.add(verificationRow(
+                "CHANNELS_VS_LEDGER_AND_AR",
+                "渠道明细合计校验",
+                "∑各渠道实收净额 = 支付台账净额 + 新增挂账销售额",
+                channelSumFen,
+                expectedChannelSum,
+                chDiff,
+                check4Pass,
+                check4Pass ? "渠道明细逐行加总与支付台账及挂账完全吻合"
+                        : String.format(Locale.ROOT, "渠道明细合计（¥%.2f）与目标基准（¥%.2f）存在差额 ¥%.2f",
+                        channelSumFen / 100.0, expectedChannelSum / 100.0, chDiff / 100.0)
+        ));
+
+        // 5. 当日总收款恒等式 & 钱箱现金平账
+        long expectedCollections = ledgerNetFen + rechargePrincipalFen + receivableCollectedFen;
+        long collDiff = (totalCollectionsFen != null && hasBridge) ? (totalCollectionsFen - expectedCollections) : 0L;
+        boolean check5Pass = collDiff == 0L && cashVarianceFen == 0L;
+        String check5Detail = check5Pass
+                ? "当日总收款（支付台账+会员充值+挂账回款）及钱箱盘点均平账"
+                : (cashVarianceFen != 0L
+                ? String.format(Locale.ROOT, "物理钱箱存在长短款差异 ¥%.2f", cashVarianceFen / 100.0)
+                : String.format(Locale.ROOT, "总收款与分项加总存在差额 ¥%.2f", collDiff / 100.0));
+        checks.add(verificationRow(
+                "COLLECTIONS_AND_DRAWER",
+                "总收款恒等式与钱箱平账",
+                "当日总收款 = 支付台账 + 会员充值本金 + 挂账回款，且钱箱差异 = 0",
+                totalCollectionsFen != null ? totalCollectionsFen : expectedCollections,
+                expectedCollections,
+                collDiff != 0L ? collDiff : cashVarianceFen,
+                check5Pass,
+                check5Detail
+        ));
+
+        int passedCount = 0;
+        for (Map<String, Object> c : checks) {
+            if (Boolean.TRUE.equals(c.get("passed"))) {
+                passedCount++;
+            }
+        }
+        int failedCount = checks.size() - passedCount;
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("status", failedCount == 0 ? "PASS" : "DISCREPANCY");
+        out.put("all_passed", failedCount == 0);
+        out.put("passed_count", passedCount);
+        out.put("failed_count", failedCount);
+        out.put("channel_sum_fen", channelSumFen);
+        out.put("channel_count_sum", channelCountSum);
+        out.put("channel_vs_net_sales_diff_fen", channelSumFen - netFen);
+        out.put("unlinked_payment_net_fen", unlinkedNetFen);
+        out.put("unlinked_payment_facts", unlinkedFacts);
+        out.put("sales_vs_linked_diff_fen", salesVsLinkedDiffFen);
+        out.put("checks", checks);
+        return out;
+    }
+
+    private static Map<String, Object> verificationRow(
+            String code, String title, String formula,
+            long leftFen, long rightFen, long diffFen,
+            boolean passed, String detail) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("code", code);
+        row.put("title", title);
+        row.put("formula", formula);
+        row.put("left_fen", leftFen);
+        row.put("right_fen", rightFen);
+        row.put("diff_fen", diffFen);
+        row.put("passed", passed);
+        row.put("detail", detail);
+        return row;
+    }
+
+    private static long toLong(Object value) {
+        if (value instanceof Number) {
+            return ((Number) value).longValue();
+        }
+        if (value != null) {
+            try {
+                return Long.parseLong(String.valueOf(value).trim());
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return 0L;
     }
 
     private static String resolveChannelDisplayName(Map<String, Object> row) {
@@ -1406,6 +1827,8 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
         row.put("label", label);
         row.put("success_count", 0);
         row.put("refund_count", 0);
+        row.put("gross_amount_fen", 0L);
+        row.put("refund_amount_fen", 0L);
         row.put("net_amount_fen", 0L);
         return row;
     }
@@ -1463,6 +1886,10 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
                 || (adminId != null && !Objects.equals(adminId, intClaim(claims, "admin_id")))) {
             throw new ApiException(409, "PRECHECK_EXPIRED", "日结预检凭据与当前操作人、门店或营业日不匹配");
         }
+        String fingerprint = claims.get("projection_fingerprint", String.class);
+        if (fingerprint == null || !fingerprint.equals(windowProjectionFingerprint(shopId, win))) {
+            throw new ApiException(409, "WATERMARK_CHANGED", "预检后财务事实已变化或凭据缺少财务指纹，请重新预检");
+        }
         Map<String, Long> current = windowWatermarks(shopId, win);
         for (String key : Arrays.asList("payment_ledger_id", "cash_event_id", "order_id",
                 "member_recharge_id", "member_recharge_success_count", "receivable_ledger_id")) {
@@ -1479,6 +1906,87 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
                 throw new ApiException(409, "WATERMARK_CHANGED", "预检后财务数据已变化，请重新预检后再日结", current);
             }
         }
+    }
+
+    // V078 introduced this dedicated seal-only field. Legacy records have no recorded bridge;
+    // their stored numbers remain facts and must never acquire new null-attribution semantics.
+    private static boolean hasRecordedBridge(DailyCloseSnapshot snapshot) {
+        return snapshot.getFinancial_bridge_json() != null && !snapshot.getFinancial_bridge_json().trim().isEmpty();
+    }
+
+    private static boolean recordedAncillaryExcluded(DailyCloseSnapshot snapshot) {
+        return hasRecordedBridge(snapshot) && ancillaryExcluded(snapshot.getMerchant_key());
+    }
+
+    private static Map<String, Object> recordedAncillarySummary(Map<String, Object> values, DailyCloseSnapshot snapshot) {
+        if (hasRecordedBridge(snapshot)) return ancillarySummary(values, snapshot.getMerchant_key());
+        Map<String, Object> result = new LinkedHashMap<>(values);
+        result.put("status", "LEGACY_RECORDED");
+        if (ancillaryExcluded(snapshot.getMerchant_key())) result.put("attribution_warning", "LEGACY_STORED_FACTS_NOT_RECLASSIFIED");
+        return result;
+    }
+
+    private String printedFinancialFen(Object value) {
+        return value == null ? "未提供" : String.format(java.util.Locale.ROOT, "¥%.2f", toDouble(value) / 100.0);
+    }
+
+    private static boolean ancillaryExcluded(String merchantKey) {
+        return merchantKey != null && !merchantKey.trim().isEmpty()
+                && !"ALL".equalsIgnoreCase(merchantKey) && !"default".equalsIgnoreCase(merchantKey);
+    }
+
+    private static Map<String, Object> ancillarySummary(Map<String, Object> values, String merchantKey) {
+        Map<String, Object> result = new LinkedHashMap<>(values);
+        if (ancillaryExcluded(merchantKey)) {
+            result.replaceAll((key, value) -> null);
+            result.put("status", "NOT_ATTRIBUTABLE_TO_PAYMENT_MERCHANT");
+        } else result.put("status", "OBSERVED_SHOP_SCOPE");
+        return result;
+    }
+
+    private String strictFinancialJson(Object value) {
+        try {
+            return objectMapper.writeValueAsString(value);
+        } catch (Exception failure) {
+            throw new ApiException(500, "FINANCIAL_FACT_SERIALIZATION_FAILED", "财务事实无法完整记录，禁止封账");
+        }
+    }
+
+    private Map<String, Object> recordedBridge(DailyCloseSnapshot snapshot) {
+        if (snapshot.getFinancial_bridge_json() == null || snapshot.getFinancial_bridge_json().trim().isEmpty()) {
+            return Collections.<String, Object>singletonMap("status", "NOT_RECORDED");
+        }
+        return fromJsonMap(snapshot.getFinancial_bridge_json());
+    }
+
+    private String windowProjectionFingerprint(Integer shopId, Date[] win) {
+        Map<String, Object> facts = new LinkedHashMap<>();
+        facts.put("shop_id", shopId);
+        facts.put("window", Arrays.asList(win[0].getTime(), win[1].getTime()));
+        List<Order> rows = orderService.list(new QueryWrapper<Order>().eq("shop_id", shopId)
+                .and(w -> w.ge("pay_time", win[0]).lt("pay_time", win[1])
+                        .or(ow -> ow.isNull("pay_time").ge("order_time", win[0]).lt("order_time", win[1])))
+                .orderByAsc("id"));
+        List<Object> orderFacts = new ArrayList<>();
+        for (Order o : rows) orderFacts.add(Arrays.asList(o.getId(), o.getOrder_no(), o.getMerchantId(),
+                o.getMerchant_key(), o.getTransac_status(), o.getOrder_receiving(), o.getIs_test(),
+                o.getPay_time(), o.getOrder_time(), o.getSett_amount(), o.getService_fee(), o.getDiscount_amount(),
+                o.getRefund_amount(), o.getPay_amount_gift(), o.getPay_amount_balance(), o.getPay_amount_cash(),
+                o.getPay_amount_wechat(), o.getPay_amount_alipay(), o.getPayment_method()));
+        facts.put("orders", orderFacts);
+        facts.put("ledgers", paymentLedgerMapper.selectList(new QueryWrapper<PaymentLedger>()
+                .eq("shop_id", shopId).ge("occurred_at", win[0]).lt("occurred_at", win[1]).orderByAsc("id")));
+        facts.put("cash", cashMovementMapper.selectList(new QueryWrapper<CashMovement>()
+                .eq("shop_id", shopId).ge("occurred_at", win[0]).lt("occurred_at", win[1]).orderByAsc("id")));
+        facts.put("recharges", memberRechargeService.list(new QueryWrapper<MemberRecharge>().eq("shop_id", shopId)
+                .and(w -> w.ge("pay_time", win[0]).lt("pay_time", win[1])
+                        .or(ow -> ow.isNull("pay_time").ge("created_at", win[0]).lt("created_at", win[1])))
+                .orderByAsc("id")));
+        facts.put("receivable", receivableSummary(shopId, win).toMap());
+        String businessDay = win[0].toInstant().atOffset(BUSINESS_OFFSET).toLocalDate().toString();
+        facts.put("drawers", drawerSessionMapper.selectList(new QueryWrapper<DrawerSession>()
+                .eq("shop_id", shopId).eq("business_day", businessDay).orderByAsc("id")));
+        return sha256Hex(strictFinancialJson(facts));
     }
 
     private Map<String, Long> windowWatermarks(Integer shopId, Date[] win) {
@@ -1551,7 +2059,7 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
             sb.append(String.format("优惠折扣:        -¥%.2f\n", toDouble(sales.get("discount_amount"))));
             sb.append(String.format("退款总额:        -¥%.2f\n", toDouble(sales.get("refund_amount"))));
             sb.append(String.format("净销售额:        ¥%.2f\n", toDouble(sales.get("net_sales"))));
-            sb.append(String.format("实际收款合计:    ¥%.2f\n", toDouble(report.get("total_collections_fen")) / 100.0));
+            sb.append("实际收款合计:    ").append(printedFinancialFen(report.get("total_collections_fen"))).append("\n");
             sb.append(String.format("成交笔数:        %s 笔\n", sales.get("order_count")));
             sb.append(line);
         }
@@ -1560,11 +2068,11 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
         if (receivableValue instanceof Map) {
             Map<?, ?> receivable = (Map<?, ?>) receivableValue;
             sb.append("【挂账与应收】\n");
-            sb.append(String.format("新增挂账:        ¥%.2f\n", toDouble(receivable.get("charged_fen")) / 100.0));
-            sb.append(String.format("应收回款:        ¥%.2f\n", toDouble(receivable.get("collected_fen")) / 100.0));
-            sb.append(String.format("坏账核销:        ¥%.2f\n", toDouble(receivable.get("writeoff_fen")) / 100.0));
-            sb.append(String.format("挂账撤销:        ¥%.2f\n", toDouble(receivable.get("reversed_fen")) / 100.0));
-            sb.append(String.format("期末应收余额:    ¥%.2f\n", toDouble(receivable.get("outstanding_fen")) / 100.0));
+            sb.append("新增挂账:    ").append(printedFinancialFen(receivable.get("charged_fen"))).append("\n");
+            sb.append("应收回款:    ").append(printedFinancialFen(receivable.get("collected_fen"))).append("\n");
+            sb.append("坏账核销:    ").append(printedFinancialFen(receivable.get("writeoff_fen"))).append("\n");
+            sb.append("挂账撤销:    ").append(printedFinancialFen(receivable.get("reversed_fen"))).append("\n");
+            sb.append("期末应收余额:    ").append(printedFinancialFen(receivable.get("outstanding_fen"))).append("\n");
             sb.append(line);
         }
 
@@ -1572,10 +2080,10 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
         if (rechargeValue instanceof Map) {
             Map<?, ?> recharge = (Map<?, ?>) rechargeValue;
             sb.append("【会员充值】\n");
-            sb.append(String.format("充值本金实收:    ¥%.2f\n", toDouble(recharge.get("principal_fen")) / 100.0));
-            sb.append(String.format("活动赠送:        ¥%.2f\n", toDouble(recharge.get("gift_fen")) / 100.0));
-            sb.append(String.format("会员入账合计:    ¥%.2f\n", toDouble(recharge.get("credited_total_fen")) / 100.0));
-            sb.append(String.format("充值成功笔数:    %s 笔\n", recharge.get("success_count")));
+            sb.append("充值本金实收:    ").append(printedFinancialFen(recharge.get("principal_fen"))).append("\n");
+            sb.append("活动赠送:    ").append(printedFinancialFen(recharge.get("gift_fen"))).append("\n");
+            sb.append("会员入账合计:    ").append(printedFinancialFen(recharge.get("credited_total_fen"))).append("\n");
+            sb.append("充值成功笔数:    ").append(recharge.get("success_count") == null ? "未提供" : recharge.get("success_count") + " 笔").append("\n");
             sb.append(line);
         }
 
@@ -1639,10 +2147,16 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
     }
 
     private Shop resolveShop(Integer shopId) {
+        return resolveShop(shopId, false);
+    }
+
+    private Shop resolveShop(Integer shopId, boolean forUpdate) {
         if (shopId == null || shopId <= 0) {
             throw new ApiException(4001, "SHOP_CONTEXT_MISSING", "缺少已授权的门店上下文");
         }
-        Shop shop = shopService.getById(shopId);
+        Shop shop = forUpdate
+                ? shopService.getOne(new QueryWrapper<Shop>().eq("id", shopId).last("FOR UPDATE"), false)
+                : shopService.getById(shopId);
         if (shop == null) {
             throw new ApiException(404, "SHOP_NOT_FOUND", "门店不存在");
         }
@@ -1665,12 +2179,19 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
      * 作为兼容锚点；一旦存在快照，后续只能处理最早缺口或最早 REOPENED 营业日。
      */
     private CloseSequenceContext resolveCloseSequence(Shop shop) {
+        return resolveCloseSequence(shop, false);
+    }
+
+    private CloseSequenceContext resolveCloseSequence(Shop shop, boolean forUpdate) {
         LocalDate currentBusinessDay = ShopBusinessWindowResolver.operationalBusinessDay(shop, LocalDateTime.now());
-        List<DailyCloseSnapshot> snapshots = snapshotMapper.selectList(
-                new QueryWrapper<DailyCloseSnapshot>()
+        QueryWrapper<DailyCloseSnapshot> query = new QueryWrapper<DailyCloseSnapshot>()
                         .eq("shop_id", shop.getId())
                         .le("business_day", currentBusinessDay.toString())
-                        .orderByAsc("business_day"));
+                        .orderByAsc("business_day");
+        if (forUpdate) {
+            query.last("FOR UPDATE");
+        }
+        List<DailyCloseSnapshot> snapshots = snapshotMapper.selectList(query);
         if (snapshots == null || snapshots.isEmpty()) {
             return new CloseSequenceContext(currentBusinessDay, currentBusinessDay, 1,
                     false, Collections.emptyMap());
@@ -1680,7 +2201,11 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
         for (DailyCloseSnapshot snapshot : snapshots) {
             LocalDate day = snapshotBusinessDay(snapshot);
             if (day != null && !day.isAfter(currentBusinessDay)) {
-                byDay.put(day, snapshot);
+                // Every historical day anchors the sequence, but only ALL seals the shop-wide day.
+                byDay.putIfAbsent(day, null);
+                if ("ALL".equalsIgnoreCase(snapshot.getMerchant_key())) {
+                    byDay.put(day, snapshot);
+                }
             }
         }
         if (byDay.isEmpty()) {
@@ -1706,13 +2231,18 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
         return new CloseSequenceContext(currentBusinessDay, next, pending, true, byDay);
     }
 
-    private LocalDate resolveCloseSettlementDay(
-            Shop shop, String requestedDate, CloseSequenceContext sequence) {
-        LocalDate requested = requestedDate == null || requestedDate.trim().isEmpty()
+    private LocalDate resolveRequestedCloseDay(Shop shop, String requestedDate, CloseSequenceContext sequence) {
+        return requestedDate == null || requestedDate.trim().isEmpty()
                 ? (sequence.hasHistory ? sequence.nextCloseBusinessDay : sequence.currentBusinessDay)
                 : resolveSettlementDay(shop, requestedDate);
-        boolean existingClosed = sequence.snapshotByDay.containsKey(requested)
-                && DailyCloseSnapshot.STATE_CLOSED.equals(sequence.snapshotByDay.get(requested).getState());
+    }
+
+    private LocalDate resolveCloseSettlementDay(
+            Shop shop, String requestedDate, CloseSequenceContext sequence) {
+        LocalDate requested = resolveRequestedCloseDay(shop, requestedDate, sequence);
+        DailyCloseSnapshot existingSnapshot = sequence.snapshotByDay.get(requested);
+        boolean existingClosed = existingSnapshot != null
+                && DailyCloseSnapshot.STATE_CLOSED.equals(existingSnapshot.getState());
         if (requested.isAfter(sequence.currentBusinessDay)
                 || (sequence.hasHistory && !requested.equals(sequence.nextCloseBusinessDay) && !existingClosed)) {
             Map<String, Object> details = new LinkedHashMap<>();
@@ -1837,7 +2367,7 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
         summary.put("reversed_fen", valueOrZero(snapshot.getReceivable_reversed_fen()));
         summary.put("outstanding_fen", valueOrZero(snapshot.getReceivable_outstanding_fen()));
         summary.put("cutoff_ledger_id", valueOrZero(snapshot.getCutoff_receivable_ledger_id()));
-        return summary;
+        return recordedAncillarySummary(summary, snapshot);
     }
 
     private static String sha256Hex(String input) {
@@ -1872,7 +2402,6 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
         // 查询当前营业日内未结账的订单
         QueryWrapper<Order> q = new QueryWrapper<Order>()
                 .eq("shop_id", shop.getId())
-                .eq("merchantId", "1")
                 .eq("transac_status", "unsettled")
                 .ge("order_time", win[0]).lt("order_time", win[1]);
         List<Order> openOrders = orderService.list(q);
@@ -1997,4 +2526,55 @@ public class DailyCloseServiceImpl extends ServiceImpl<DailyCloseSnapshotMapper,
             log.warn("一键作废订单查询明细回退库存异常 orderId={}: {}", orderId, ex.getMessage());
         }
     }
+
+    private List<Map<String, Object>> resolveAvailableMerchants(Integer shopId) {
+        List<Map<String, Object>> list = new ArrayList<>();
+        Map<String, Object> allOpt = new LinkedHashMap<>();
+        allOpt.put("key", "ALL");
+        allOpt.put("name", "全部商户");
+        allOpt.put("mch_id", "");
+        list.add(allOpt);
+
+        Set<String> seenKeys = new HashSet<>();
+        if (paymentMerchantConfigMapper != null && shopId != null) {
+            try {
+                QueryWrapper<PaymentMerchantConfigEntity> qw = new QueryWrapper<PaymentMerchantConfigEntity>()
+                        .in("shop_id", Arrays.asList(shopId, 0))
+                        .eq("channel", "wechat")
+                        .orderByAsc("shop_id", "id");
+                List<PaymentMerchantConfigEntity> rows = paymentMerchantConfigMapper.selectList(qw);
+                if (rows != null) {
+                    for (PaymentMerchantConfigEntity row : rows) {
+                        String mk = row.getMerchant_key();
+                        if (StringUtils.hasText(mk) && seenKeys.add(mk.trim())) {
+                            Map<String, Object> opt = new LinkedHashMap<>();
+                            opt.put("key", mk.trim());
+                            String displayName = "default".equalsIgnoreCase(mk) ? "门店主商户" : ("small_amount".equalsIgnoreCase(mk) ? "小额商户" : mk);
+                            if (StringUtils.hasText(row.getMch_id())) {
+                                displayName += " (" + row.getMch_id() + ")";
+                            }
+                            opt.put("name", displayName);
+                            opt.put("mch_id", row.getMch_id() != null ? row.getMch_id() : "");
+                            double feeRate = (row.getFee_rate() != null) ? row.getFee_rate().doubleValue() : 0.006;
+                            opt.put("fee_rate", feeRate);
+                            list.add(opt);
+                        }
+                    }
+                }
+            } catch (Exception e) {
+                log.warn("获取门店微信商户配置列表异常 shopId={}: {}", shopId, e.getMessage());
+            }
+        }
+
+        if (!seenKeys.contains("default")) {
+            Map<String, Object> defOpt = new LinkedHashMap<>();
+            defOpt.put("key", "default");
+            defOpt.put("name", "门店主商户");
+            defOpt.put("mch_id", "");
+            defOpt.put("fee_rate", 0.006);
+            list.add(defOpt);
+        }
+        return list;
+    }
+
 }

@@ -1,0 +1,31 @@
+package com.lanf.service;
+
+import com.lanf.entity.UserCoupon;
+import com.lanf.mapper.CouponMapper;
+import com.lanf.mapper.UserCouponMapper;
+import org.junit.jupiter.api.*;
+import org.springframework.test.util.AopTestUtils;
+import org.springframework.test.util.ReflectionTestUtils;
+import java.lang.reflect.Proxy;
+import java.util.*;
+import java.util.concurrent.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Additional current-source regression: real SQL executes before affected-row/identity fault injection. */
+public class CouponGrantWriteBoundaryMySqlTest {
+ CouponGrantConservationMySqlTest fixture=new CouponGrantConservationMySqlTest();
+ @BeforeAll static void start() throws Exception {CouponGrantConservationMySqlTest.start();}
+ @AfterAll static void stop(){CouponGrantConservationMySqlTest.close();}
+ @BeforeEach void setup() throws Exception {fixture.schema();InviteEventFixtureSchema.ensure();CouponGrantConservationMySqlTest.wireServices();}
+ Object authority(){Object target=AopTestUtils.getTargetObject(CouponGrantConservationMySqlTest.service);return ReflectionTestUtils.getField(target,"couponIssuanceService");}
+ @Test void zeroInsertAffectedRowsCannotReturnSuccess(){UserCouponMapper real=CouponGrantConservationMySqlTest.ss.getMapper(UserCouponMapper.class);Object altered=Proxy.newProxyInstance(getClass().getClassLoader(),new Class[]{UserCouponMapper.class},(p,m,a)->{Object result=m.invoke(real,a);return m.getName().equals("insert")?0:result;});ReflectionTestUtils.setField(authority(),"userCouponMapper",altered);assertFalse(fixture.receive("original",1));fixture.zero();assertEquals(0,CouponGrantConservationMySqlTest.notices.get());}
+ @Test void missingGeneratedIdentityCannotReturnSuccess(){UserCouponMapper real=CouponGrantConservationMySqlTest.ss.getMapper(UserCouponMapper.class);Object altered=Proxy.newProxyInstance(getClass().getClassLoader(),new Class[]{UserCouponMapper.class},(p,m,a)->{Object result=m.invoke(real,a);if(m.getName().equals("insert"))((UserCoupon)a[0]).setId(null);return result;});ReflectionTestUtils.setField(authority(),"userCouponMapper",altered);assertFalse(fixture.receive("original",1));fixture.zero();}
+ @Test void zeroReservationAffectedRowsRollsBackActualCombinedSql(){CouponMapper real=CouponGrantConservationMySqlTest.coupons;Object altered=Proxy.newProxyInstance(getClass().getClassLoader(),new Class[]{CouponMapper.class},(p,m,a)->{Object result=m.invoke(real,a);return m.getName().equals("reserveIssuance")?0:result;});ReflectionTestUtils.setField(authority(),"couponMapper",altered);assertFalse(fixture.receive("original",1));fixture.zero();}
+ @Test void counterOverflowRejectsWithoutRepair(){CouponGrantConservationMySqlTest.db.update("UPDATE t_coupon SET granted_count=2147483647 WHERE id=1");assertFalse(fixture.receive("original",1));assertEquals(0,fixture.count());assertEquals(10,fixture.stock());assertEquals(Integer.MAX_VALUE,fixture.granted());}
+ @Test void nullStockRejectsWithoutRepair(){CouponGrantConservationMySqlTest.db.update("UPDATE t_coupon SET stock=NULL WHERE id=1");assertFalse(fixture.receive("original",1));assertEquals(0,fixture.count());assertNull(CouponGrantConservationMySqlTest.db.queryForObject("SELECT stock FROM t_coupon WHERE id=1",Integer.class));}
+ @Test void nullCounterUnlimitedStockCreatesOneCheckedRow(){CouponGrantConservationMySqlTest.db.update("UPDATE t_coupon SET granted_count=NULL,stock=-1 WHERE id=1");assertTrue(fixture.receive("original",1));assertEquals(1,fixture.count());assertEquals(1,fixture.granted());assertEquals(-1,fixture.stock());}
+ @Test void trustedBatchSecondRecipientFailureRollsBackAll(){CouponGrantConservationMySqlTest.db.execute("CREATE TRIGGER wi130_fail BEFORE INSERT ON t_user_coupon FOR EACH ROW BEGIN IF NEW.user_openid='other' THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='synthetic batch second failure'; END IF; END");assertThrows(RuntimeException.class,()->CouponGrantConservationMySqlTest.service.grantCouponsTrusted(Arrays.asList("original","other"),1L));fixture.zero();assertEquals(0,CouponGrantConservationMySqlTest.notices.get());}
+ @Test void distinctOriginalAliasesMayLegitimatelyCreditSameCanonicalTwice(){fixture.actualMerge();assertEquals(Integer.valueOf(0),CouponGrantConservationMySqlTest.service.grantCouponsTrusted(Arrays.asList("original","canonical"),1L).getCode());assertEquals(2,fixture.count());assertEquals(2,fixture.granted());assertEquals(8,fixture.stock());assertEquals(2,CouponGrantConservationMySqlTest.db.queryForObject("SELECT COUNT(*) FROM t_user_coupon WHERE user_openid='canonical'",Integer.class));assertEquals(2,CouponGrantConservationMySqlTest.db.queryForObject("SELECT COUNT(DISTINCT source_user_openid) FROM t_user_coupon",Integer.class));}
+ @Test void originalProvenanceCannotBeChangedByEntityUpdate(){assertTrue(fixture.trusted("original",1));UserCouponMapper m=CouponGrantConservationMySqlTest.ss.getMapper(UserCouponMapper.class);UserCoupon row=m.selectById(CouponGrantConservationMySqlTest.db.queryForObject("SELECT id FROM t_user_coupon",Long.class));row.setSource_user_id(3);row.setSource_user_openid("other");row.setStatus(2);assertEquals(1,m.updateById(row));assertEquals("original",CouponGrantConservationMySqlTest.db.queryForObject("SELECT source_user_openid FROM t_user_coupon",String.class));assertEquals(1,CouponGrantConservationMySqlTest.db.queryForObject("SELECT source_user_id FROM t_user_coupon",Integer.class));}
+ @Test void reversedMultiRecipientAliasOrderUsesAscendingUnion() throws Exception {CouponGrantConservationMySqlTest.db.update("UPDATE t_user SET merged_into_user_id=1 WHERE id IN (2,3)");ExecutorService pool=Executors.newFixedThreadPool(2);CountDownLatch go=new CountDownLatch(1);try{Future<?>a=pool.submit(()->{go.await();return CouponGrantConservationMySqlTest.service.grantCouponsTrusted(Arrays.asList("other","canonical"),1L);});Future<?>b=pool.submit(()->{go.await();return CouponGrantConservationMySqlTest.service.grantCouponsTrusted(Arrays.asList("canonical","other"),1L);});go.countDown();a.get(20,TimeUnit.SECONDS);b.get(20,TimeUnit.SECONDS);assertEquals(4,fixture.count());assertEquals(4,fixture.granted());assertEquals(6,fixture.stock());assertEquals(4,CouponGrantConservationMySqlTest.db.queryForObject("SELECT COUNT(*) FROM t_user_coupon WHERE user_openid='original'",Integer.class));}finally{pool.shutdownNow();}}
+}

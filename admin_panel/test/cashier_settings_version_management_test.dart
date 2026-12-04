@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:admin_panel_flutter/src/features/cashier_settings/data/cashier_settings_repository.dart';
 import 'package:admin_panel_flutter/src/features/cashier_settings/domain/cashier_settings.dart';
 import 'package:admin_panel_flutter/src/features/cashier_settings/presentation/cashier_settings_page.dart';
+import 'package:admin_panel_flutter/src/features/cashier_settings/presentation/cashier_management_hub_page.dart';
 import 'package:admin_panel_flutter/src/features/cashier_settings/presentation/cashier_settings_version_page.dart';
 import 'package:admin_panel_flutter/src/features/cashier_payment/data/cashier_payment_repository.dart';
 import 'package:admin_panel_flutter/src/features/version_upgrade/data/app_version_management_repository.dart';
@@ -185,7 +186,7 @@ void main() {
   );
   group('Cashier Settings Version Management Access Control & UI Tests', () {
     testWidgets(
-        'S01: Ordinary cashier WITHOUT admin:super does NOT see Version Management in Settings',
+        'S01: Ordinary cashier WITHOUT admin:super does NOT see Version Management in Settings or Hub',
         (tester) async {
       await tester.binding.setSurfaceSize(const Size(1280, 800));
 
@@ -205,36 +206,50 @@ void main() {
 
       // 应显示系统设置标题
       expect(find.text('系统设置'), findsOneWidget);
-      // 应显示店铺信息等常规设置
-      expect(find.text('店铺信息'), findsOneWidget);
-      // 必须绝对不展示「版本管理」磁贴
+      // 设置页不展示业务管理磁贴
+      expect(find.byKey(const Key('settings-tile-店铺信息')), findsNothing);
       expect(find.text('版本管理'), findsNothing);
+
+      // 管理中台对普通收银员隐藏版本管理
+      await tester.pumpWidget(
+        _wrapWithTokens(
+          CashierManagementHubPage(
+            repository: MockCashierSettingsRepository(),
+            paymentRepository: MockCashierPaymentRepository(),
+            storeName: '测试总店',
+            kdsAvailable: true,
+            permissions: const {'cashier:operate'},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('manage-nav-version')), findsNothing);
     },
     );
 
     testWidgets(
-        'S02: Super admin WITH admin:super SEES Version Management in Settings',
+        'S02: Super admin WITH admin:super SEES Version Management in Management Hub',
         (tester) async {
       await tester.binding.setSurfaceSize(const Size(1280, 800));
 
       await tester.pumpWidget(
         _wrapWithTokens(
-          CashierSettingsPage(
+          CashierManagementHubPage(
             repository: MockCashierSettingsRepository(),
             paymentRepository: MockCashierPaymentRepository(),
             storeName: '测试总店',
             kdsAvailable: true,
             permissions: const {'cashier:operate', 'admin:super'},
+            isSuperAdmin: true,
           ),
         ),
       );
 
       await tester.pumpAndSettle();
 
-      expect(find.text('系统设置'), findsOneWidget);
-      // 必须展示「版本管理」磁贴
-      expect(find.text('版本管理'), findsOneWidget);
-      expect(find.text('平台策略·灰度发布·升级控制'), findsOneWidget);
+      // 管理中台展示版本管理
+      expect(find.byKey(const Key('manage-nav-version')), findsOneWidget);
+      expect(find.text('版本管理'), findsWidgets);
     },
     );
 

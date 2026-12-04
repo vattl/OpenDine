@@ -1,7 +1,7 @@
 package com.lanf.service.impl;
 
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.extension.service.impl.ServiceImpl;
+import com.lanf.common.ApiException;
 import com.lanf.entity.MemberCrossShopClearing;
 import com.lanf.entity.ShopMemberWallet;
 import com.lanf.entity.SystemConfig;
@@ -9,14 +9,15 @@ import com.lanf.entity.User;
 import com.lanf.mapper.MemberCrossShopClearingMapper;
 import com.lanf.mapper.ShopMemberWalletMapper;
 import com.lanf.mapper.SystemConfigMapper;
+import com.lanf.mapper.UserMapper;
 import com.lanf.service.IShopMemberWalletService;
 import com.lanf.service.IUserService;
+import com.lanf.service.support.MemberAssetCoordinator;
 import com.lanf.util.SystemConfigTableSupport;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -29,6 +30,15 @@ public class ShopMemberWalletServiceImpl extends ServiceImpl<ShopMemberWalletMap
     private static final Logger log = LoggerFactory.getLogger(ShopMemberWalletServiceImpl.class);
 
     @Autowired
+    private MemberAssetCoordinator assetCoordinator;
+
+    @Autowired
+    private com.lanf.service.WalletRefundAuthority walletRefundAuthority;
+
+    @Autowired
+    private UserMapper userMapper;
+
+    @Autowired
     private SystemConfigMapper systemConfigMapper;
 
     @Autowired
@@ -39,6 +49,12 @@ public class ShopMemberWalletServiceImpl extends ServiceImpl<ShopMemberWalletMap
 
     @Autowired(required = false)
     private IUserService userService;
+
+    private void requireWalletDependencies() {
+        if (assetCoordinator == null || userMapper == null || baseMapper == null) {
+            throw new IllegalStateException("ShopMemberWalletServiceImpl required dependencies are not initialized");
+        }
+    }
 
     @Override
     public boolean isCrossShopBalanceEnabled(Integer shopId) {
@@ -90,168 +106,446 @@ public class ShopMemberWalletServiceImpl extends ServiceImpl<ShopMemberWalletMap
 
     @Override
     public BigDecimal getAvailableBalanceForShop(Integer userId, Integer shopId) {
-        if (userId == null || shopId == null) {
-            return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal zero = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        if (userId == null || userId <= 0 || shopId == null || shopId <= 0) {
+            return zero;
+        }
+        User u = userMapper != null ? userMapper.selectById(userId) : (userService != null ? userService.getById(userId) : null);
+        if (u == null || u.getMerged_into_user_id() != null) {
+            return zero;
         }
         ShopMemberWallet wallet = baseMapper.selectByUserAndShop(userId, shopId);
         if (wallet != null) {
-            BigDecimal p = wallet.getPrincipal_balance() != null ? wallet.getPrincipal_balance() : BigDecimal.ZERO;
-            BigDecimal g = wallet.getGift_balance() != null ? wallet.getGift_balance() : BigDecimal.ZERO;
+            if (!isWalletRowNonNegative(wallet)) {
+                return zero;
+            }
+            BigDecimal p = MemberAssetCoordinator.normalizeMoney(wallet.getPrincipal_balance());
+            BigDecimal g = MemberAssetCoordinator.normalizeMoney(wallet.getGift_balance());
             return p.add(g).setScale(2, RoundingMode.HALF_UP);
         }
-        // 如果该用户在 t_shop_member_wallet 无任何记录，可能是历史用户，检查总余额
+        // 如果该用户在 t_shop_member_wallet 无任何记录，可能是历史活跃未合并用户，检查总余额
         List<ShopMemberWallet> anyWallets = baseMapper.selectWalletsWithBalance(userId);
-        if (anyWallets == null || anyWallets.isEmpty()) {
-            if (userService != null) {
-                User u = userService.getById(userId);
-                if (u != null && u.getBalance() != null && u.getBalance().compareTo(BigDecimal.ZERO) > 0) {
-                    // 历史用户默认将余额归属默认门店(shopId=1)
-                    if (shopId == 1) {
-                        return u.getBalance().setScale(2, RoundingMode.HALF_UP);
+        if ((anyWallets == null || anyWallets.isEmpty()) && shopId == 1) {
+            if (MemberAssetCoordinator.isUserAssetSplitConsistent(u)
+                    && u.getBalance() != null
+                    && u.getBalance().compareTo(BigDecimal.ZERO) > 0) {
+                return u.getBalance().setScale(2, RoundingMode.HALF_UP);
+            }
+        }
+        return zero;
+    }
+
+    @Override
+    public void addBalance(Integer userId, Integer shopId, BigDecimal principal, BigDecimal gift) {
+        requireWalletDependencies();
+        if (userId == null || userId <= 0) {
+            throw new ApiException(400, "INVALID_USER_ID", "门店钱包入账会员ID无效");
+        }
+        final int targetShopId = (shopId != null && shopId > 0) ? shopId : 1;
+        final BigDecimal p = principal != null
+                ? principal.setScale(2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        final BigDecimal g = gift != null
+                ? gift.setScale(2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        if (p.compareTo(BigDecimal.ZERO) < 0 || g.compareTo(BigDecimal.ZERO) < 0) {
+            throw new ApiException(400, "NEGATIVE_WALLET_CREDIT", "门店钱包入账本金或赠送金不能为负数");
+        }
+        if (p.compareTo(BigDecimal.ZERO) == 0 && g.compareTo(BigDecimal.ZERO) == 0) {
+            return;
+        }
+
+        assetCoordinator.executeInTransactionWithRetry(attempt -> {
+            User canonical = assetCoordinator.lockCanonicalUserForCredit(userMapper, userId);
+            Integer canonicalUserId = canonical.getId();
+            ShopMemberWallet wallet = baseMapper.selectByUserAndShopForUpdate(canonicalUserId, targetShopId);
+            Date now = new Date();
+            if (wallet == null) {
+                ShopMemberWallet created = ShopMemberWallet.builder()
+                        .user_id(canonicalUserId)
+                        .shop_id(targetShopId)
+                        .principal_balance(p)
+                        .gift_balance(g)
+                        .total_recharge_principal(p)
+                        .total_recharge_gift(g)
+                        .created_at(now)
+                        .updated_at(now)
+                        .build();
+                int inserted = baseMapper.insert(created);
+                if (inserted != 1) {
+                    throw new ApiException(409, "WALLET_INSERT_FAILED",
+                            "创建门店会员钱包失败: userId=" + canonicalUserId + ", shopId=" + targetShopId);
+                }
+            } else {
+                validateWalletRowOrThrow(wallet);
+                int updated = baseMapper.addWalletAssets(wallet.getId(), p, g, p, g, now);
+                if (updated != 1) {
+                    throw new ApiException(409, "WALLET_CREDIT_UPDATE_FAILED",
+                            "门店会员钱包原子入账失败: walletId=" + wallet.getId());
+                }
+            }
+            return null;
+        });
+    }
+
+    @Override
+    public boolean deductBalanceSplitIfEnough(Integer userId, Integer shopId, BigDecimal principal, BigDecimal gift) {
+        requireWalletDependencies();
+        if (userId == null || userId <= 0 || shopId == null || shopId <= 0) {
+            return false;
+        }
+        final BigDecimal reqP = principal != null
+                ? principal.setScale(2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        final BigDecimal reqG = gift != null
+                ? gift.setScale(2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        if (reqP.compareTo(BigDecimal.ZERO) < 0 || reqG.compareTo(BigDecimal.ZERO) < 0) {
+            return false;
+        }
+        if (reqP.compareTo(BigDecimal.ZERO) == 0 && reqG.compareTo(BigDecimal.ZERO) == 0) {
+            return false;
+        }
+
+        return assetCoordinator.executeInTransactionWithRetry(attempt -> {
+            User activeUser = assetCoordinator.lockActiveUserForDebit(userMapper, userId);
+            if (activeUser == null) {
+                return false;
+            }
+            ShopMemberWallet wallet = baseMapper.selectByUserAndShopForUpdate(activeUser.getId(), shopId);
+            if (wallet == null || !isWalletRowNonNegative(wallet)) {
+                return false;
+            }
+            BigDecimal p = MemberAssetCoordinator.normalizeMoney(wallet.getPrincipal_balance());
+            BigDecimal g = MemberAssetCoordinator.normalizeMoney(wallet.getGift_balance());
+            if (p.compareTo(reqP) < 0 || g.compareTo(reqG) < 0) {
+                return false;
+            }
+            int updated = baseMapper.subtractWalletSplitIfEnough(wallet.getId(), reqP, reqG, new Date());
+            if (updated != 1) {
+                throw new ApiException(409, "WALLET_DEDUCT_CONFLICT",
+                        "门店会员钱包原子扣减失败: walletId=" + wallet.getId());
+            }
+            return true;
+        });
+    }
+
+    @Override
+    public boolean deductBalance(Integer userId, Integer shopId, BigDecimal amount) {
+        requireWalletDependencies();
+        if (userId == null || userId <= 0 || amount == null) {
+            return false;
+        }
+        final BigDecimal amt = amount.setScale(2, RoundingMode.HALF_UP);
+        if (amt.compareTo(BigDecimal.ZERO) <= 0) {
+            return false;
+        }
+        final int targetShopId = (shopId != null && shopId > 0) ? shopId : 1;
+
+        return assetCoordinator.executeInTransactionWithRetry(attempt -> {
+            User activeUser = assetCoordinator.lockActiveUserForDebit(userMapper, userId);
+            if (activeUser == null) {
+                return false;
+            }
+            ShopMemberWallet wallet = baseMapper.selectByUserAndShopForUpdate(activeUser.getId(), targetShopId);
+            if (wallet == null || !isWalletRowNonNegative(wallet)) {
+                return false;
+            }
+            BigDecimal p = MemberAssetCoordinator.normalizeMoney(wallet.getPrincipal_balance());
+            BigDecimal g = MemberAssetCoordinator.normalizeMoney(wallet.getGift_balance());
+            if (p.add(g).compareTo(amt) < 0) {
+                return false;
+            }
+            BigDecimal deductP = p.min(amt);
+            BigDecimal deductG = amt.subtract(deductP);
+            int updated = baseMapper.subtractWalletSplitIfEnough(wallet.getId(), deductP, deductG, new Date());
+            if (updated != 1) {
+                throw new ApiException(409, "WALLET_DEDUCT_CONFLICT",
+                        "门店会员钱包原子扣减失败: walletId=" + wallet.getId());
+            }
+            return true;
+        });
+    }
+
+    @Override
+    public boolean deductLocalBalanceSplit(Integer userId, Integer shopId, BigDecimal principal, BigDecimal gift) {
+        return deductBalanceSplitIfEnough(userId, shopId, principal, gift);
+    }
+
+    @Override
+    public boolean deductAndClearBalance(Integer userId, Integer consumeShopId, BigDecimal principal, BigDecimal gift, String orderNo) {
+        requireWalletDependencies();
+        if (userId == null || userId <= 0 || consumeShopId == null || consumeShopId <= 0) {
+            return false;
+        }
+        final BigDecimal reqP = principal != null
+                ? principal.setScale(2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        final BigDecimal reqG = gift != null
+                ? gift.setScale(2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        if (reqP.compareTo(BigDecimal.ZERO) < 0 || reqG.compareTo(BigDecimal.ZERO) < 0) {
+            return false;
+        }
+        if (reqP.compareTo(BigDecimal.ZERO) == 0 && reqG.compareTo(BigDecimal.ZERO) == 0) {
+            return assetCoordinator.executeInTransactionWithRetry(attempt ->
+                    assetCoordinator.lockActiveUserForDebit(userMapper, userId) != null);
+        }
+
+        return assetCoordinator.executeInTransactionWithRetry(attempt -> {
+            User activeUser = assetCoordinator.lockActiveUserForDebit(userMapper, userId);
+            if (activeUser == null) {
+                return false;
+            }
+
+            boolean crossShopEnabled = isCrossShopBalanceEnabled(consumeShopId);
+            List<ShopMemberWallet> lockedWallets;
+            if (crossShopEnabled) {
+                lockedWallets = baseMapper.selectWalletsByUserForUpdate(activeUser.getId());
+            } else {
+                ShopMemberWallet localOnly = baseMapper.selectByUserAndShopForUpdate(activeUser.getId(), consumeShopId);
+                lockedWallets = localOnly != null ? Collections.singletonList(localOnly) : Collections.emptyList();
+            }
+            if (lockedWallets == null || lockedWallets.isEmpty()) {
+                return false;
+            }
+
+            List<ShopMemberWallet> orderedCandidates = new ArrayList<>();
+            for (ShopMemberWallet w : lockedWallets) {
+                if (!isWalletRowNonNegative(w)) {
+                    return false;
+                }
+                if (consumeShopId.equals(w.getShop_id())) {
+                    orderedCandidates.add(w);
+                }
+            }
+            if (crossShopEnabled) {
+                for (ShopMemberWallet w : lockedWallets) {
+                    if (!consumeShopId.equals(w.getShop_id())) {
+                        orderedCandidates.add(w);
                     }
                 }
             }
-        }
-        return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
-    }
 
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public void addBalance(Integer userId, Integer shopId, BigDecimal principal, BigDecimal gift) {
-        if (userId == null) return;
-        int targetShopId = (shopId != null && shopId > 0) ? shopId : 1;
-        BigDecimal p = principal != null ? principal.setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
-        BigDecimal g = gift != null ? gift.setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
-
-        ShopMemberWallet wallet = baseMapper.selectByUserAndShop(userId, targetShopId);
-        if (wallet == null) {
-            wallet = ShopMemberWallet.builder()
-                    .user_id(userId)
-                    .shop_id(targetShopId)
-                    .principal_balance(p)
-                    .gift_balance(g)
-                    .total_recharge_principal(p)
-                    .total_recharge_gift(g)
-                    .created_at(new Date())
-                    .updated_at(new Date())
-                    .build();
-            baseMapper.insert(wallet);
-        } else {
-            BigDecimal curP = wallet.getPrincipal_balance() != null ? wallet.getPrincipal_balance() : BigDecimal.ZERO;
-            BigDecimal curG = wallet.getGift_balance() != null ? wallet.getGift_balance() : BigDecimal.ZERO;
-            BigDecimal totP = wallet.getTotal_recharge_principal() != null ? wallet.getTotal_recharge_principal() : BigDecimal.ZERO;
-            BigDecimal totG = wallet.getTotal_recharge_gift() != null ? wallet.getTotal_recharge_gift() : BigDecimal.ZERO;
-
-            wallet.setPrincipal_balance(curP.add(p));
-            wallet.setGift_balance(curG.add(g));
-            wallet.setTotal_recharge_principal(totP.add(p));
-            wallet.setTotal_recharge_gift(totG.add(g));
-            wallet.setUpdated_at(new Date());
-            baseMapper.updateById(wallet);
-        }
-    }
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public boolean deductBalance(Integer userId, Integer shopId, BigDecimal amount) {
-        if (userId == null || amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
-            return false;
-        }
-        int targetShopId = (shopId != null && shopId > 0) ? shopId : 1;
-        ShopMemberWallet wallet = baseMapper.selectByUserAndShop(userId, targetShopId);
-        if (wallet == null) {
-            return false;
-        }
-        BigDecimal p = wallet.getPrincipal_balance() != null ? wallet.getPrincipal_balance() : BigDecimal.ZERO;
-        BigDecimal g = wallet.getGift_balance() != null ? wallet.getGift_balance() : BigDecimal.ZERO;
-        BigDecimal total = p.add(g);
-        if (total.compareTo(amount) < 0) {
-            return false;
-        }
-        // 优先扣减本金，本金不足扣赠送
-        BigDecimal deductP = p.min(amount);
-        BigDecimal deductG = amount.subtract(deductP);
-        wallet.setPrincipal_balance(p.subtract(deductP));
-        wallet.setGift_balance(g.subtract(deductG));
-        wallet.setUpdated_at(new Date());
-        return baseMapper.updateById(wallet) > 0;
-    }
-
-    @Override
-    @Transactional(rollbackFor = Exception.class)
-    public boolean deductAndClearBalance(Integer userId, Integer consumeShopId, BigDecimal principal, BigDecimal gift, String orderNo) {
-        if (userId == null || consumeShopId == null) {
-            return false;
-        }
-        BigDecimal remP = principal != null ? principal.setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO;
-        BigDecimal remG = gift != null ? gift.setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO;
-
-        // 1. 先尝试从本消费门店钱包扣减
-        ShopMemberWallet localWallet = baseMapper.selectByUserAndShop(userId, consumeShopId);
-        if (localWallet != null) {
-            BigDecimal locP = localWallet.getPrincipal_balance() != null ? localWallet.getPrincipal_balance() : BigDecimal.ZERO;
-            BigDecimal locG = localWallet.getGift_balance() != null ? localWallet.getGift_balance() : BigDecimal.ZERO;
-
-            BigDecimal useP = locP.min(remP);
-            BigDecimal useG = locG.min(remG);
-
-            localWallet.setPrincipal_balance(locP.subtract(useP));
-            localWallet.setGift_balance(locG.subtract(useG));
-            localWallet.setUpdated_at(new Date());
-            baseMapper.updateById(localWallet);
-
-            remP = remP.subtract(useP);
-            remG = remG.subtract(useG);
-        }
-
-        // 如果本门店钱包已足够扣减，不需要跨店清算
-        if (remP.compareTo(BigDecimal.ZERO) <= 0 && remG.compareTo(BigDecimal.ZERO) <= 0) {
-            return true;
-        }
-
-        // 2. 本门店不足，需要跨店扣减
-        List<ShopMemberWallet> otherWallets = baseMapper.selectWalletsWithBalance(userId);
-        for (ShopMemberWallet other : otherWallets) {
-            if (other.getShop_id().equals(consumeShopId)) {
-                continue;
+            BigDecimal totalAvailP = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+            BigDecimal totalAvailG = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+            for (ShopMemberWallet w : orderedCandidates) {
+                totalAvailP = totalAvailP.add(MemberAssetCoordinator.normalizeMoney(w.getPrincipal_balance()));
+                totalAvailG = totalAvailG.add(MemberAssetCoordinator.normalizeMoney(w.getGift_balance()));
             }
-            if (remP.compareTo(BigDecimal.ZERO) <= 0 && remG.compareTo(BigDecimal.ZERO) <= 0) {
-                break;
+            if (totalAvailP.compareTo(reqP) < 0 || totalAvailG.compareTo(reqG) < 0) {
+                return false;
             }
-            BigDecimal oP = other.getPrincipal_balance() != null ? other.getPrincipal_balance() : BigDecimal.ZERO;
-            BigDecimal oG = other.getGift_balance() != null ? other.getGift_balance() : BigDecimal.ZERO;
 
-            BigDecimal useP = oP.min(remP);
-            BigDecimal useG = oG.min(remG);
+            List<com.lanf.service.WalletRefundAuthority.Allocation> allocations = new ArrayList<>();
+            BigDecimal remP = reqP;
+            BigDecimal remG = reqG;
+            Date now = new Date();
 
-            if (useP.compareTo(BigDecimal.ZERO) > 0 || useG.compareTo(BigDecimal.ZERO) > 0) {
-                other.setPrincipal_balance(oP.subtract(useP));
-                other.setGift_balance(oG.subtract(useG));
-                other.setUpdated_at(new Date());
-                baseMapper.updateById(other);
+            for (ShopMemberWallet w : orderedCandidates) {
+                if (remP.compareTo(BigDecimal.ZERO) <= 0 && remG.compareTo(BigDecimal.ZERO) <= 0) {
+                    break;
+                }
+                BigDecimal wP = MemberAssetCoordinator.normalizeMoney(w.getPrincipal_balance());
+                BigDecimal wG = MemberAssetCoordinator.normalizeMoney(w.getGift_balance());
+                BigDecimal useP = wP.min(remP);
+                BigDecimal useG = wG.min(remG);
+
+                if (useP.compareTo(BigDecimal.ZERO) <= 0 && useG.compareTo(BigDecimal.ZERO) <= 0) {
+                    continue;
+                }
+
+                int updated = baseMapper.subtractWalletSplitIfEnough(w.getId(), useP, useG, now);
+                if (updated != 1) {
+                    throw new ApiException(409, "WALLET_DEDUCT_CLEAR_FAILED",
+                            "门店钱包扣减失败，事务回滚: walletId=" + w.getId());
+                }
 
                 remP = remP.subtract(useP);
                 remG = remG.subtract(useG);
 
-                // 记录跨店清算
-                BigDecimal crossTotal = useP.add(useG);
-                MemberCrossShopClearing clearing = MemberCrossShopClearing.builder()
-                        .order_no(orderNo)
-                        .user_id(userId)
-                        .source_shop_id(other.getShop_id())
-                        .consume_shop_id(consumeShopId)
-                        .principal_amount(useP)
-                        .gift_amount(useG)
-                        .total_amount(crossTotal)
-                        .clearing_status(MemberCrossShopClearing.STATUS_PENDING)
-                        .created_at(new Date())
-                        .build();
-                crossShopClearingMapper.insert(clearing);
-                log.info("Cross-shop balance clearing recorded: order={}, user={}, sourceShop={}, consumeShop={}, amt={}",
-                        orderNo, userId, other.getShop_id(), consumeShopId, crossTotal);
+                Long originalClearingId = null;
+                if (!consumeShopId.equals(w.getShop_id())) {
+                    if (crossShopClearingMapper == null) {
+                        throw new IllegalStateException("MemberCrossShopClearingMapper is required for cross-shop wallet deduction");
+                    }
+                    BigDecimal crossTotal = useP.add(useG);
+                    MemberCrossShopClearing clearing = MemberCrossShopClearing.builder()
+                            .order_no(orderNo)
+                            .user_id(activeUser.getId())
+                            .source_shop_id(w.getShop_id())
+                            .consume_shop_id(consumeShopId)
+                            .principal_amount(useP)
+                            .gift_amount(useG)
+                            .total_amount(crossTotal)
+                            .clearing_status(MemberCrossShopClearing.STATUS_PENDING)
+                            .created_at(now)
+                            .build();
+                    int inserted = crossShopClearingMapper.insert(clearing);
+                    if (inserted != 1) {
+                        throw new ApiException(500, "CROSS_SHOP_CLEARING_INSERT_FAILED",
+                                "写入跨店储值清算明细失败: orderNo=" + orderNo);
+                    }
+                    originalClearingId = clearing.getId();
+                    log.info("Cross-shop balance clearing recorded: order={}, user={}, sourceShop={}, consumeShop={}, amt={}",
+                            orderNo, activeUser.getId(), w.getShop_id(), consumeShopId, crossTotal);
+                }
+                allocations.add(new com.lanf.service.WalletRefundAuthority.Allocation(w.getShop_id(), useP, useG, originalClearingId));
             }
+
+            if (remP.compareTo(BigDecimal.ZERO) != 0 || remG.compareTo(BigDecimal.ZERO) != 0) {
+                throw new ApiException(409, "WALLET_DEDUCT_REMAINDER_NONZERO",
+                        "门店钱包扣减未全额完成，触发整体回滚: remP=" + remP + ", remG=" + remG);
+            }
+            if (walletRefundAuthority == null) throw new IllegalStateException("Wallet refund provenance authority is required");
+            walletRefundAuthority.captureDebit(activeUser, consumeShopId, orderNo, reqP, reqG, allocations);
+            return true;
+        });
+    }
+
+    @Override
+    public ShopMemberWallet lockLocalWalletForUpdate(Integer userId, Integer shopId) {
+        if (userId == null || userId <= 0 || shopId == null || shopId <= 0 || baseMapper == null) {
+            return null;
         }
-        return true;
+        return baseMapper.selectByUserAndShopForUpdate(userId, shopId);
+    }
+
+    @Override
+    public boolean deductBalanceForAdmin(Integer userId, Integer shopId, BigDecimal principal, BigDecimal gift, String refNo) {
+        requireWalletDependencies();
+        if (userId == null || userId <= 0 || shopId == null || shopId <= 0) {
+            return false;
+        }
+        if (!isCrossShopBalanceEnabled(shopId)) {
+            return deductBalanceSplitIfEnough(userId, shopId, principal, gift);
+        }
+        final BigDecimal reqP = principal != null
+                ? principal.setScale(2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        final BigDecimal reqG = gift != null
+                ? gift.setScale(2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        if (reqP.compareTo(BigDecimal.ZERO) < 0 || reqG.compareTo(BigDecimal.ZERO) < 0) {
+            return false;
+        }
+        if (reqP.compareTo(BigDecimal.ZERO) == 0 && reqG.compareTo(BigDecimal.ZERO) == 0) {
+            return false;
+        }
+        final String clearingRefNo = (refNo != null && !refNo.trim().isEmpty())
+                ? (refNo.trim().length() > 64 ? refNo.trim().substring(0, 64) : refNo.trim())
+                : ("ADMDED_" + System.currentTimeMillis() + "_" + userId);
+
+        return assetCoordinator.executeInTransactionWithRetry(attempt -> {
+            User activeUser = assetCoordinator.lockActiveUserForDebit(userMapper, userId);
+            if (activeUser == null) {
+                return false;
+            }
+            Date now = new Date();
+            // Single deterministic ascending lock order (shop_id ASC, id ASC FOR UPDATE) to prevent AB-BA deadlocks
+            List<ShopMemberWallet> lockedWallets = baseMapper.selectWalletsByUserForUpdate(activeUser.getId());
+            if (lockedWallets == null || lockedWallets.isEmpty()) {
+                return false;
+            }
+
+            List<ShopMemberWallet> orderedCandidates = new ArrayList<>();
+            for (ShopMemberWallet w : lockedWallets) {
+                if (!isWalletRowNonNegative(w)) {
+                    return false;
+                }
+                if (shopId.equals(w.getShop_id())) {
+                    orderedCandidates.add(w);
+                }
+            }
+            for (ShopMemberWallet w : lockedWallets) {
+                if (!shopId.equals(w.getShop_id())) {
+                    orderedCandidates.add(w);
+                }
+            }
+
+            BigDecimal totalAvailP = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+            BigDecimal totalAvailG = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+            for (ShopMemberWallet w : orderedCandidates) {
+                totalAvailP = totalAvailP.add(MemberAssetCoordinator.normalizeMoney(w.getPrincipal_balance()));
+                totalAvailG = totalAvailG.add(MemberAssetCoordinator.normalizeMoney(w.getGift_balance()));
+            }
+            if (totalAvailP.compareTo(reqP) < 0 || totalAvailG.compareTo(reqG) < 0) {
+                return false;
+            }
+
+            BigDecimal remP = reqP;
+            BigDecimal remG = reqG;
+            for (ShopMemberWallet w : orderedCandidates) {
+                if (remP.compareTo(BigDecimal.ZERO) <= 0 && remG.compareTo(BigDecimal.ZERO) <= 0) {
+                    break;
+                }
+                BigDecimal wP = MemberAssetCoordinator.normalizeMoney(w.getPrincipal_balance());
+                BigDecimal wG = MemberAssetCoordinator.normalizeMoney(w.getGift_balance());
+                BigDecimal useP = wP.min(remP);
+                BigDecimal useG = wG.min(remG);
+                if (useP.compareTo(BigDecimal.ZERO) <= 0 && useG.compareTo(BigDecimal.ZERO) <= 0) {
+                    continue;
+                }
+                int updated = baseMapper.subtractWalletSplitIfEnough(w.getId(), useP, useG, now);
+                if (updated != 1) {
+                    throw new ApiException(409, "WALLET_DEDUCT_CLEAR_FAILED",
+                            "后台人工扣减门店钱包失败，事务回滚: walletId=" + w.getId());
+                }
+                remP = remP.subtract(useP);
+                remG = remG.subtract(useG);
+
+                if (!shopId.equals(w.getShop_id())) {
+                    if (crossShopClearingMapper == null) {
+                        throw new IllegalStateException("MemberCrossShopClearingMapper is required for cross-shop admin deduction");
+                    }
+                    BigDecimal crossTotal = useP.add(useG);
+                    MemberCrossShopClearing clearing = MemberCrossShopClearing.builder()
+                            .order_no(clearingRefNo)
+                            .user_id(activeUser.getId())
+                            .source_shop_id(w.getShop_id())
+                            .consume_shop_id(shopId)
+                            .principal_amount(useP)
+                            .gift_amount(useG)
+                            .total_amount(crossTotal)
+                            .clearing_status(MemberCrossShopClearing.STATUS_PENDING)
+                            .created_at(now)
+                            .build();
+                    int inserted = crossShopClearingMapper.insert(clearing);
+                    if (inserted != 1) {
+                        throw new ApiException(500, "CROSS_SHOP_CLEARING_INSERT_FAILED",
+                                "写入跨店储值清算明细失败: refNo=" + clearingRefNo);
+                    }
+                    log.info("Cross-shop admin deduction clearing recorded: refNo={}, user={}, sourceShop={}, consumeShop={}, amt={}",
+                            clearingRefNo, activeUser.getId(), w.getShop_id(), shopId, crossTotal);
+                }
+            }
+
+            if (remP.compareTo(BigDecimal.ZERO) != 0 || remG.compareTo(BigDecimal.ZERO) != 0) {
+                throw new ApiException(409, "WALLET_DEDUCT_REMAINDER_NONZERO",
+                        "后台人工扣减未全额完成，触发整体回滚: remP=" + remP + ", remG=" + remG);
+            }
+            return true;
+        });
+    }
+
+    private static boolean isWalletRowNonNegative(ShopMemberWallet w) {
+        if (w == null || w.getId() == null || w.getUser_id() == null || w.getShop_id() == null) {
+            return false;
+        }
+        BigDecimal p = MemberAssetCoordinator.normalizeMoney(w.getPrincipal_balance());
+        BigDecimal g = MemberAssetCoordinator.normalizeMoney(w.getGift_balance());
+        BigDecimal tp = MemberAssetCoordinator.normalizeMoney(w.getTotal_recharge_principal());
+        BigDecimal tg = MemberAssetCoordinator.normalizeMoney(w.getTotal_recharge_gift());
+        return p.compareTo(BigDecimal.ZERO) >= 0
+                && g.compareTo(BigDecimal.ZERO) >= 0
+                && tp.compareTo(BigDecimal.ZERO) >= 0
+                && tg.compareTo(BigDecimal.ZERO) >= 0;
+    }
+
+    private static void validateWalletRowOrThrow(ShopMemberWallet w) {
+        if (!isWalletRowNonNegative(w)) {
+            throw new ApiException(409, "WALLET_NEGATIVE_STATE", "门店会员钱包存在负数余额或累计值异常");
+        }
     }
 
     @Override

@@ -42,6 +42,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyDouble;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
@@ -66,6 +68,8 @@ class CashierCheckoutServiceTest {
     private PaymentSuccessHandler paymentSuccessHandler;
     private PaymentLedgerService paymentLedgerService;
     private WechatJsapiPaymentService wechatJsapiPaymentService;
+    private IShopMemberWalletService shopMemberWalletService;
+    private WalletRefundAuthority walletRefundAuthority;
     private Order order;
     private User payer;
 
@@ -82,6 +86,15 @@ class CashierCheckoutServiceTest {
         paymentSuccessHandler = mock(PaymentSuccessHandler.class);
         paymentLedgerService = mock(PaymentLedgerService.class);
         wechatJsapiPaymentService = mock(WechatJsapiPaymentService.class);
+        shopMemberWalletService = mock(IShopMemberWalletService.class);
+        walletRefundAuthority = mock(WalletRefundAuthority.class);
+        ReflectionTestUtils.setField(service, "walletRefundAuthority", walletRefundAuthority);
+        when(walletRefundAuthority.requestKey(any(Order.class), anyString(), org.mockito.ArgumentMatchers.anyInt())).thenReturn("fixture-generation-request");
+        when(walletRefundAuthority.refund(any(Order.class), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt(), anyString(), anyString())).thenReturn(true);
+        when(walletRefundAuthority.remaining(any(Order.class))).thenAnswer(i -> {
+            Order o = i.getArgument(0);
+            return new int[]{(int)Math.round((o.getBalance_pay_principal() == null ? 0d : o.getBalance_pay_principal()) * 100d), (int)Math.round((o.getBalance_pay_gift_wallet() == null ? 0d : o.getBalance_pay_gift_wallet()) * 100d)};
+        });
         ReflectionTestUtils.setField(service, "orderService", orderService);
         ReflectionTestUtils.setField(service, "tableService", tableService);
         ReflectionTestUtils.setField(service, "userService", userService);
@@ -93,6 +106,7 @@ class CashierCheckoutServiceTest {
         ReflectionTestUtils.setField(service, "paymentSuccessHandler", paymentSuccessHandler);
         ReflectionTestUtils.setField(service, "paymentLedgerService", paymentLedgerService);
         ReflectionTestUtils.setField(service, "wechatJsapiPaymentService", wechatJsapiPaymentService);
+        ReflectionTestUtils.setField(service, "shopMemberWalletService", shopMemberWalletService);
 
         order = new Order();
         order.setId(10);
@@ -254,6 +268,7 @@ class CashierCheckoutServiceTest {
 
     @Test
     void checkout_deductsOnlyCombinedBalancePartAndReturnsNormalizedSplit() {
+        when(shopMemberWalletService.getAvailableBalanceForShop(3, 7)).thenReturn(new BigDecimal("100.00"));
         when(orderService.getOne(any(Wrapper.class))).thenReturn(order);
         when(orderService.updateById(order)).thenReturn(true);
         when(capabilities.isCashierPaymentMethodEnabled(eq(7), any())).thenReturn(true);
@@ -266,6 +281,9 @@ class CashierCheckoutServiceTest {
         when(userService.getById(3)).thenReturn(remaining);
         when(userService.subtractBalanceSplitIfEnough(
                 eq(3), any(BigDecimal.class), any(BigDecimal.class))).thenReturn(true);
+        when(shopMemberWalletService.deductAndClearBalance(
+                eq(3), eq(7), eq(new BigDecimal("6.00")), eq(new BigDecimal("4.00")), eq("ORD-10")))
+                .thenReturn(true);
 
         Map<String, Object> body = new HashMap<>();
         body.put("order_no", "ORD-10");
@@ -289,6 +307,8 @@ class CashierCheckoutServiceTest {
         assertEquals(new BigDecimal("40.00"), result.get("remaining_balance"));
         verify(userService).subtractBalanceSplitIfEnough(
                 3, new BigDecimal("6.00"), new BigDecimal("4.00"));
+        verify(shopMemberWalletService).deductAndClearBalance(
+                3, 7, new BigDecimal("6.00"), new BigDecimal("4.00"), "ORD-10");
     }
 
     @Test
@@ -363,6 +383,7 @@ class CashierCheckoutServiceTest {
 
     @Test
     void checkout_fallsBackToLockedOrderOpenidWhenBodyOmitsOpenid() {
+        when(shopMemberWalletService.getAvailableBalanceForShop(3, 7)).thenReturn(new BigDecimal("100.00"));
         order.setOpenid("wx-openid");
         payer.setPrincipal_balance(new BigDecimal("60.00"));
         payer.setGift_balance(new BigDecimal("40.00"));
@@ -374,6 +395,9 @@ class CashierCheckoutServiceTest {
         when(userService.getById(3)).thenReturn(payer);
         when(userService.subtractBalanceSplitIfEnough(
                 eq(3), any(BigDecimal.class), any(BigDecimal.class))).thenReturn(true);
+        when(shopMemberWalletService.deductAndClearBalance(
+                eq(3), eq(7), eq(new BigDecimal("60.00")), eq(new BigDecimal("40.00")), eq("ORD-10")))
+                .thenReturn(true);
         Map<String, Object> body = new HashMap<>();
         body.put("order_no", "ORD-10");
         body.put("payment_method", PaymentChannelCatalog.ONLINE_BALANCE);
@@ -384,10 +408,13 @@ class CashierCheckoutServiceTest {
         verify(userService).getUserByOpenid("wx-openid");
         verify(userService).subtractBalanceSplitIfEnough(
                 3, new BigDecimal("60.00"), new BigDecimal("40.00"));
+        verify(shopMemberWalletService).deductAndClearBalance(
+                3, 7, new BigDecimal("60.00"), new BigDecimal("40.00"), "ORD-10");
     }
 
     @Test
     void checkout_fallsBackToLockedPayOpenidWhenBodyOmitsOpenid() {
+        when(shopMemberWalletService.getAvailableBalanceForShop(3, 7)).thenReturn(new BigDecimal("100.00"));
         order.setPay_openid("wx-openid");
         payer.setPrincipal_balance(new BigDecimal("60.00"));
         payer.setGift_balance(new BigDecimal("40.00"));
@@ -399,6 +426,9 @@ class CashierCheckoutServiceTest {
         when(userService.getById(3)).thenReturn(payer);
         when(userService.subtractBalanceSplitIfEnough(
                 eq(3), any(BigDecimal.class), any(BigDecimal.class))).thenReturn(true);
+        when(shopMemberWalletService.deductAndClearBalance(
+                eq(3), eq(7), eq(new BigDecimal("60.00")), eq(new BigDecimal("40.00")), eq("ORD-10")))
+                .thenReturn(true);
         Map<String, Object> body = new HashMap<>();
         body.put("order_no", "ORD-10");
         body.put("payment_method", PaymentChannelCatalog.ONLINE_BALANCE);
@@ -407,6 +437,8 @@ class CashierCheckoutServiceTest {
 
         assertEquals(0, result.get("code"));
         verify(userService).getUserByOpenid("wx-openid");
+        verify(shopMemberWalletService).deductAndClearBalance(
+                3, 7, new BigDecimal("60.00"), new BigDecimal("40.00"), "ORD-10");
     }
 
     @Test
@@ -615,6 +647,7 @@ class CashierCheckoutServiceTest {
 
     @Test
     void checkout_allowsPartialBalanceInTrueCombinedPaymentDespiteOrderDiscount() {
+        when(shopMemberWalletService.getAvailableBalanceForShop(3, 7)).thenReturn(new BigDecimal("100.00"));
         order.setDiscount_amount(10d);
         payer.setPrincipal_balance(new BigDecimal("100.00"));
         payer.setGift_balance(BigDecimal.ZERO);
@@ -626,6 +659,9 @@ class CashierCheckoutServiceTest {
         when(userService.getById(3)).thenReturn(payer);
         when(userService.subtractBalanceSplitIfEnough(
                 eq(3), any(BigDecimal.class), any(BigDecimal.class))).thenReturn(true);
+        when(shopMemberWalletService.deductAndClearBalance(
+                eq(3), eq(7), eq(new BigDecimal("30.00")), eq(BigDecimal.ZERO.setScale(2)), eq("ORD-10")))
+                .thenReturn(true);
         Map<String, Object> body = new HashMap<>();
         body.put("order_no", "ORD-10");
         body.put("payment_method", PaymentChannelCatalog.ONLINE_COMBINED);
@@ -639,10 +675,13 @@ class CashierCheckoutServiceTest {
         assertEquals(0, result.get("code"));
         verify(userService).subtractBalanceSplitIfEnough(
                 3, new BigDecimal("30.00"), BigDecimal.ZERO.setScale(2));
+        verify(shopMemberWalletService).deductAndClearBalance(
+                3, 7, new BigDecimal("30.00"), BigDecimal.ZERO.setScale(2), "ORD-10");
     }
 
     @Test
     void checkout_throwsAfterWalletDeductionWhenOrderWriteFailsSoTransactionRollsBack() {
+        when(shopMemberWalletService.getAvailableBalanceForShop(3, 7)).thenReturn(new BigDecimal("100.00"));
         payer.setPrincipal_balance(new BigDecimal("60.00"));
         payer.setGift_balance(new BigDecimal("40.00"));
         payer.setBalance(new BigDecimal("100.00"));
@@ -652,6 +691,9 @@ class CashierCheckoutServiceTest {
         when(userService.getUserByOpenid("wx-openid")).thenReturn(payer);
         when(userService.subtractBalanceSplitIfEnough(
                 eq(3), any(BigDecimal.class), any(BigDecimal.class))).thenReturn(true);
+        when(shopMemberWalletService.deductAndClearBalance(
+                eq(3), eq(7), eq(new BigDecimal("60.00")), eq(new BigDecimal("40.00")), eq("ORD-10")))
+                .thenReturn(true);
 
         Map<String, Object> body = new HashMap<>();
         body.put("order_no", "ORD-10");
@@ -659,6 +701,40 @@ class CashierCheckoutServiceTest {
         body.put("openid", "wx-openid");
 
         assertThrows(IllegalStateException.class, () -> service.checkout(7, body));
+        verify(shopMemberWalletService).deductAndClearBalance(
+                3, 7, new BigDecimal("60.00"), new BigDecimal("40.00"), "ORD-10");
+    }
+
+    @Test
+    void checkout_rejectsWhenShopWalletDeductionFailsBeforeOrderSaveOrPaymentLedger() {
+        when(shopMemberWalletService.getAvailableBalanceForShop(3, 7)).thenReturn(new BigDecimal("100.00"));
+        payer.setPrincipal_balance(new BigDecimal("60.00"));
+        payer.setGift_balance(new BigDecimal("40.00"));
+        payer.setBalance(new BigDecimal("100.00"));
+        when(orderService.getOne(any(Wrapper.class))).thenReturn(order);
+        when(capabilities.isCashierPaymentMethodEnabled(eq(7), any())).thenReturn(true);
+        when(userService.getUserByOpenid("wx-openid")).thenReturn(payer);
+        when(userService.subtractBalanceSplitIfEnough(
+                eq(3), any(BigDecimal.class), any(BigDecimal.class))).thenReturn(true);
+        when(shopMemberWalletService.deductAndClearBalance(
+                eq(3), eq(7), eq(new BigDecimal("60.00")), eq(new BigDecimal("40.00")), eq("ORD-10")))
+                .thenReturn(false);
+
+        Map<String, Object> body = new HashMap<>();
+        body.put("order_no", "ORD-10");
+        body.put("payment_method", PaymentChannelCatalog.ONLINE_BALANCE);
+        body.put("openid", "wx-openid");
+
+        com.lanf.common.ApiException ex = assertThrows(com.lanf.common.ApiException.class,
+                () -> service.checkout(7, body));
+        assertEquals(409, ex.getHttpStatus());
+        assertEquals("WALLET_DEDUCT_FAILED", ex.getErrorCode());
+
+        verify(shopMemberWalletService).deductAndClearBalance(
+                3, 7, new BigDecimal("60.00"), new BigDecimal("40.00"), "ORD-10");
+        verify(orderService, never()).updateById(any());
+        verify(paymentLedgerService, never()).recordSettlement(
+                any(), any(), any(), any(), any(), any(), any(), any(), any());
     }
 
     @Test
@@ -680,8 +756,8 @@ class CashierCheckoutServiceTest {
         assertEquals(0, first.get("code"));
         assertEquals(10d, first.get("restored_balance"));
         assertEquals(true, second.get("alreadyUnChecked"));
-        verify(userService).addBalanceAndGift(
-                3, new BigDecimal("6.00"), new BigDecimal("4.00"));
+        verify(walletRefundAuthority).refund(eq(order), eq(600), eq(400), anyString(), anyString());
+        verify(userService, never()).addBalanceAndGift(any(), any(), any());
     }
 
     @Test
@@ -713,15 +789,10 @@ class CashierCheckoutServiceTest {
 
         assertEquals(10d, first.get("refund_amount"));
         assertEquals(true, replay.get("alreadyRefunded"));
-        verify(userService).addBalanceAndGift(
-                3, new BigDecimal("6.00"), new BigDecimal("4.00"));
-        InOrder sequence = inOrder(paymentLedgerService, userService, orderService);
-        sequence.verify(paymentLedgerService).recordRefund(
-                eq(order), eq(PaymentLedger.CHANNEL_BALANCE_PRINCIPAL), eq(600), isNull(), anyString(), anyString(), eq(601L), isNull());
-        sequence.verify(paymentLedgerService).recordRefund(
-                eq(order), eq(PaymentLedger.CHANNEL_GIFT), eq(400), isNull(), anyString(), anyString(), eq(602L), isNull());
-        sequence.verify(userService).addBalanceAndGift(
-                3, new BigDecimal("6.00"), new BigDecimal("4.00"));
+        verify(walletRefundAuthority).refund(eq(order), eq(600), eq(400), anyString(), anyString());
+        verify(userService, never()).addBalanceAndGift(any(), any(), any());
+        InOrder sequence = inOrder(walletRefundAuthority, orderService);
+        sequence.verify(walletRefundAuthority).refund(eq(order), eq(600), eq(400), anyString(), anyString());
         sequence.verify(orderService).updateById(order);
     }
 
@@ -732,7 +803,16 @@ class CashierCheckoutServiceTest {
         order.setRefund_amount(0d);
         when(orderService.getOne(any(Wrapper.class))).thenReturn(order);
         when(orderService.updateById(order)).thenReturn(true);
+        DrawerSessionService drawer=mock(DrawerSessionService.class);
+        ReflectionTestUtils.setField(service,"drawerSessionService",drawer);
+        com.lanf.entity.DrawerSession session=com.lanf.entity.DrawerSession.builder().id(300L).shop_id(7).terminal_id("POS-01").drawer_code("DEFAULT").state("OPEN").business_day(java.time.LocalDate.now().toString()).build();
+        when(drawer.getActiveSession(7,null,null)).thenReturn(session);when(drawer.list(any())).thenReturn(Collections.singletonList(session));
+        when(drawer.listOrderRefundProof(any(),anyList())).thenReturn(Collections.emptyList());
+        PaymentLedger cashReceipt=PaymentLedger.builder().id(702L).original_ledger_id(701L).amount_fen(-2500).shop_id(7).order_id(10L).order_no("ORD-10").channel("CASH").entry_type("REFUND").status("SUCCEEDED").source("NATIVE").trust_level("TRUST_HIGH").drawer_session_id(300L).terminal_id("POS-01").build();
+        when(paymentLedgerService.recordRefund(any(),anyString(),anyInt(),any(),anyString(),anyString(),any(),any())).thenReturn(cashReceipt);
+        when(drawer.recordCashRefund(anyInt(),anyString(),anyString(),any(),any(),anyInt(),any(),anyString())).thenReturn(com.lanf.entity.CashMovement.builder().id(703L).drawer_session_id(300L).payment_ledger_id(702L).amount_fen(-2500).shop_id(7).order_id(10L).order_no("ORD-10").movement_type("CASH_REFUND").build());
         PaymentLedger cashPayment = PaymentLedger.builder().id(701L)
+                .shop_id(7).order_id(10L).order_no("ORD-10").source("NATIVE").trust_level("TRUST_HIGH")
                 .entry_type(PaymentLedger.ENTRY_TYPE_PAYMENT)
                 .channel(PaymentLedger.CHANNEL_CASH).amount_fen(10000)
                 .status(PaymentLedger.STATUS_SUCCEEDED).build();
@@ -938,7 +1018,7 @@ class CashierCheckoutServiceTest {
                 eq(order),
                 isNull(),
                 any(),
-                isNull(),
+                eq(java.time.LocalDate.now().toString()),
                 eq("反结账全额冲正")
         );
     }
@@ -1079,6 +1159,34 @@ class CashierCheckoutServiceTest {
         assertEquals(40936, res.get("code"));
         assertEquals("该订单所属营业日已完成日结封账，禁止反结账", res.get("msg"));
         verify(orderService, never()).updateById(any(Order.class));
+    }
+
+    @Test
+    void checkout_preservesExistingMerchantId() {
+        order.setDineInOrTakeOut("打包");
+        order.setMerchantId("small_amount");
+        when(orderService.getOne(any(Wrapper.class))).thenReturn(order);
+        when(orderService.updateById(order)).thenReturn(true);
+        when(capabilities.isCashierPaymentMethodEnabled(eq(7), any())).thenReturn(true);
+
+        R result = service.checkout(7, cashBody());
+
+        assertEquals(0, result.get("code"));
+        assertEquals("small_amount", order.getMerchantId());
+    }
+
+    @Test
+    void checkout_defaultsTo1WhenMerchantIdNull() {
+        order.setDineInOrTakeOut("打包");
+        order.setMerchantId(null);
+        when(orderService.getOne(any(Wrapper.class))).thenReturn(order);
+        when(orderService.updateById(order)).thenReturn(true);
+        when(capabilities.isCashierPaymentMethodEnabled(eq(7), any())).thenReturn(true);
+
+        R result = service.checkout(7, cashBody());
+
+        assertEquals(0, result.get("code"));
+        assertEquals("1", order.getMerchantId());
     }
 
     private static Map<String, Object> cashBody() {

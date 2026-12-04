@@ -10,6 +10,11 @@
  * 3. 场景覆盖：
  *    - ORDER_PICKUP: 全单出餐完成取餐通知
  *    - ORDER_STATUS: 接单制作状态流转通知
+ *    - ORDER_DELIVERY: 订单配送通知
+ *    - TAKEOUT_ORDER: 外卖接单成功通知
+ *    - POINTS_CHANGE: 账户积分变动提醒
+ *    - LOTTERY_RESULT: 中奖结果通知
+ *    - REFUND_RESULT: 订单退款通知
  *    - COUPON_EXPIRING: 优惠券临期到期提醒
  *    - QUEUE_CALL: 排队叫号到号提醒
  * 4. 离线/旧版后端安全降级：
@@ -21,15 +26,91 @@ import { getCurrentShopId } from "./shopContext.js";
 
 /** 核心场景编码枚举 */
 export const SUBSCRIBE_SCENES = {
+  ORDER_UNPAID: "ORDER_UNPAID",
   ORDER_PICKUP: "ORDER_PICKUP",
   ORDER_STATUS: "ORDER_STATUS",
+  ORDER_DELIVERY: "ORDER_DELIVERY",
+  TAKEOUT_ORDER: "TAKEOUT_ORDER",
+  POINTS_CHANGE: "POINTS_CHANGE",
+  LOTTERY_RESULT: "LOTTERY_RESULT",
+  REFUND_RESULT: "REFUND_RESULT",
   COUPON_EXPIRING: "COUPON_EXPIRING",
+  COUPON_RECEIVED: "COUPON_RECEIVED",
   QUEUE_CALL: "QUEUE_CALL",
 };
 
 /**
- * 查询指定场景是否需要弹窗授权 (GET /api/v1/subscribe/prompt-decision)
- * @param {{ scene?: string, openid?: string, shopId?: number }} params
+ * 在用户手势同步调用链内直接唤起微信订阅弹窗（保证 100% 用户手势有效性，杜绝 can only be invoked by user tap gesture 错误）
+ * @param {string[]} tmplIds 模板 ID 列表（最多 3 个）
+ * @param {{ openid?: string, scene?: string, showToast?: boolean }} options
+ * @returns {Promise<{ prompted: boolean, authResults: Record<string, string>, error?: any }>}
+ */
+export function requestDirectSubscribe(tmplIds = [], options = {}) {
+  const validTmplIds = (Array.isArray(tmplIds) ? tmplIds : [tmplIds])
+    .map((t) => String(t || "").trim())
+    .filter(Boolean)
+    .slice(0, 3);
+
+  if (!validTmplIds.length) {
+    return Promise.resolve({ prompted: false, authResults: {}, reason: "NO_TEMPLATES" });
+  }
+
+  const openid = resolveOpenid(options.openid);
+  const showToast = options.showToast !== false;
+
+  return new Promise((resolve) => {
+    try {
+      console.log("[wechatSubscribeManager] 执行 wx.requestSubscribeMessage, tmplIds:", validTmplIds);
+      wx.requestSubscribeMessage({
+        tmplIds: validTmplIds,
+        success: (res) => {
+          console.log("[wechatSubscribeManager] wx.requestSubscribeMessage success 回调:", res);
+          const results = {};
+          let acceptCount = 0;
+          let rejectCount = 0;
+          validTmplIds.forEach((id) => {
+            const status = res[id];
+            if (status) {
+              results[id] = status;
+              if (status === "accept") acceptCount++;
+              else rejectCount++;
+            }
+          });
+
+          // 异步上报后端记录配额台账，不阻塞后续流程
+          if (openid && Object.keys(results).length) {
+            reportAuthResult({
+              openid,
+              scene: options.scene || "",
+              authResults: results,
+            }).catch(() => {});
+          }
+
+          if (showToast) {
+            if (acceptCount > 0 && rejectCount === 0) {
+              wx.showToast({ title: "已允许通知", icon: "success", duration: 1500 });
+            } else if (acceptCount > 0 && rejectCount > 0) {
+              wx.showToast({ title: "已允许部分通知", icon: "none", duration: 1500 });
+            }
+          }
+
+          resolve({ prompted: true, authResults: results });
+        },
+        fail: (err) => {
+          console.warn("[wechatSubscribeManager] wx.requestSubscribeMessage fail:", err);
+          resolve({ prompted: true, authResults: {}, error: err });
+        },
+      });
+    } catch (e) {
+      console.warn("[wechatSubscribeManager] wx.requestSubscribeMessage exception:", e);
+      resolve({ prompted: false, authResults: {}, error: e });
+    }
+  });
+}
+
+/**
+ * 查询指定场景或多场景/触发阶段是否需要弹窗授权 (GET /api/v1/subscribe/prompt-decision)
+ * @param {{ scene?: string|string[], scenes?: string|string[], trigger_point?: string, triggerPoint?: string, openid?: string, shopId?: number }} params
  * @returns {Promise<{ need_prompt: boolean, tmpl_ids: string[], reason?: string, scene_decisions?: any[] }>}
  */
 export async function getPromptDecision(params = {}) {
@@ -38,13 +119,27 @@ export async function getPromptDecision(params = {}) {
     return { need_prompt: false, tmpl_ids: [], reason: "OPENID_REQUIRED" };
   }
 
-  const scene = params.scene ? String(params.scene).trim() : "";
+  let scene = "";
+  if (Array.isArray(params.scenes)) {
+    scene = params.scenes.filter(Boolean).join(",");
+  } else if (typeof params.scenes === "string" && params.scenes.trim()) {
+    scene = params.scenes.trim();
+  } else if (Array.isArray(params.scene)) {
+    scene = params.scene.filter(Boolean).join(",");
+  } else if (typeof params.scene === "string" && params.scene.trim()) {
+    scene = params.scene.trim();
+  }
+
+  const triggerPoint = params.trigger_point || params.triggerPoint || "";
   const shopId = params.shopId || Number(getCurrentShopId()) || 1;
 
   try {
     let url = `/api/v1/subscribe/prompt-decision?openid=${encodeURIComponent(openid)}&shop_id=${encodeURIComponent(shopId)}`;
     if (scene) {
       url += `&scene=${encodeURIComponent(scene)}`;
+    }
+    if (triggerPoint) {
+      url += `&trigger_point=${encodeURIComponent(triggerPoint)}`;
     }
     const res = await requestUtil({
       url,
@@ -129,10 +224,11 @@ export async function getUserQuotaSummary(openid) {
 
 /**
  * 一键智能决策 + 原生订阅弹窗 + 授权回传统一接入函数
- * @param {string} sceneCode 场景编码，例如 'ORDER_PICKUP' / 'ORDER_STATUS' / 'QUEUE_CALL' / 'COUPON_EXPIRING'
+ * @param {string|string[]} sceneCode 场景编码或多场景数组，例如 'ORDER_PICKUP' / ['ORDER_PICKUP', 'ORDER_DELIVERY']
  * @param {{
  *   openid?: string,
  *   shopId?: number,
+ *   trigger_point?: string,
  *   showToast?: boolean,
  *   fallbackTemplates?: { tmplIds?: string[], subscribeTemplateId1?: string, subscribeTemplateId2?: string }
  * }} [options]
@@ -146,9 +242,12 @@ export async function requestSceneSubscribe(sceneCode, options = {}) {
     return { prompted: false, needPrompt: false, reason: "OPENID_REQUIRED" };
   }
 
+  const effectiveScene = Array.isArray(sceneCode) ? sceneCode.filter(Boolean).join(",") : (sceneCode || "");
+
   // 1. 服务端智能决策：配额充足或永久拒收时 need_prompt=false，极致静默零打扰
   const decision = await getPromptDecision({
-    scene: sceneCode,
+    scene: effectiveScene,
+    trigger_point: options.trigger_point || options.triggerPoint,
     openid,
     shopId: options.shopId,
   });

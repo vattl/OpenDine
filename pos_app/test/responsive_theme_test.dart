@@ -1,5 +1,5 @@
-import 'package:admin_panel_flutter/src/core/responsive_design_viewport.dart';
-import 'package:admin_panel_flutter/src/features/cashier_shell/presentation/cashier_app_theme.dart';
+import 'package:pos_app/src/core/responsive_design_viewport.dart';
+import 'package:pos_app/src/features/cashier_shell/presentation/cashier_app_theme.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

@@ -9,7 +9,7 @@
 ## Technology
 
 - Languages: Java 8, SQL, YAML and Markdown.
-- Frontend framework: not owned by this repository; consumers include the mini program and Flutter/admin clients in sibling repositories.
+- Frontend frameworks: Owned within this monorepo — Uni-App/Vue (`miniprogram/`) and Flutter 3.x (`pos_app/`, `admin_panel/`, `kds_app/`, `packages/shop_core/`).
 - Backend framework: Spring Boot 2.3.2.RELEASE with embedded Tomcat 9.0.43.
 - Runtime: Java 8.
 - Package/build system: Maven Wrapper; artifact `diancan-0.0.1-SNAPSHOT.jar`.

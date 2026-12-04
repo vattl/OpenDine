@@ -56,9 +56,42 @@ abstract final class CashierAppTheme {
       dialogTheme: DialogThemeData(
         backgroundColor: scheme.surface,
         surfaceTintColor: Colors.transparent,
-        shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.all(Radius.circular(24)),
+        elevation: dark ? 20 : 12,
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.all(Radius.circular(16)),
+          side: BorderSide(color: border),
         ),
+        titleTextStyle: TextStyle(
+          fontSize: 17,
+          fontWeight: FontWeight.w700,
+          color: scheme.onSurface,
+        ),
+        contentTextStyle: TextStyle(
+          fontSize: 14,
+          height: 1.55,
+          color: dark ? const Color(0xffa1a1aa) : const Color(0xff4b5563),
+        ),
+        actionsPadding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
+      ),
+      snackBarTheme: SnackBarThemeData(
+        behavior: SnackBarBehavior.floating,
+        backgroundColor: dark ? const Color(0xff1c1c20) : const Color(0xff111827),
+        contentTextStyle: const TextStyle(
+          fontSize: 13.5,
+          fontWeight: FontWeight.w600,
+          color: Colors.white,
+          height: 1.35,
+        ),
+        actionTextColor: dark ? const Color(0xff60a5fa) : const Color(0xff93c5fd),
+        closeIconColor: Colors.white70,
+        elevation: 8,
+        shape: RoundedRectangleBorder(
+          borderRadius: const BorderRadius.all(Radius.circular(12)),
+          side: BorderSide(
+            color: dark ? const Color(0xff3f3f46) : const Color(0xff1f2937),
+          ),
+        ),
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 18),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: dark,

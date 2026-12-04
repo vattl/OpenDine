@@ -770,7 +770,7 @@ class CashierOrderControllerTest {
         });
         when(orderLogService.save(any())).thenReturn(true);
         when(takeoutDeliveryService.getRefundBlockReason(any(Order.class))).thenReturn(null);
-        when(checkoutService.refundCashComponent(eq(7), any(Map.class))).thenReturn(R.ok()
+        when(checkoutService.refundCashComponent(eq(7), any(Map.class), eq(9), eq(22))).thenReturn(R.ok()
                 .put("refund_amount", 50d).put("refund_total", 50d).put("cash_remaining", 0d));
         when(clientRequestService.execute(eq(7), eq(9), eq("refund-cash-1"),
                 eq("/cashier/order/refund"), any(), any(Supplier.class)))
@@ -792,7 +792,13 @@ class CashierOrderControllerTest {
         assertEquals(50d, result.get("refund_amount"));
         assertEquals(50d, result.get("refund_total"));
         assertEquals(0d, result.get("cash_remaining"));
-        verify(checkoutService).refundCashComponent(7, body);
+        org.mockito.ArgumentCaptor<Map> business = org.mockito.ArgumentCaptor.forClass(Map.class);
+        verify(checkoutService).refundCashComponent(eq(7), business.capture(), eq(9), eq(22));
+        assertEquals(body.get("order_no"), business.getValue().get("order_no"));
+        assertEquals(java.util.Collections.singletonMap("order_no", "ORD-CASH-1"), business.getValue());
+        org.junit.jupiter.api.Assertions.assertNotSame(body, business.getValue());
+        org.junit.jupiter.api.Assertions.assertEquals(
+                java.util.Collections.singletonMap("order_no", "ORD-CASH-1"), body);
     }
 
     @Test
@@ -821,7 +827,7 @@ class CashierOrderControllerTest {
 
         when(orderService.getOne(any(QueryWrapper.class))).thenReturn(order);
         when(takeoutDeliveryService.getRefundBlockReason(any(Order.class))).thenReturn(null);
-        when(checkoutService.refundCashComponent(eq(7), any(Map.class))).thenReturn(R.error("订单无现金渠道可退"));
+        when(checkoutService.refundCashComponent(eq(7), any(Map.class), eq(9), eq(22))).thenReturn(R.error("订单无现金渠道可退"));
         when(clientRequestService.execute(eq(7), eq(9), eq("refund-cash-2"),
                 eq("/cashier/order/refund"), any(), any(Supplier.class)))
                 .thenAnswer(invocation -> ((Supplier<R>) invocation.getArgument(5)).get());
@@ -905,7 +911,7 @@ class CashierOrderControllerTest {
 
         when(orderService.getOne(any(QueryWrapper.class))).thenReturn(order);
         when(takeoutDeliveryService.getRefundBlockReason(any(Order.class))).thenReturn(null);
-        when(checkoutService.refundCashComponent(eq(7), any(Map.class))).thenReturn(R.error("退款金额超过订单现金渠道剩余"));
+        when(checkoutService.refundCashComponent(eq(7), any(Map.class), eq(9), eq(22))).thenReturn(R.error("退款金额超过订单现金渠道剩余"));
         when(clientRequestService.execute(eq(7), eq(9), eq("refund-cash-4"),
                 eq("/cashier/order/refund"), any(), any(Supplier.class)))
                 .thenAnswer(invocation -> ((Supplier<R>) invocation.getArgument(5)).get());

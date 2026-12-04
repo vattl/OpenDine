@@ -15,8 +15,10 @@ import 'package:open_filex/open_filex.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 class _FakeApiClient extends Fake implements AdminApiClient {
-  _FakeApiClient({this.response, this.statusCode = 200});
+  _FakeApiClient({this.response, this.statusCode = 200, this.baseUrl = 'https://example.com'});
 
+  @override
+  final String baseUrl;
   final Object? response;
   final int statusCode;
   AdminEndpoint? lastEndpoint;
@@ -161,6 +163,32 @@ void main() {
       expect(info.upgradeType, UpgradeType.none);
     });
 
+    test('checkUpdate ensures downloadUrl is resolved to an absolute URL', () async {
+      final fakeClient = _FakeApiClient(
+        baseUrl: 'https://opendine.example.com',
+        response: {
+          'platform': 'windows',
+          'channel': 'pos',
+          'latest': '2.2.0',
+          'hasUpdate': true,
+          'upgradeType': 'OPTIONAL',
+          'installMode': 'silent',
+          'downloadUrl': '/admin/app/packages/windows/Cashier-Setup-2.2.0.exe',
+        },
+      );
+
+      final service = AppVersionService(client: fakeClient);
+      final info = await service.checkUpdate(
+        platform: 'windows',
+        channel: 'pos',
+        currentVersion: '2.1.0',
+      );
+
+      expect(info.hasUpdate, true);
+      // 前端检测到新版本必须返回绝对路径给人下载
+      expect(info.downloadUrl, 'https://opendine.example.com/admin/app/packages/windows/Cashier-Setup-2.2.0.exe');
+    });
+
     test('checkUpdate gracefully degrades to hasUpdate:false when server returns 404', () async {
       final fakeClient = _FakeApiClient(statusCode: 404);
       final service = AppVersionService(client: fakeClient);
@@ -237,7 +265,7 @@ void main() {
       final savePath = '${Directory.systemTemp.path}/test_download_html.exe';
       await expectLater(
         service.downloadPackage(
-          downloadUrl: 'https://www.laofei.com.cn/direct/pos.exe',
+          downloadUrl: 'https://api.opendine.example.com/direct/pos.exe',
           savePath: savePath,
         ),
         throwsA(isA<AppPackageVerificationException>()),
@@ -376,6 +404,8 @@ void main() {
       expect(find.text('最新版 V2.2.0'), findsOneWidget);
       expect(find.text('大小: 50.0 MB'), findsOneWidget);
       expect(find.text('1. 优化结账响应\n2. 修复钱箱交班'), findsOneWidget);
+      expect(find.byKey(const Key('version-upgrade-copy-url-button')), findsOneWidget);
+      expect(find.text('复制直链'), findsOneWidget);
       expect(find.byKey(const Key('version-upgrade-postpone-button')), findsOneWidget);
       expect(find.byKey(const Key('version-upgrade-confirm-button')), findsOneWidget);
 
@@ -424,6 +454,42 @@ void main() {
       expect(find.byKey(const Key('version-upgrade-postpone-button')), findsNothing);
       expect(find.byKey(const Key('version-upgrade-confirm-button')), findsOneWidget);
       expect(find.text('立即升级并重启'), findsOneWidget);
+    });
+
+    test('resolveDownloadUri handles relative and absolute download URLs', () {
+      final fakeClient = _FakeApiClient(baseUrl: 'https://opendine.example.com');
+      final service = AppVersionService(client: fakeClient);
+
+      // 相对路径（以 / 开头）自动拼装 client.baseUrl，不暴露服务器域名
+      final relUri = service.resolveDownloadUri('/admin/app/packages/windows/laofei-setup.exe');
+      expect(relUri.toString(), 'https://opendine.example.com/admin/app/packages/windows/laofei-setup.exe');
+
+      // 相对路径（不以 / 开头）
+      final relUriNoSlash = service.resolveDownloadUri('admin/app/packages/windows/laofei-setup.exe');
+      expect(relUriNoSlash.toString(), 'https://opendine.example.com/admin/app/packages/windows/laofei-setup.exe');
+
+      // 绝对路径（http 或 https）保持原样
+      final absUri = service.resolveDownloadUri('http://oss.example.com/packages/pos.apk');
+      expect(absUri.toString(), 'http://oss.example.com/packages/pos.apk');
+    });
+
+    test('downloadPackage supports relative path by resolving with client.baseUrl', () async {
+      final testData = utf8.encode('Relative Path Upgrade Binary');
+      final mockHttp = _MockStreamClient(testData);
+      final fakeClient = _FakeApiClient(baseUrl: 'https://opendine.example.com');
+      final service = AppVersionService(client: fakeClient, httpClient: mockHttp);
+
+      final tempFile = File('${Directory.systemTemp.path}/test_relative_pkg.bin');
+      if (tempFile.existsSync()) tempFile.deleteSync();
+
+      final resultFile = await service.downloadPackage(
+        downloadUrl: '/admin/app/packages/windows/laofei-setup.exe',
+        savePath: tempFile.path,
+      );
+
+      expect(resultFile.existsSync(), true);
+      expect(await resultFile.readAsString(), 'Relative Path Upgrade Binary');
+      tempFile.deleteSync();
     });
   });
 }

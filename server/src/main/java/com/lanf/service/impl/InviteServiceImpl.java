@@ -13,7 +13,6 @@ import com.lanf.entity.Coupon;
 import com.lanf.entity.InviteRecord;
 import com.lanf.entity.Order;
 import com.lanf.entity.User;
-import com.lanf.entity.UserCoupon;
 import com.lanf.mapper.InviteRecordMapper;
 import com.lanf.mapper.CouponMapper;
 import com.lanf.mapper.UserCouponMapper;
@@ -28,7 +27,6 @@ import cn.hutool.core.util.RandomUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.BeanUtils;
-import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -53,21 +51,30 @@ public class InviteServiceImpl extends ServiceImpl<InviteRecordMapper, InviteRec
     private final IOrderService orderService;
     private final InviteFirstOrderRewardSettings inviteFirstOrderRewardSettings;
     private final InviteRewardClawbackService inviteRewardClawbackService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.lanf.service.support.CouponIssuanceService couponIssuanceService;
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.lanf.security.MemberAssetAccess memberAssetAccess;
+
     /**
      * 实现：生成/获取用户专属邀请码
      */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public R<InviteCodeDTO> getInviteCode(String openid) {
-
+        String actor = com.lanf.service.OrderRecordOrigin.actor(com.lanf.service.OrderRecordOrigin.currentRequest());
+        if (actor == null || !actor.equals(openid)) return R.fail("原始登录身份无效");
         User user = UserService.getUserByOpenid(openid);
-        if(user == null){
-            return  R.fail("用户不存在");
+        if (user == null) {
+            return R.fail("用户不存在");
         }
-        // 查询用户是否已有邀请码
-
-        if (!Objects.equals(user.getInvite_code(), "") && user.getInvite_code() != null) {
+        if (user.getMerged_into_user_id() != null) {
+            return R.fail("该账号已被合并，无法生成或获取邀请码");
+        }
+        String previous = inviteRecordMapper.lockCurrentCode(user.getId(),actor);
+        if (previous != null && inviteRecordMapper.provenCode(previous,user.getId(),actor)==1) {
             InviteCodeDTO dto = new InviteCodeDTO();
-            dto.setInvite_code(user.getInvite_code());
+            dto.setInvite_code(previous);
             return R.success(dto);
         }
 
@@ -91,14 +98,24 @@ public class InviteServiceImpl extends ServiceImpl<InviteRecordMapper, InviteRec
             }
         } while (UserService.selectByInvite_code(inviteCode) != null);
 
-        user.setInvite_code(inviteCode);
-        boolean updateSuccess = UserService.updateById(user);
-        if (!updateSuccess) {
-            return R.fail("生成邀请码失败，用户信息更新异常");
+        if (inviteRecordMapper.replaceInviteCode(user.getId(),actor,previous,inviteCode)!=1
+                || inviteRecordMapper.recordCodeOrigin(inviteCode,actor,user.getId())!=1) {
+            throw new IllegalStateException("邀请码签发失败");
         }
-        InviteCodeDTO dto = new InviteCodeDTO();
+        InviteCodeDTO dto=new InviteCodeDTO();
         dto.setInvite_code(inviteCode);
         return R.success(dto);
+    }
+
+    @Override
+    @Transactional(rollbackFor=Exception.class)
+    public void registerVerifiedInvitation(String code,String invitee) {
+        if (!org.springframework.util.StringUtils.hasText(code) || !org.springframework.util.StringUtils.hasText(invitee)) return;
+        if (inviteRecordMapper.provenInviter(code,invitee)==null) return;
+        String nonce=UUID.randomUUID().toString();
+        inviteRecordMapper.insertProvenRegistration(code,invitee,nonce);
+        Long event=inviteRecordMapper.registrationForReward(code,invitee,nonce);
+        if (event!=null) couponIssuanceService.grantVerifiedInviteReward(event,code,invitee);
     }
 
     /**
@@ -107,45 +124,16 @@ public class InviteServiceImpl extends ServiceImpl<InviteRecordMapper, InviteRec
     @Override
     public R<List<InviteRecordDTO>> getInviteRecords(String openid) {
 
-        List<InviteRecord> records = inviteRecordMapper.selectByInviterOpenid(openid);
-
-        if (CollectionUtils.isEmpty(records)) {
-            return R.success(Collections.emptyList());
+        if (!openid.equals(com.lanf.service.OrderRecordOrigin.actor(com.lanf.service.OrderRecordOrigin.currentRequest()))) {
+            return R.fail("原始登录身份无效");
         }
-        List<InviteRecordDTO> dtoList = records.stream().map(record -> {
+        List<InviteRecordDTO> dtoList = inviteRecordMapper.listOwnProven(openid,false).stream().map(record -> {
             InviteRecordDTO dto = new InviteRecordDTO();
             dto.setId(record.getId());
             dto.setStatus(record.getStatus());
+            dto.setName("受邀好友");
             dto.setCreate_time(record.getCreate_time());
-            dto.setReward_time(record.getReward_time());
-            dto.setReward_id(record.getReward_id());
-            dto.setReward_type(record.getReward_type());
-            dto.setInvitee_openid(record.getInvitee_openid());
-            dto.setFirst_order_reward_amount(record.getFirst_order_reward_amount());
-            dto.setFirst_order_reward_time(record.getFirst_order_reward_time());
-            dto.setFirst_order_no(record.getFirst_order_no());
-
-
-            if (record.getInvitee_openid() != null && !record.getInvitee_openid().trim().isEmpty()) {
-                User inviteeUser = UserService.getUserByOpenid(record.getInvitee_openid());
-                if (inviteeUser != null) {
-                    dto.setName(inviteeUser.getName()); // 真实昵称
-                    dto.setPhone(inviteeUser.getPhone()); // 手机号
-                    dto.setAvatar(inviteeUser.getAvatar()); // 真实头像
-                } else {
-                    // 兜底：被邀请人信息不存在时的默认值
-                    dto.setName("已注销");
-                    dto.setPhone("");
-                    dto.setAvatar("");
-                }
-            } else {
-                // 未注册的被邀请人
-                dto.setName("未注册好友");
-                dto.setPhone("");
-                dto.setAvatar("");
-            }
-
-        return dto;
+            return dto;
         }).collect(Collectors.toList());
         return R.success(dtoList);
     }
@@ -156,16 +144,16 @@ public class InviteServiceImpl extends ServiceImpl<InviteRecordMapper, InviteRec
      * 列表唯一键见 {@link InviteRecordDTO#getReward_row_uid()}。
      */
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public R<List<InviteRecordDTO>> getRewardRecords(String openid) {
         if (openid == null || openid.trim().isEmpty()) {
             return R.success(Collections.emptyList());
         }
-        List<InviteRecord> records = list(new LambdaQueryWrapper<InviteRecord>()
-                .eq(InviteRecord::getInviter_openid, openid)
-                .and(w -> w.isNotNull(InviteRecord::getReward_time)
-                        .or()
-                        .isNotNull(InviteRecord::getFirst_order_reward_time))
-                .last("ORDER BY COALESCE(reward_time, first_order_reward_time, create_time) DESC"));
+        if (!openid.equals(com.lanf.service.OrderRecordOrigin.actor(com.lanf.service.OrderRecordOrigin.currentRequest()))) {
+            return R.fail("原始登录身份无效");
+        }
+        memberAssetAccess.requireOwner(openid);
+        List<InviteRecord> records = inviteRecordMapper.listOwnProven(openid,true);
         if (CollectionUtils.isEmpty(records)) {
             return R.success(Collections.emptyList());
         }
@@ -177,10 +165,10 @@ public class InviteServiceImpl extends ServiceImpl<InviteRecordMapper, InviteRec
             dto.setReward_time(record.getReward_time());
             dto.setReward_id(record.getReward_id());
             dto.setReward_type(record.getReward_type());
-            dto.setInvitee_openid(record.getInvitee_openid());
+
             dto.setFirst_order_reward_amount(record.getFirst_order_reward_amount());
             dto.setFirst_order_reward_time(record.getFirst_order_reward_time());
-            dto.setFirst_order_no(record.getFirst_order_no());
+
             // reward_type=coupon 时根据 reward_id 查 t_coupon，返回优惠券名称与折扣
             if ("coupon".equals(record.getReward_type()) && record.getReward_id() != null) {
                 Coupon coupon = couponMapper.selectById(record.getReward_id());
@@ -191,22 +179,7 @@ public class InviteServiceImpl extends ServiceImpl<InviteRecordMapper, InviteRec
                     dto.setMin_amount(coupon.getMin_amount());
                 }
             }
-            if (record.getInvitee_openid() != null && !record.getInvitee_openid().trim().isEmpty()) {
-                User inviteeUser = UserService.getUserByOpenid(record.getInvitee_openid());
-                if (inviteeUser != null) {
-                    dto.setName(inviteeUser.getName());
-                    dto.setPhone(inviteeUser.getPhone());
-                    dto.setAvatar(inviteeUser.getAvatar());
-                } else {
-                    dto.setName("已注销");
-                    dto.setPhone("");
-                    dto.setAvatar("");
-                }
-            } else {
-                dto.setName("未注册好友");
-                dto.setPhone("");
-                dto.setAvatar("");
-            }
+            dto.setName("受邀好友");
             return dto;
         }).collect(Collectors.toList());
         return R.success(expandInviteRewardRows(dtoList));
@@ -215,98 +188,12 @@ public class InviteServiceImpl extends ServiceImpl<InviteRecordMapper, InviteRec
     /**
      * 统一用户券失效时间：优先按 validity_time（小时）计算；为空或<=0时回退主券 end_time。
      */
-    private Date calcUserCouponExpireTime(Coupon coupon) {
-        if (coupon != null && coupon.getValidity_time() != null && coupon.getValidity_time() > 0) {
-            Calendar calendar = Calendar.getInstance();
-            calendar.add(Calendar.HOUR_OF_DAY, coupon.getValidity_time());
-            return calendar.getTime();
-        }
-        return coupon != null ? coupon.getEnd_time() : null;
-    }
     /**
      * 实现：被邀请者注册成功后，发放奖励
      */
     @Override
-    @Transactional(rollbackFor = Exception.class) // 明确捕获所有异常，保证事务回滚
     public void giveReward(String invite_code, String invitee_openid) {
-        // 1. 查询邀请记录（并锁定，防止并发修改：悲观锁，适用于高并发奖励发放场景）
-        // 关键：添加状态判断（status=0 未发放奖励），避免重复处理
-        InviteRecord record = inviteRecordMapper.selectOne(
-                new LambdaQueryWrapper<InviteRecord>()
-                        .eq(InviteRecord::getInvite_code, invite_code)
-                        .eq(InviteRecord::getInvitee_openid, invitee_openid)
-                        .eq(InviteRecord::getStatus, 0) // 0：未发放奖励，1：已发放，2：失效
-                        .last("FOR UPDATE") // 悲观锁：锁定该记录，其他线程需等待释放
-        );
-        if (record == null) {
-            // 无有效邀请记录（已发放/无效/不存在），直接返回
-            return;
-        }
-
-        // 2. 缓存优惠券信息，避免重复查询数据库
-        Coupon inviteFriendCoupon = getCouponByName("邀请好友奖励券");
-        Coupon newUserCoupon = getCouponByName("新用户注册券");
-
-        // 3. 给邀请者发放【邀请好友奖励券】
-        if (inviteFriendCoupon != null) {
-            // 3.1 校验优惠券库存（若为限量优惠券）
-            if (inviteFriendCoupon.getStock() != -1 && inviteFriendCoupon.getStock() <= 0) {
-                throw new RuntimeException("邀请好友奖励券库存不足");
-            }
-
-            // 3.2 保存邀请者优惠券（无并发重复风险：已通过悲观锁锁定邀请记录，同一邀请记录仅能被一个线程处理）
-            UserCoupon inviterUserCoupon = new UserCoupon();
-            inviterUserCoupon.setUser_openid(record.getInviter_openid());
-            inviterUserCoupon.setCoupon_id(inviteFriendCoupon.getId());
-            inviterUserCoupon.setGet_time(new Date());
-            inviterUserCoupon.setStatus(0);
-            inviterUserCoupon.setExpire_time(calcUserCouponExpireTime(inviteFriendCoupon));
-            userCouponMapper.insert(inviterUserCoupon);
-            couponMapper.incrementGrantedCount(inviteFriendCoupon.getId());
-
-            // 3.3 更新邀请记录（奖励信息 + 发放时间）
-            record.setReward_time(new Date());
-            record.setReward_type("coupon");
-            record.setReward_id(inviteFriendCoupon.getId());
-            record.setStatus(1); // 标记为已发放奖励
-            inviteRecordMapper.updateById(record);
-
-            // 3.4 更新优惠券库存（若为限量优惠券）
-            if (inviteFriendCoupon.getStock() != -1) {
-                inviteFriendCoupon.setStock(inviteFriendCoupon.getStock() - 1);
-                couponMapper.updateById(inviteFriendCoupon);
-            }
-        }
-
-        // 4. 给被邀请者发放【新用户注册券】（解决并发重复发放问题）
-        if (newUserCoupon != null) {
-            // 4.1 校验优惠券库存
-            if (newUserCoupon.getStock() != -1 && newUserCoupon.getStock() <= 0) {
-                throw new RuntimeException("新用户注册券库存不足");
-            }
-
-            // 4.2 插入用户优惠券（通过「唯一索引 + 异常捕获」解决并发重复插入）
-            UserCoupon inviteeUserCoupon = new UserCoupon();
-            inviteeUserCoupon.setUser_openid(invitee_openid); // 修正：使用被邀请者openid
-            inviteeUserCoupon.setCoupon_id(newUserCoupon.getId());
-            inviteeUserCoupon.setGet_time(new Date());
-            inviteeUserCoupon.setStatus(0);
-            inviteeUserCoupon.setExpire_time(calcUserCouponExpireTime(newUserCoupon));
-
-            try {
-                userCouponMapper.insert(inviteeUserCoupon);
-                couponMapper.incrementGrantedCount(newUserCoupon.getId());
-
-                // 4.3 更新新用户优惠券库存（若为限量优惠券）
-                if (newUserCoupon.getStock() != -1) {
-                    newUserCoupon.setStock(newUserCoupon.getStock() - 1);
-                    couponMapper.updateById(newUserCoupon);
-                }
-            } catch (DuplicateKeyException e) {
-                // 捕获唯一索引冲突异常，说明该用户已领取过该优惠券，无需处理（不抛异常，不影响其他逻辑）
-                return;
-            }
-        }
+        couponIssuanceService.grantInviteReward(invite_code, invitee_openid);
     }
 
     @Override
@@ -556,18 +443,4 @@ public class InviteServiceImpl extends ServiceImpl<InviteRecordMapper, InviteRec
         d.setMin_amount(null);
     }
 
-    /**
-     * 缓存优惠券查询，避免重复IO
-     * @param couponName 优惠券名称
-     * @return 有效优惠券
-     */
-    private Coupon getCouponByName(String couponName) {
-        return couponMapper.selectOne(
-                new LambdaQueryWrapper<Coupon>()
-                        .eq(Coupon::getCoupon_name, couponName)
-                        .eq(Coupon::getStatus, 1) // 1：有效优惠券
-                        .ge(Coupon::getEnd_time,new Date())
-                        .last("LIMIT 1")
-        );
-    }
 }

@@ -32,9 +32,9 @@ public class PersonalAlipayWebhookController {
     private final PersonalPaymentWebhookService personalPaymentWebhookService;
 
     /**
-     * Webhook 通信签名密钥（与手机端 App 填写的保持一致）
+     * Webhook 通信签名密钥（与手机端 App 填写的保持一致；必须显式配置，禁止弱默认值）
      */
-    @Value("${payment.personal-collect.webhook-secret:${personal-alipay.webhook-secret:my_secret_key_888}}")
+    @Value("${payment.personal-collect.webhook-secret:${personal-alipay.webhook-secret:}}")
     private String webhookSecret;
 
     /**
@@ -46,6 +46,16 @@ public class PersonalAlipayWebhookController {
             @RequestHeader(value = "x-signature", required = false) String xSignatureLower,
             @RequestHeader(value = "X-Signature", required = false) String xSignatureUpper,
             @RequestBody(required = false) Map<String, Object> body) {
+
+        if (!StringUtils.hasText(webhookSecret)
+                || "your_webhook_secret".equals(webhookSecret.trim())
+                || "my_secret_key_888".equals(webhookSecret.trim())) {
+            log.error("个人收款回调密钥未配置或为不安全占位值，拒绝处理");
+            Map<String, Object> err = new LinkedHashMap<>();
+            err.put("success", false);
+            err.put("message", "webhook secret not configured");
+            return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(err);
+        }
 
         if (body == null) {
             Map<String, Object> err = new LinkedHashMap<>();
@@ -70,12 +80,12 @@ public class PersonalAlipayWebhookController {
 
         // 1. 组装签名 Payload: `${channel}\n${amount}\n${timestamp}\n${event_id}`
         String payload = String.format("%s\n%s\n%s\n%s", channel, amountStr, timestampStr, eventId);
-        String expectedSignature = calculateHmacSha256Hex(webhookSecret, payload);
+        String expectedSignature = calculateHmacSha256Hex(webhookSecret.trim(), payload);
 
-        // 2. 校验签名是否合法
+        // 2. 校验签名是否合法（禁止在日志中输出 expectedSignature）
         if (!isSignatureValid(clientSignature, expectedSignature)) {
-            log.warn("个人收款回调签名错误，拒绝处理: channel={}, amount={}, timestamp={}, event_id={}, clientSig={}, expectedSig={}",
-                    channel, amountStr, timestampStr, eventId, clientSignature, expectedSignature);
+            log.warn("个人收款回调签名错误，拒绝处理: channel={}, amount={}, timestamp={}, event_id={}",
+                    channel, amountStr, timestampStr, eventId);
             Map<String, Object> err = new LinkedHashMap<>();
             err.put("success", false);
             err.put("message", "bad signature");

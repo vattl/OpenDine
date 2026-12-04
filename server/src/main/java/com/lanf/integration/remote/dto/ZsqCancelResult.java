@@ -9,6 +9,15 @@ import java.util.Map;
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class ZsqCancelResult {
 
+    private String operationId;
+    private String cancellationState;
+    public String getOperationId() { return operationId; }
+    public void setOperationId(String operationId) { this.operationId = operationId; }
+    public String getCancellationState() { return cancellationState; }
+    public void setCancellationState(String cancellationState) { this.cancellationState = cancellationState; }
+    private java.util.Date lastQueryAt;
+    public java.util.Date getLastQueryAt() { return lastQueryAt; }
+    public void setLastQueryAt(java.util.Date value) { lastQueryAt = value; }
     private boolean success;
     private String message;
     private String cancelPrompt;

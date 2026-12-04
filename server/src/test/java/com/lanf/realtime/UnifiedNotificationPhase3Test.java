@@ -57,6 +57,7 @@ class UnifiedNotificationPhase3Test {
 
         MockHttpServletRequest req = new MockHttpServletRequest("GET", "/admin/notifications/channel-stats");
         req.addHeader("X-Shop-Id", "1");
+        req.setAttribute(com.lanf.interceptor.SysInterceptor.ATTR_ADMIN_ID, 1);
         R statsResp = controller.getChannelStats(1, null, req);
         assertEquals(0, statsResp.get("code"));
         @SuppressWarnings("unchecked")
@@ -81,7 +82,7 @@ class UnifiedNotificationPhase3Test {
 
         Map<String, Object> cleanupReq = new HashMap<>();
         cleanupReq.put("retention_days", 7);
-        R cleanupResp = controller.cleanupNotifications(cleanupReq);
+        R cleanupResp = controller.cleanupNotifications(cleanupReq, req);
         assertEquals(0, cleanupResp.get("code"));
         @SuppressWarnings("unchecked")
         Map<String, Object> cleanupData = (Map<String, Object>) cleanupResp.get("data");

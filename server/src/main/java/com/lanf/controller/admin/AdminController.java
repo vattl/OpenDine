@@ -199,9 +199,17 @@ public class AdminController {
 
     /**
      * 管理员列表（含角色信息），仅具备 admin:manage 权限可访问；返回项不含密码。
+     * 非平台 super_admin（如租户超管 tenant_owner）仅可看到本人及名下授权门店内的员工，且不暴露平台超管账号与 super_admin 角色。
      */
     @GetMapping("/administrator/list")
     public R listAdministrators() {
+        Integer callerId = currentRequest != null && currentRequest.getAttribute(SysInterceptor.ATTR_ADMIN_ID) instanceof Integer
+                ? (Integer) currentRequest.getAttribute(SysInterceptor.ATTR_ADMIN_ID) : null;
+        boolean callerIsPlatformSuper = callerId == null || adminShopAccessService.isSuperAdmin(callerId);
+        Set<Integer> callerShopIds = callerIsPlatformSuper
+                ? Collections.emptySet()
+                : adminShopAccessService.listAccessibleShopIds(callerId);
+
         List<Admin> admins = adminService.list(new QueryWrapper<Admin>().orderByAsc("id"));
         List<Map<String, Object>> list = new ArrayList<>();
         List<Role> allRoles = roleMapper.selectList(null);
@@ -209,6 +217,21 @@ public class AdminController {
         for (Admin admin : admins) {
             List<AdminRole> arList = adminRoleMapper.selectList(new QueryWrapper<AdminRole>().eq("admin_id", admin.getId()));
             List<Integer> roleIds = arList.stream().map(AdminRole::getRole_id).collect(Collectors.toList());
+            List<Integer> shopIds = listShopIdsByAdminId(admin.getId());
+            if (!callerIsPlatformSuper) {
+                boolean targetIsSuper = roleIds.stream()
+                        .map(roleMap::get)
+                        .filter(Objects::nonNull)
+                        .anyMatch(r -> "super_admin".equals(r.getRole_code()));
+                if (targetIsSuper) {
+                    continue;
+                }
+                boolean sameTenant = Objects.equals(admin.getId(), callerId)
+                        || shopIds.stream().anyMatch(callerShopIds::contains);
+                if (!sameTenant) {
+                    continue;
+                }
+            }
             List<Map<String, Object>> roleList = roleIds.stream()
                     .map(roleMap::get)
                     .filter(Objects::nonNull)
@@ -236,7 +259,6 @@ public class AdminController {
             item.put("roles", roleList);
             AdminDataScope scope = adminShopAccessService.resolveScope(admin.getId());
             item.put("scope", scope.name());
-            List<Integer> shopIds = listShopIdsByAdminId(admin.getId());
             List<Integer> regionIds = listRegionIdsByAdminId(admin.getId());
             item.put("shopIds", shopIds);
             item.put("regionIds", regionIds);
@@ -248,13 +270,15 @@ public class AdminController {
         Map<String, Object> data = new HashMap<>();
         data.put("list", list);
         data.put("total", list.size());
-        data.put("allRoles", allRoles.stream().map(r -> {
-            Map<String, Object> m = new HashMap<>();
-            m.put("id", r.getId());
-            m.put("role_code", r.getRole_code());
-            m.put("role_name", r.getRole_name());
-            return m;
-        }).collect(Collectors.toList()));
+        data.put("allRoles", allRoles.stream()
+                .filter(r -> callerIsPlatformSuper || !"super_admin".equals(r.getRole_code()))
+                .map(r -> {
+                    Map<String, Object> m = new HashMap<>();
+                    m.put("id", r.getId());
+                    m.put("role_code", r.getRole_code());
+                    m.put("role_name", r.getRole_name());
+                    return m;
+                }).collect(Collectors.toList()));
         return R.ok(data);
     }
 
@@ -279,10 +303,26 @@ public class AdminController {
                 .map(AdminRole::getRole_id).filter(Objects::nonNull).distinct().sorted()
                 .collect(Collectors.toList());
         List<Integer> roleIds = parseNumberList(body == null ? null : body.get("roleIds"));
+        Integer callerId = currentRequest != null && currentRequest.getAttribute(SysInterceptor.ATTR_ADMIN_ID) instanceof Integer
+                ? (Integer) currentRequest.getAttribute(SysInterceptor.ATTR_ADMIN_ID) : null;
+        boolean callerIsPlatformSuper = callerId == null || adminShopAccessService.isSuperAdmin(callerId);
+        if (!callerIsPlatformSuper) {
+            if (adminShopAccessService.isSuperAdmin(id)) {
+                return R.error(403, "禁止修改平台超级管理员角色");
+            }
+            Set<Integer> callerShopIds = adminShopAccessService.listAccessibleShopIds(callerId);
+            List<Integer> targetShopIds = listShopIdsByAdminId(id);
+            if (!Objects.equals(id, callerId) && targetShopIds.stream().noneMatch(callerShopIds::contains)) {
+                return R.error(403, "无权操作其他租户/门店的员工");
+            }
+        }
         if (!roleIds.isEmpty()) {
-            Integer count = roleMapper.selectCount(new QueryWrapper<Role>().in("id", roleIds));
-            if (count == null || count != roleIds.size()) {
+            List<Role> targetRoles = roleMapper.selectList(new QueryWrapper<Role>().in("id", roleIds));
+            if (targetRoles == null || targetRoles.size() != roleIds.size()) {
                 return R.error("部分角色ID不存在，请刷新后重试");
+            }
+            if (!callerIsPlatformSuper && targetRoles.stream().anyMatch(r -> "super_admin".equals(r.getRole_code()))) {
+                return R.error(403, "仅平台超级管理员可授予 super_admin 角色");
             }
         }
         adminRoleMapper.delete(new QueryWrapper<AdminRole>().eq("admin_id", id));
@@ -323,6 +363,19 @@ public class AdminController {
         }
         List<Integer> shopIds = parseNumberList(body == null ? null : body.get("shopIds"));
         List<Integer> regionIds = parseNumberList(body == null ? null : body.get("regionIds"));
+        Integer callerId = currentRequest != null && currentRequest.getAttribute(SysInterceptor.ATTR_ADMIN_ID) instanceof Integer
+                ? (Integer) currentRequest.getAttribute(SysInterceptor.ATTR_ADMIN_ID) : null;
+        boolean callerIsPlatformSuper = callerId == null || adminShopAccessService.isSuperAdmin(callerId);
+        if (!callerIsPlatformSuper) {
+            Set<Integer> callerShopIds = adminShopAccessService.listAccessibleShopIds(callerId);
+            List<Integer> targetShopIds = listShopIdsByAdminId(id);
+            if (!Objects.equals(id, callerId) && targetShopIds.stream().noneMatch(callerShopIds::contains)) {
+                return R.error(403, "无权修改其他租户/门店员工的数据范围");
+            }
+            if (shopIds.stream().anyMatch(sid -> !callerShopIds.contains(sid))) {
+                return R.error(403, "不能授予超出本人管辖范围的门店权限");
+            }
+        }
         List<Integer> beforeShopIds = listShopIdsByAdminId(id);
         List<Integer> beforeRegionIds = listRegionIdsByAdminId(id);
 

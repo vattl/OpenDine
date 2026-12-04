@@ -1,6 +1,6 @@
-import 'package:admin_panel_flutter/src/features/cashier_shift/data/cashier_shift_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_shift/domain/cashier_shift.dart';
-import 'package:admin_panel_flutter/src/features/cashier_shift/presentation/cashier_shift_workbench.dart';
+import 'package:pos_app/src/features/cashier_shift/data/cashier_shift_repository.dart';
+import 'package:pos_app/src/features/cashier_shift/domain/cashier_shift.dart';
+import 'package:pos_app/src/features/cashier_shift/presentation/cashier_shift_workbench.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -10,6 +10,7 @@ class MockCashierShiftRepository implements CashierShiftRepository {
     String? statDate,
     int? shopId,
     int? minutes,
+    String? merchantKey,
   }) => precheckDaily(statDate: statDate, shopId: shopId, minutes: minutes);
 
   @override

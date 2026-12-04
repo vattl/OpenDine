@@ -34,16 +34,43 @@ class OrderUserLoginSecurityTest {
     }
 
     @Test
+    void restrictedAccountsDoNotReceiveAnOrdinaryUserToken() {
+        JwtTokenService tokens = new JwtTokenService("test-login-secret-must-have-at-least-32-bytes", "");
+        WechatMiniProgramAuthService auth = mock(WechatMiniProgramAuthService.class);
+        OrderController controller = new OrderController();
+        ReflectionTestUtils.setField(controller, "wechatMiniProgramAuthService", auth);
+        ReflectionTestUtils.setField(controller, "jwtTokenService", tokens);
+        ReflectionTestUtils.setField(controller, "userTokenTtlMillis", 60_000L);
+        com.lanf.mapper.UserMapper origins = mock(com.lanf.mapper.UserMapper.class);
+        when(origins.originalIdentityEpoch("origin")).thenReturn(7L);
+        ReflectionTestUtils.setField(controller, "userMapper", origins);
+        for (boolean proven : new boolean[]{false, true}) {
+            String code = "case-" + proven;
+            when(auth.exchangeCodeForLogin(code)).thenThrow(
+                    new WechatMiniProgramAuthService.RestrictedLogin("origin", proven));
+            R result = controller.getOpenid(Collections.singletonMap("code", code));
+            Claims claims = tokens.parseToken(String.valueOf(result.get("user_token")));
+            assertEquals(proven ? Integer.valueOf(7) : null, claims.get("aep"));
+            assertEquals("origin", claims.getId());
+            assertEquals(proven ? "user_original" : "user_public", claims.getSubject());
+            assertEquals(proven ? "ORIGINAL_ONLY" : "PUBLIC_ONLY", result.get("sessionMode"));
+        }
+    }
+
+    @Test
     void codeExchangeIssuesServerSignedUserToken() {
         JwtTokenService tokens = new JwtTokenService(
                 "test-login-secret-must-have-at-least-32-bytes", "");
         WechatMiniProgramAuthService auth = mock(WechatMiniProgramAuthService.class);
-        when(auth.exchangeCodeForOpenid("wx-code")).thenReturn("openid-owner");
+        when(auth.exchangeCodeForLogin("wx-code")).thenReturn("openid-owner");
         OrderController controller = new OrderController();
         ReflectionTestUtils.setField(controller, "wechatMiniProgramAuthService", auth);
         ReflectionTestUtils.setField(controller, "jwtTokenService", tokens);
         ReflectionTestUtils.setField(controller, "userTokenTtlMillis", 60_000L);
 
+        com.lanf.mapper.UserMapper origins = mock(com.lanf.mapper.UserMapper.class);
+        when(origins.activeIdentityEpoch("openid-owner")).thenReturn(1L);
+        ReflectionTestUtils.setField(controller, "userMapper", origins);
         R result = controller.getOpenid(Collections.singletonMap("code", "wx-code"));
         Claims claims = tokens.parseToken(String.valueOf(result.get("user_token")));
 

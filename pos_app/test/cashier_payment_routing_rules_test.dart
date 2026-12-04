@@ -1,13 +1,13 @@
 import 'dart:convert';
 
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/features/cashier_payment/data/cashier_payment_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_payment/data/real_cashier_payment_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_payment/domain/cashier_payment_config.dart';
-import 'package:admin_panel_flutter/src/features/cashier_payment/presentation/cashier_payment_config_page.dart';
-import 'package:admin_panel_flutter/src/features/cashier_payment/presentation/cashier_routing_rule_dialog.dart';
-import 'package:admin_panel_flutter/src/features/cashier_payment/presentation/cashier_routing_simulator_dialog.dart';
-import 'package:admin_panel_flutter/src/features/pos/presentation/pos_auth_dialog.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/features/cashier_payment/data/cashier_payment_repository.dart';
+import 'package:pos_app/src/features/cashier_payment/data/real_cashier_payment_repository.dart';
+import 'package:pos_app/src/features/cashier_payment/domain/cashier_payment_config.dart';
+import 'package:pos_app/src/features/cashier_payment/presentation/cashier_payment_config_page.dart';
+import 'package:pos_app/src/features/cashier_payment/presentation/cashier_routing_rule_dialog.dart';
+import 'package:pos_app/src/features/cashier_payment/presentation/cashier_routing_simulator_dialog.dart';
+import 'package:pos_app/src/features/pos/presentation/pos_auth_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -451,6 +451,7 @@ void main() {
             home: Scaffold(
               body: CashierPaymentConfigPage(
                 repository: repo,
+                permissions: const {'admin:super'},
                 canEdit: true,
               ),
             ),
@@ -517,6 +518,7 @@ void main() {
           home: Scaffold(
             body: CashierPaymentConfigPage(
               repository: repo,
+              permissions: const {'admin:super'},
               canEdit: true,
             ),
           ),
@@ -547,5 +549,97 @@ void main() {
       );
       expect(find.text('small_amount'), findsWidgets);
     });
+
+    testWidgets(
+      'hides merchants, merchant add button and routing rules when neither isSuperAdmin nor admin:super permission',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(1440, 2400));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final repo = _FakeCashierPaymentRepository();
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: CashierPaymentConfigPage(
+                repository: repo,
+                permissions: const {'payment:config:write', 'payment:manage'},
+                isSuperAdmin: false,
+                canEdit: true,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 非超级管理员：既不显示微信/支付宝商户区块，也不显示新增商户按钮和商户分流路由规则卡片
+        expect(find.byKey(const Key('cashier-merchant-section-wechat')), findsNothing);
+        expect(find.byKey(const Key('cashier-merchant-section-alipay')), findsNothing);
+        expect(find.text('微信支付商户'), findsNothing);
+        expect(find.text('支付宝商户'), findsNothing);
+        expect(find.byKey(const Key('cashier-routing-rules-card')), findsNothing);
+        expect(find.byKey(const Key('cashier-merchant-add-wechat')), findsNothing);
+        expect(find.byKey(const Key('cashier-merchant-add-alipay')), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'shows merchants, merchant add button and routing rules when isSuperAdmin is true',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(1440, 2400));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final repo = _FakeCashierPaymentRepository();
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: CashierPaymentConfigPage(
+                repository: repo,
+                permissions: const {'payment:config:write'},
+                isSuperAdmin: true,
+                canEdit: true,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('cashier-merchant-section-wechat')), findsOneWidget);
+        expect(find.byKey(const Key('cashier-merchant-section-alipay')), findsOneWidget);
+        expect(find.text('微信支付商户'), findsOneWidget);
+        expect(find.text('支付宝商户'), findsOneWidget);
+        expect(find.byKey(const Key('cashier-routing-rules-card')), findsOneWidget);
+        expect(find.byKey(const Key('cashier-merchant-add-wechat')), findsOneWidget);
+      },
+    );
+
+    testWidgets(
+      'shows merchants, merchant add button and routing rules when permissions contains admin:super',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(1440, 2400));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+
+        final repo = _FakeCashierPaymentRepository();
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Scaffold(
+              body: CashierPaymentConfigPage(
+                repository: repo,
+                permissions: const {'admin:super'},
+                isSuperAdmin: false,
+                canEdit: true,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('cashier-merchant-section-wechat')), findsOneWidget);
+        expect(find.byKey(const Key('cashier-merchant-section-alipay')), findsOneWidget);
+        expect(find.text('微信支付商户'), findsOneWidget);
+        expect(find.text('支付宝商户'), findsOneWidget);
+        expect(find.byKey(const Key('cashier-routing-rules-card')), findsOneWidget);
+        expect(find.byKey(const Key('cashier-merchant-add-wechat')), findsOneWidget);
+      },
+    );
   });
 }

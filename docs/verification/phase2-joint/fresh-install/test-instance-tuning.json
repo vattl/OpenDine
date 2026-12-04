@@ -1,0 +1,8 @@
+{
+  "port": 56506,
+  "original_flush": 1,
+  "original_sync_binlog": 1,
+  "temporary_flush": 2,
+  "scope": "owned synthetic instance only; no crash-durability claims",
+  "restored_flush": 1
+}

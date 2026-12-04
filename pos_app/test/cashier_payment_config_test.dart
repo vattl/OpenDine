@@ -1,10 +1,10 @@
 import 'dart:convert';
 
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/features/cashier_payment/data/cashier_payment_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_payment/data/real_cashier_payment_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_payment/domain/cashier_payment_config.dart';
-import 'package:admin_panel_flutter/src/features/cashier_payment/presentation/cashier_payment_config_page.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/features/cashier_payment/data/cashier_payment_repository.dart';
+import 'package:pos_app/src/features/cashier_payment/data/real_cashier_payment_repository.dart';
+import 'package:pos_app/src/features/cashier_payment/domain/cashier_payment_config.dart';
+import 'package:pos_app/src/features/cashier_payment/presentation/cashier_payment_config_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -565,6 +565,7 @@ void main() {
       MaterialApp(
         home: CashierPaymentConfigPage(
           repository: repository,
+          isSuperAdmin: true,
           canEdit: true,
         ),
       ),
@@ -697,6 +698,7 @@ void main() {
       MaterialApp(
         home: CashierPaymentConfigPage(
           repository: repository,
+          isSuperAdmin: true,
           canEdit: true,
         ),
       ),
@@ -749,6 +751,7 @@ void main() {
       MaterialApp(
         home: CashierPaymentConfigPage(
           repository: repository,
+          isSuperAdmin: true,
           canEdit: true,
         ),
       ),
@@ -822,7 +825,7 @@ void main() {
     );
 
     testWidgets(
-      'with payment:config:write permission, all edit groups are directly visible',
+      'with payment:config:write permission (without admin:super), merchants, add merchant, and routing rules are all hidden',
       (tester) async {
         await tester.binding.setSurfaceSize(const Size(1400, 2400));
         addTearDown(() => tester.binding.setSurfaceSize(null));
@@ -833,6 +836,7 @@ void main() {
             home: CashierPaymentConfigPage(
               repository: repository,
               permissions: const {'payment:config:write'},
+              isSuperAdmin: false,
             ),
           ),
         );
@@ -842,18 +846,48 @@ void main() {
         expect(find.text('支付能力'), findsOneWidget);
         expect(find.text('保存开关'), findsOneWidget);
 
-        // 5 个编辑组直接展示
-        expect(find.text('微信支付商户'), findsOneWidget);
-        expect(find.text('支付宝商户'), findsOneWidget);
-        expect(find.byKey(const Key('cashier-routing-rules-card')), findsOneWidget);
-        expect(find.text('支付回调地址模板'), findsOneWidget);
-        expect(find.text('微信商户私钥'), findsOneWidget);
+        // 微信商户和支付宝商户需要 admin:super 权限，非超管完全隐藏
+        expect(find.text('微信支付商户'), findsNothing);
+        expect(find.text('支付宝商户'), findsNothing);
+        expect(find.byKey(const Key('cashier-merchant-section-wechat')), findsNothing);
+        expect(find.byKey(const Key('cashier-merchant-section-alipay')), findsNothing);
+        expect(find.text('新增商户'), findsNothing);
+        expect(find.byKey(const Key('cashier-routing-rules-card')), findsNothing);
+        expect(find.text('支付回调地址模板'), findsNothing);
+        expect(find.text('微信商户私钥'), findsNothing);
 
         // 无受限提示卡片
         expect(
           find.byKey(const Key('cashier-payment-restricted-card')),
           findsNothing,
         );
+      },
+    );
+
+    testWidgets(
+      'with admin:super permission, merchants, 新增商户 and 商户分流路由规则 are visible',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(1400, 2400));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        final repository = _FakeCashierPaymentRepository();
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: CashierPaymentConfigPage(
+              repository: repository,
+              permissions: const {'admin:super'},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 验证商户卡片、「新增商户」与「路由规则」显示
+        expect(find.text('微信支付商户'), findsOneWidget);
+        expect(find.text('支付宝商户'), findsOneWidget);
+        expect(find.byKey(const Key('cashier-merchant-section-wechat')), findsOneWidget);
+        expect(find.byKey(const Key('cashier-merchant-section-alipay')), findsOneWidget);
+        expect(find.text('新增商户'), findsWidgets);
+        expect(find.byKey(const Key('cashier-routing-rules-card')), findsOneWidget);
       },
     );
   });

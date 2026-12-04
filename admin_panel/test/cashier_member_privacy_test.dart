@@ -17,6 +17,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'fake_http_transport.dart';
 
 class _FakeMemberRepository implements CashierMemberRepository {
+
+  @override
+  Future<List<DuplicateMemberGroup>> loadDuplicates() async => const [];
+
+  @override
+  Future<MemberMergeResult> mergeMembers({
+    required int primaryUserId,
+    required int secondaryUserId,
+    String reason = '管理员手动合并',
+  }) async => throw UnsupportedError('Member merge is outside this fixture');
+
+  @override
+  Future<int> mergeAllDuplicates() async =>
+      throw UnsupportedError('Batch member merge is outside this fixture');
+
   _FakeMemberRepository();
 
   final CashierMemberProfile profile = const CashierMemberProfile(
@@ -68,6 +83,10 @@ class _FakeMemberRepository implements CashierMemberRepository {
     required String phone,
     required double amount,
     required double giftAmount,
+    String paymentMethod = 'CASH',
+    String? idempotencyKey,
+    String? remark,
+    String? approvalToken,
   }) async =>
       const MemberRechargeResult(newBalance: 888.0);
 
@@ -223,6 +242,15 @@ class _MockApprovalRepo implements AccessApprovalRepository {
 }
 
 class _FakeBillRepository implements CashierBillRepository {
+
+  @override
+  Future<void> toggleTestMark({
+    required int orderId,
+    required bool targetIsTest,
+    bool rollbackMemberAssets = true,
+    String? remark,
+  }) async => throw UnsupportedError('Test marking is outside this fixture');
+
   _FakeBillRepository(this.bills);
 
   final List<CashierBill> bills;
@@ -283,6 +311,7 @@ class _FakeBillRepository implements CashierBillRepository {
   Future<void> unCheckout({
     required String orderNo,
     required String reason,
+    bool offlineRefundConfirmed = false,
     String? approvalToken,
   }) async {}
 

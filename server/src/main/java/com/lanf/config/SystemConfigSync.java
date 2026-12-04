@@ -2,6 +2,7 @@ package com.lanf.config;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.lanf.constant.InviteFirstOrderRewardConfigKeys;
+import com.lanf.constant.RechargeTierConfigKeys;
 import com.lanf.constant.WeChatPrepayNineFoldConfigKeys;
 import com.lanf.constant.ZsqSystemConfigKeys;
 import com.lanf.entity.SystemConfig;
@@ -33,6 +34,8 @@ public class SystemConfigSync {
     private WeChatPrepayNineFoldSettings weChatPrepayNineFoldSettings;
     @Autowired
     private InviteFirstOrderRewardSettings inviteFirstOrderRewardSettings;
+    @Autowired
+    private RechargeTierSettings rechargeTierSettings;
     @Autowired
     private ZsqSystemSettings zsqSystemSettings;
     @Autowired
@@ -78,6 +81,12 @@ public class SystemConfigSync {
                     case InviteFirstOrderRewardConfigKeys.ENABLED:
                     case InviteFirstOrderRewardConfigKeys.PERCENT:
                         inviteFirstOrderRewardSettings.applyFromKeyValue(key, value);
+                        break;
+                    case RechargeTierConfigKeys.TIERS:
+                    case RechargeTierConfigKeys.MIN_YUAN:
+                    case RechargeTierConfigKeys.MAX_YUAN:
+                    case RechargeTierConfigKeys.CUSTOM_ENABLED:
+                        rechargeTierSettings.applyFromKeyValue(key, value);
                         break;
                     case ZsqSystemConfigKeys.AUTO_API_ENABLED:
                     case ZsqSystemConfigKeys.TAKEOUT_SYNC_ENABLED: {

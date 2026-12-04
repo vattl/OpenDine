@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:admin_panel_flutter/src/features/cashier_catalog/data/cashier_catalog_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_catalog/domain/cashier_dish.dart';
-import 'package:admin_panel_flutter/src/features/cashier_catalog/domain/combo_definition_models.dart';
-import 'package:admin_panel_flutter/src/features/cashier_catalog/presentation/combo_editor_dialog.dart';
+import 'package:pos_app/src/features/cashier_catalog/data/cashier_catalog_repository.dart';
+import 'package:pos_app/src/features/cashier_catalog/domain/cashier_dish.dart';
+import 'package:pos_app/src/features/cashier_catalog/domain/combo_definition_models.dart';
+import 'package:pos_app/src/features/cashier_catalog/presentation/combo_editor_dialog.dart';
 
 class _FakeCatalogRepository implements CashierCatalogRepository {
   ComboSaveRequest? lastSaveRequest;

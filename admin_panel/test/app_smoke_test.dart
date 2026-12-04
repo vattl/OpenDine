@@ -53,24 +53,71 @@ void main() {
       'GET /admin/order/todayCount': jsonEncode({'code': 200, 'data': 0}),
     });
 
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
     await tester.pumpWidget(AdminPanelFlutterApp(transport: transport));
     await tester.pumpAndSettle();
 
-    expect(find.text('登录并拉取权限'), findsOneWidget);
-    expect(find.text('生产环境：https://www.laofei.com.cn'), findsOneWidget);
+    expect(find.text('OpenDine Cloud'), findsOneWidget);
+    expect(find.text('登录控制台'), findsOneWidget);
+    expect(find.textContaining('云端节点：'), findsOneWidget);
     expect(find.text('后端 API Base URL'), findsNothing);
     expect(find.byType(TextField), findsNWidgets(2));
 
     await tester.enterText(find.byType(TextField).at(0), 'admin');
     await tester.enterText(find.byType(TextField).at(1), 'pw');
-    await tester.tap(find.text('登录并拉取权限'));
+    await tester.ensureVisible(find.text('登录控制台'));
+    await tester.tap(find.text('登录控制台'));
     await tester.pumpAndSettle();
 
-    expect(find.text('收银营业'), findsOneWidget);
-    expect(find.text('商品菜单'), findsOneWidget);
-    expect(find.text('门店营销'), findsOneWidget);
-    expect(find.text('数据财务'), findsOneWidget);
-    expect(find.text('功能设置'), findsOneWidget);
-    expect(find.text('订单管理'), findsWidgets);
+    expect(find.text('经营总览'), findsWidgets);
+    expect(find.text('订单与外卖'), findsOneWidget);
+    expect(find.text('财务与结算'), findsOneWidget);
+  });
+
+  testWidgets('WI-151 SaaS login split-screen renders cleanly on desktop viewports and toggles theme', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final transport = FakeHttpTransport({});
+    await tester.pumpWidget(AdminPanelFlutterApp(transport: transport));
+    await tester.pumpAndSettle();
+
+    expect(find.text('OpenDine Cloud'), findsOneWidget);
+    expect(find.text('Enterprise SaaS · v2.1'), findsOneWidget);
+    expect(find.text('多租户与门店权限隔离'), findsOneWidget);
+    expect(find.text('自定义营业切日与实时财务对账'), findsOneWidget);
+    expect(find.text('会员资产运营与小程序视觉管控'), findsOneWidget);
+    expect(find.text('欢迎登录管理控制台'), findsOneWidget);
+    expect(find.textContaining('云端节点：'), findsOneWidget);
+
+    // Toggle dark mode from login top bar
+    await tester.tap(find.byIcon(Icons.dark_mode_outlined));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.light_mode_outlined), findsOneWidget);
+
+    // Verify 1280x800 compact desktop viewport has zero overflow
+    tester.view.physicalSize = const Size(1280, 800);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    // Verify Mode C tabs: 免费试用 & 企业入驻
+    await tester.tap(find.text('免费试用'));
+    await tester.pumpAndSettle();
+    expect(find.text('开通 14 天免费试用'), findsOneWidget);
+    expect(find.text('立即开通 14 天试用'), findsOneWidget);
+
+    await tester.tap(find.text('企业入驻'));
+    await tester.pumpAndSettle();
+    expect(find.text('申请企业正式入驻'), findsOneWidget);
+    expect(find.text('提交企业入驻申请'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

@@ -40,6 +40,8 @@ import com.lanf.access.service.HighRiskActionAuthorizationService;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import com.lanf.interceptor.SysInterceptor;
 import javax.servlet.http.HttpServletRequest;
@@ -59,6 +61,17 @@ import java.util.stream.Collectors;
 @RestController
 @RequestMapping({"/cashier/order", "/cashier/orders", "/api/pos/orders", "/api/pos"})
 public class CashierOrderController {
+    @Autowired private com.lanf.service.DiningAdmission diningAdmission;
+
+    @PostMapping("/dining/invitations")
+    public R issueDiningInvitation(@RequestBody Map<String,String> body, HttpServletRequest request) {
+        Integer shop = AdminShopRequest.getResolvedShopId(request);
+        if (shop == null || !(request.getAttribute("adminId") instanceof Number)) return R.error(403, "员工门店身份无效");
+        return R.ok().put("code_text", diningAdmission.issue(body.get("order_no"), shop, null, true));
+    }
+
+
+    private static final Logger log = LoggerFactory.getLogger(CashierOrderController.class);
 
     private static final String SENSITIVE_AUTHORIZED_ADMIN_ID =
             "com.lanf.security.sensitiveAuthorizedAdminId";
@@ -103,6 +116,8 @@ public class CashierOrderController {
     private HighRiskActionAuthorizationService highRiskActionAuthorizationService;
     @Autowired
     private OrderRevisionService orderRevisionService;
+    @Autowired(required = false)
+    private com.lanf.service.IUserService userService;
     @Autowired(required = false)
     private com.lanf.mapper.DailyCloseSnapshotMapper dailyCloseSnapshotMapper;
     @Autowired(required = false)
@@ -203,7 +218,9 @@ public class CashierOrderController {
         dto.setRemark(body.get("remark") != null ? (String) body.get("remark") : null);
         dto.setOpenid(CASHIER_OPENID);
         dto.setOrder_channel(OrderController.CHANNEL_CASHIER);
-        dto.setMerchantId("1");
+        String requestedMerchantId = body.get("merchantId") != null ? body.get("merchantId").toString().trim()
+                : (body.get("merchant_key") != null ? body.get("merchant_key").toString().trim() : null);
+        dto.setMerchantId(StringUtils.hasText(requestedMerchantId) ? requestedMerchantId : "1");
         dto.setGoods_list(goodsList);
         fillDishIdsByName(goodsList);
 
@@ -533,7 +550,7 @@ public class CashierOrderController {
         dto.setGoods_list(goodsList);
         dto.setOpenid(existing.getOpenid());
         dto.setOrder_channel(OrderController.CHANNEL_CASHIER);
-        dto.setMerchantId("1");
+        dto.setMerchantId(StringUtils.hasText(existing.getMerchantId()) ? existing.getMerchantId() : "1");
         dto.setShop_id(shopId);
         dto.setExpectedVersion(orderRevisionService.readExpectedVersion(body));
         fillDishIdsByName(goodsList);
@@ -699,11 +716,30 @@ public class CashierOrderController {
             return authorizationError;
         }
 
-        R result = cashierCheckoutService.refundCashComponent(shopId, body);
+        Object handler = request.getAttribute(SysInterceptor.ATTR_ADMIN_ID);
+        Object authorizedActor = request.getAttribute(SENSITIVE_AUTHORIZED_ADMIN_ID);
+        if (!(handler instanceof Integer) || ((Integer) handler) <= 0
+                || !(authorizedActor instanceof Integer) || ((Integer) authorizedActor) <= 0) {
+            return R.error(403, "无法核实现金退款的经办人与授权主体");
+        }
+        Integer operatorId = (Integer) handler;
+        Integer approverId = operatorId.equals(authorizedActor) ? null : (Integer) authorizedActor;
+        R result = cashierCheckoutService.refundCashComponent(
+                shopId, cashRefundBodyWithoutClientActors(body), operatorId, approverId);
         if (Integer.valueOf(0).equals(result.get("code"))) {
             logOrder(orderNo, "refund", "authorized_admin_id", getSensitiveAuthorizedAdminIdStr());
         }
         return result;
+    }
+
+    /** Preserve the raw idempotency body; only the financial business copy carries the trusted actor. */
+    private static Map<String, Object> cashRefundBodyWithoutClientActors(Map<String, Object> body) {
+        Map<String, Object> refundBody = new java.util.LinkedHashMap<>(body);
+        for (String alias : new String[]{"operator_id", "operatorId", "admin_id", "adminId",
+                "approver_id", "approverId", "authorized_admin_id", "authorizedAdminId"}) {
+            refundBody.remove(alias);
+        }
+        return refundBody;
     }
 
     @PostMapping("/updatePrice")
@@ -849,14 +885,36 @@ public class CashierOrderController {
         return executeClientRequest("/cashier/order/force-checkout", req, () -> checkoutInternal(req));
     }
 
+    @PostMapping("/sync-wechat")
+    @AuditLog(module = "cashier", action = "cashier_sync_wechat", target = "#p0['orderNo'] ?: #p0['order_no']")
+    public R syncWechat(@RequestBody Map<String, Object> body) {
+        Integer shopId = AdminShopRequest.getResolvedShopId(request);
+        String orderNo = bodyText(body, "order_no", "orderNo");
+        if (!StringUtils.hasText(orderNo)) {
+            return R.error("订单号不能为空");
+        }
+        Order order = orderService.getOne(new QueryWrapper<Order>()
+                .eq(shopId != null && shopId > 0, "shop_id", shopId)
+                .eq("order_no", orderNo).last("LIMIT 1"));
+        if (order == null) {
+            return R.error("订单不存在");
+        }
+        return wechatJsapiPaymentService.syncPaymentStatus(order);
+    }
+
     private R checkoutInternal(Map<String, Object> body) {
         Integer shopId = AdminShopRequest.getResolvedShopId(request);
-        R result = cashierCheckoutService.checkout(shopId, body);
-        if (Integer.valueOf(0).equals(result.get("code"))
-                && !Boolean.TRUE.equals(result.get("idempotent"))) {
-            logOrder(bodyText(body, "order_no", "orderNo"), "checkout", "admin_id", getAdminIdStr());
+        try {
+            R result = cashierCheckoutService.checkout(shopId, body);
+            if (Integer.valueOf(0).equals(result.get("code"))
+                    && !Boolean.TRUE.equals(result.get("idempotent"))) {
+                logOrder(bodyText(body, "order_no", "orderNo"), "checkout", "admin_id", getAdminIdStr());
+            }
+            return result;
+        } catch (IllegalStateException | IllegalArgumentException ex) {
+            log.error("收银结账异常: orderNo={}, error={}", bodyText(body, "order_no", "orderNo"), ex.getMessage(), ex);
+            return R.error(ex.getMessage());
         }
-        return result;
     }
 
     private R executeClientRequest(String requestPath, Object requestBody, Supplier<R> operation) {
@@ -990,17 +1048,24 @@ public class CashierOrderController {
     public R unCheckout(@RequestBody Map<String, Object> body) {
         String orderNo = bodyText(body, "order_no", "orderNo");
         Integer shopId = AdminShopRequest.getResolvedShopId(request);
+        Boolean offlineRefundConfirmed = bodyBoolean(body, "offlineRefundConfirmed", "offline_refund_confirmed");
+        String reason = bodyText(body, "reason", "remark");
         R authorizationError = authorizeHighRiskAction(
                 body, "order:operate:reopen", orderNo, null, "success");
         if (authorizationError != null) {
             return authorizationError;
         }
-        R result = cashierCheckoutService.unCheckout(shopId, orderNo);
-        if (Integer.valueOf(0).equals(result.get("code"))
-                && !Boolean.TRUE.equals(result.get("alreadyUnChecked"))) {
-            logOrder(orderNo, "un_checkout", "admin_id", getAdminIdStr());
+        try {
+            R result = cashierCheckoutService.unCheckout(shopId, orderNo, offlineRefundConfirmed, reason);
+            if (Integer.valueOf(0).equals(result.get("code"))
+                    && !Boolean.TRUE.equals(result.get("alreadyUnChecked"))) {
+                logOrder(orderNo, "un_checkout", "admin_id", getAdminIdStr());
+            }
+            return result;
+        } catch (IllegalStateException | IllegalArgumentException ex) {
+            log.error("收银反结账异常: orderNo={}, error={}", orderNo, ex.getMessage(), ex);
+            return R.error(ex.getMessage());
         }
-        return result;
     }
 
     @PostMapping("/updateDiners")
@@ -1264,6 +1329,41 @@ public class CashierOrderController {
         }
     }
 
+    @RequestMapping(value = "/list", method = {RequestMethod.GET, RequestMethod.POST})
+    public R list(@RequestBody(required = false) com.lanf.entity.PageBean pageBean) {
+        if (pageBean == null) {
+            pageBean = new com.lanf.entity.PageBean();
+        }
+        if (pageBean.getPageNum() <= 0) pageBean.setPageNum(1);
+        if (pageBean.getPageSize() <= 0) pageBean.setPageSize(20);
+        Integer shopId = AdminShopRequest.getResolvedShopId(request);
+        if (shopId == null) {
+            return R.error(4001, "缺少门店上下文，请传 X-Shop-Id 或 X-Shop-Code");
+        }
+        Shop shop = shopService.getById(shopId);
+        java.time.LocalTime settleTime = com.lanf.util.ShopBusinessWindowResolver.resolveSettleTimeOrDefault(shop);
+        com.lanf.util.OrderListTimeRangeResolver.Range range;
+        try {
+            range = com.lanf.util.OrderListTimeRangeResolver.resolve(java.time.LocalDateTime.now(),
+                    pageBean.getStartTime(), pageBean.getEndTime(), settleTime);
+        } catch (IllegalArgumentException e) {
+            return R.error(400, e.getMessage());
+        }
+        Map<String, Object> map = new HashMap<>();
+        map.put("transac_status", pageBean.getQuery() != null ? pageBean.getQuery().trim() : "");
+        map.put("start", pageBean.getStart());
+        map.put("pageSize", pageBean.getPageSize());
+        map.put("startTime", com.lanf.util.OrderListTimeRangeResolver.format(range.getStart()));
+        map.put("endTime", com.lanf.util.OrderListTimeRangeResolver.format(range.getEnd()));
+        map.put("shop_id", shopId);
+        List<com.lanf.entity.Order> list = orderService.list(map);
+        Long total = orderService.getTotal(map);
+        Map<String, Object> resultMap = new HashMap<>();
+        resultMap.put("orderList", list);
+        resultMap.put("total", total);
+        return R.ok(resultMap);
+    }
+
     @GetMapping("/today")
     public R today(@RequestParam(required = false) Integer shopId,
                    @RequestParam(required = false) String transac_status,
@@ -1337,6 +1437,10 @@ public class CashierOrderController {
         }
         q.orderByDesc("order_time");
         List<Order> list = orderService.list(q);
+        if (takeoutDeliveryService != null) {
+            takeoutDeliveryService.enrichOrders(list);
+        }
+        com.lanf.util.OrderMemberPhoneEnricher.enrichOrdersMemberPhone(list, userService);
         if (adminService != null) {
             AdminNameResolver.enrichOrdersCashierInfo(list, adminService);
         }
@@ -1371,15 +1475,63 @@ public class CashierOrderController {
                     @RequestParam(required = false) String endTime,
                     @RequestParam(required = false) Integer cashierId,
                     @RequestParam(required = false) Integer pageNum,
-                    @RequestParam(required = false) Integer pageSize) {
+                    @RequestParam(required = false) Integer pageSize,
+                    @RequestParam(required = false) String keyword,
+                    @RequestParam(required = false) String orderNo,
+                    @RequestParam(required = false) String phone,
+                    @RequestParam(required = false) String transac_status,
+                    @RequestParam(required = false) String dineInOrTakeOut) {
         Integer resolvedShopId = AdminShopRequest.getResolvedShopId(request);
         if (resolvedShopId == null) {
             return R.error(4001, "缺少门店上下文");
         }
         QueryWrapper<Order> q = new QueryWrapper<>();
         q.eq("shop_id", resolvedShopId);
-        if (tableNumber != null && !tableNumber.isEmpty()) {
-            q.eq("table_number", tableNumber);
+        if (tableNumber != null && !tableNumber.trim().isEmpty()) {
+            q.eq("table_number", tableNumber.trim());
+        }
+        if (hasText(transac_status)) {
+            q.eq("transac_status", transac_status.trim());
+        }
+        if (hasText(dineInOrTakeOut)) {
+            q.eq("dineInOrTakeOut", dineInOrTakeOut.trim());
+        }
+        if (hasText(orderNo)) {
+            q.like("order_no", orderNo.trim());
+        }
+        if (hasText(phone)) {
+            final String cleanPhone = phone.trim();
+            final Set<String> phoneOpenids = com.lanf.util.OrderMemberPhoneEnricher
+                    .findUserOpenidsByPhone(cleanPhone, userService);
+            final Set<Integer> phoneOrderIds = com.lanf.util.OrderMemberPhoneEnricher
+                    .findTakeoutOrderIdsByPhone(resolvedShopId, cleanPhone, takeoutDeliveryService);
+            q.and(w -> {
+                w.like("reservation_contact_phone", cleanPhone);
+                if (!phoneOpenids.isEmpty()) {
+                    w.or().in("openid", phoneOpenids).or().in("pay_openid", phoneOpenids);
+                }
+                if (!phoneOrderIds.isEmpty()) {
+                    w.or().in("id", phoneOrderIds);
+                }
+            });
+        }
+        if (hasText(keyword)) {
+            final String cleanKw = keyword.trim();
+            final Set<String> kwOpenids = com.lanf.util.OrderMemberPhoneEnricher
+                    .findUserOpenidsByKeyword(cleanKw, userService);
+            final Set<Integer> kwOrderIds = com.lanf.util.OrderMemberPhoneEnricher
+                    .findTakeoutOrderIdsByPhone(resolvedShopId, cleanKw, takeoutDeliveryService);
+            q.and(w -> {
+                w.like("order_no", cleanKw)
+                        .or().like("table_number", cleanKw)
+                        .or().like("reservation_contact_phone", cleanKw);
+                if (!kwOpenids.isEmpty()) {
+                    w.or().in("openid", kwOpenids).or().in("pay_openid", kwOpenids);
+                }
+                if (!kwOrderIds.isEmpty()) {
+                    w.or().in("id", kwOrderIds);
+                }
+            });
         }
         if (cashierId != null && cashierId > 0) {
             q.and(w -> w.eq("cashier_id", cashierId).or(w2 -> w2.isNull("cashier_id").eq("order_admin_id", cashierId)));
@@ -1428,10 +1580,19 @@ public class CashierOrderController {
         int pn = pageNum != null && pageNum > 0 ? pageNum : 1;
         int ps = pageSize != null && pageSize > 0 ? Math.min(pageSize, 100) : 20;
         IPage<Order> page = orderService.page(new Page<>(pn, ps), q);
+        if (takeoutDeliveryService != null) {
+            takeoutDeliveryService.enrichOrders(page.getRecords());
+        }
+        com.lanf.util.OrderMemberPhoneEnricher.enrichOrdersMemberPhone(page.getRecords(), userService);
         if (adminService != null) {
             AdminNameResolver.enrichOrdersCashierInfo(page.getRecords(), adminService);
         }
         return R.ok().put("list", page.getRecords()).put("total", page.getTotal());
+    }
+
+    /** 保留既有单元测试的六参数签名；HTTP 契约由扩展参数方法提供。 */
+    R search(String tableNumber, String startTime, String endTime, Integer cashierId, Integer pageNum, Integer pageSize) {
+        return search(tableNumber, startTime, endTime, cashierId, pageNum, pageSize, null, null, null, null, null);
     }
 
     @GetMapping("/printContent")

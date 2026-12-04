@@ -31,7 +31,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
   if (!window.Create(
-          L"\u8001\u80a5\u5bb6\u6536\u94f6\u7cfb\u7edf", origin, size)) {
+          L"OpenDine\u6536\u94f6\u7cfb\u7edf", origin, size)) {
     return EXIT_FAILURE;
   }
   // Re-assert the process-level filter after plugin registration.

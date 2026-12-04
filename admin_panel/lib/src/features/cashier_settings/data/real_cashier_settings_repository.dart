@@ -7,9 +7,11 @@ import '../../auth/domain/access_approval_models.dart';
 import '../domain/cashier_settings.dart';
 import '../domain/printing_template_models.dart';
 import '../domain/receipt_preview_models.dart';
+import '../domain/sensitive_approval_config.dart';
 import 'cashier_settings_repository.dart';
 
-class RealCashierSettingsRepository implements CashierSettingsRepository {
+class RealCashierSettingsRepository
+    implements CashierSettingsRepository, SensitiveApprovalConfigRepository {
   const RealCashierSettingsRepository(this.client);
 
   final AdminApiClient client;
@@ -413,6 +415,41 @@ class RealCashierSettingsRepository implements CashierSettingsRepository {
         if (shopId != null) 'shopId': shopId,
       },
     );
+  }
+
+  @override
+  Future<SensitiveApprovalConfig> loadSensitiveApprovalConfig({
+    int? shopId,
+  }) async {
+    final response = await client.get(
+      settingsSensitiveApprovalConfigGetEndpoint,
+      query: {if (shopId != null && shopId > 0) 'shopId': '$shopId'},
+    );
+    final map = _objectMap(response);
+    final data = map['data'] is Map
+        ? (map['data'] as Map).cast<String, Object?>()
+        : map;
+    return SensitiveApprovalConfig.fromJson(data);
+  }
+
+  @override
+  Future<SensitiveApprovalConfig> saveSensitiveApprovalConfig(
+    SensitiveApprovalConfig config, {
+    int? shopId,
+  }) async {
+    final response = await client.request(
+      settingsSensitiveApprovalConfigSaveEndpoint,
+      query: {if (shopId != null && shopId > 0) 'shopId': '$shopId'},
+      body: {
+        ...config.toJson(),
+        if (shopId != null && shopId > 0) 'shopId': shopId,
+      },
+    );
+    final map = _objectMap(response);
+    final data = map['data'] is Map
+        ? (map['data'] as Map).cast<String, Object?>()
+        : map;
+    return SensitiveApprovalConfig.fromJson(data);
   }
 
   @override

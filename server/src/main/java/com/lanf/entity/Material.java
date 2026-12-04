@@ -19,6 +19,8 @@ public class Material {
     private String unit;
     private BigDecimal stock;
     private BigDecimal alert_threshold;
+    /** 移动加权平均采购单价（元），对应 t_material.unit_cost */
+    private BigDecimal unit_cost;
     private Date created_at;
     private Date updated_at;
 }

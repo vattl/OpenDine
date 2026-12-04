@@ -1,0 +1,22 @@
+[
+  {
+    "path": "deploy/sql/init.sql",
+    "git_baseline_normalized_equal": true,
+    "sha256": "ce8a5f74e5af2a22760c8a352f66db89449131912669edb405870b8af5679abb"
+  },
+  {
+    "path": "server/src/main/resources/db/migration/V093__courier_cancellation_recovery.sql",
+    "git_baseline_normalized_equal": true,
+    "sha256": "c46be106377a394980914e90292e07c0dcae68f2607a4e906a611d1266c1454d"
+  },
+  {
+    "path": "server/src/main/resources/db/migration/V094__courier_pending_dispatch_cancellation.sql",
+    "git_baseline_normalized_equal": true,
+    "sha256": "20c8b5906d2a0eb80eaf4818aba6cae2138ab34745c9a9910a16c97dc34e9375"
+  },
+  {
+    "path": "server/src/main/resources/db/migration/V095__courier_dispatch_source.sql",
+    "git_baseline_normalized_equal": true,
+    "sha256": "577efa909c33420d1c061c9d793749bb57534f27636b1b1d2ae363cf38133cab"
+  }
+]

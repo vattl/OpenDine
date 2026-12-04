@@ -41,6 +41,8 @@ public final class ApiPermissionMapping {
         add(METHOD_PUT, "/admin/access/policies/", "access:manage");
         add(METHOD_DELETE, "/admin/access/policies/", "access:manage");
         add(METHOD_POST, "/admin/access/policies/assign", "access:manage");
+        add(METHOD_GET, "/admin/access/sensitive-approval-config", "access:view|access:manage|admin:manage|cashier:operate");
+        add(METHOD_PUT, "/admin/access/sensitive-approval-config", "access:manage|admin:manage");
         add(METHOD_GET, "/admin/access/approvals", "access:view|access:manage");
         add(METHOD_GET, "/admin/access/approvals/", "access:view|access:manage");
         add(METHOD_POST, "/cashier/access/authorize", "cashier:operate");
@@ -69,6 +71,12 @@ public final class ApiPermissionMapping {
         add(METHOD_PUT, "/admin/config/wechat-prepay-ninefold", "order:config");
         add(METHOD_GET, "/admin/config/invite-first-order-balance-reward", "order:config");
         add(METHOD_PUT, "/admin/config/invite-first-order-balance-reward", "order:config");
+        add(METHOD_GET, "/admin/config/recharge-tiers", "order:config");
+        add(METHOD_PUT, "/admin/config/recharge-tiers", "order:config");
+        add(METHOD_GET, "/admin/miniprogram/config", "shop:manage|order:config|admin:manage");
+        add(METHOD_PUT, "/admin/miniprogram/config", "shop:manage|order:config|admin:manage");
+        add(METHOD_POST, "/admin/miniprogram/verify", "shop:manage|order:config|admin:manage");
+        add(METHOD_POST, "/admin/miniprogram/status", "shop:manage|order:config|admin:manage");
         add(METHOD_GET, "/admin/config/zsq-auto-api", "order:config");
         add(METHOD_PUT, "/admin/config/zsq-auto-api", "order:config");
 
@@ -83,6 +91,8 @@ public final class ApiPermissionMapping {
         add(METHOD_GET, "/admin/category/delete", "dish:manage");
         // This is the cashier POS catalog query, not a dish-management write.
         add(METHOD_POST, "/admin/dish/list", "dish:manage|cashier:operate");
+        add(METHOD_GET, "/cashier/menu/dishes$", "dish:manage|cashier:operate");
+        add(METHOD_POST, "/cashier/menu/dishes", "dish:manage|cashier:operate");
         add(METHOD_POST, "/admin/dish/hqTemplateList", "dish:manage");
         add(METHOD_POST, "/admin/dish/importFromHq", "dish:manage");
         add(METHOD_POST, "/admin/dish/save", "dish:manage");
@@ -93,6 +103,7 @@ public final class ApiPermissionMapping {
         add(METHOD_POST, "/admin/dish/uploadImage", "dish:manage");
         add(METHOD_GET, "/admin/unit/listAll", "dish:manage");
         add(METHOD_POST, "/admin/unit/add", "dish:manage");
+        add(METHOD_GET, "/admin/unit/delete", "dish:manage");
         add(METHOD_GET, "/admin/combo/getByDishId", "dish:manage|dish:manage:dish|dish:manage:combo");
         add(METHOD_POST, "/admin/combo/save", "dish:manage|dish:manage:dish|dish:manage:combo");
 
@@ -113,6 +124,7 @@ public final class ApiPermissionMapping {
         add(METHOD_GET, "/admin/order/invoice/list", "order:view|order:invoice:view");
         add(METHOD_POST, "/admin/order/invoice/issue", "order:operate|order:invoice:operate");
         add(METHOD_POST, "/admin/order/invoice/reject", "order:operate|order:invoice:operate");
+        add(METHOD_POST, "/admin/order/invoice/insert-card", "order:operate|order:invoice:operate");
         add(METHOD_GET, "/admin/order/audit-timeline/", "order:view");
         add(METHOD_POST, "/admin/order/updateDiners", "cashier:operate|order:operate");
         add(METHOD_POST, "/admin/order/commands", "cashier:operate|order:operate");
@@ -122,6 +134,8 @@ public final class ApiPermissionMapping {
         add(METHOD_POST, "/admin/orderDetail/updateQuantity", "order:operate");
         add(METHOD_GET, "/admin/order/auto-accept", "order:config");
         add(METHOD_POST, "/admin/order/auto-accept", "order:config");
+        add(METHOD_GET, "/admin/order/reservation/list", "order:view");
+        add(METHOD_POST, "/admin/order/reservation/accept", "order:operate");
         add(METHOD_GET, "/admin/order/banners", "banner:manage");
         add(METHOD_POST, "/admin/order/addbanners", "banner:manage");
         add(METHOD_PUT, "/admin/order/update_banners/", "banner:manage");
@@ -158,6 +172,8 @@ public final class ApiPermissionMapping {
         add(METHOD_GET, "/admin/takeout/config", "order:view");
         add(METHOD_POST, "/admin/takeout/config/save", "order:operate");
         add(METHOD_POST, "/admin/takeout/delivery/list", "order:view");
+        add(METHOD_GET, "/cashier/takeout/delivery/list$", "order:view");
+        add(METHOD_POST, "/cashier/takeout/delivery/list", "order:view");
         add(METHOD_GET, "/admin/takeout/delivery/detail", "order:view");
         add(METHOD_GET, "/admin/takeout/delivery/tracking", "order:view");
         add(METHOD_POST, "/admin/takeout/delivery/status", "order:operate");
@@ -192,6 +208,9 @@ public final class ApiPermissionMapping {
         add(METHOD_GET, "/admin/member/profile", "user:view");
         add(METHOD_GET, "/admin/member/stats", "user:view");
         add(METHOD_GET, "/admin/member/persona-tags", "user:view");
+        add(METHOD_GET, "/admin/member/duplicates", "member:view|member:operate");
+        add(METHOD_POST, "/admin/member/merge", "member:operate");
+        add(METHOD_POST, "/admin/member/merge-all-duplicates", "member:operate");
         add(METHOD_GET, "/admin/config/member-balance-cross-shop", "shop:manage|admin:manage");
         add(METHOD_GET, "/admin/report/member/cross-shop-clearing", "report:view|finance:view");
         add(METHOD_GET, "/admin/user/sevenDays", "user:view");
@@ -203,6 +222,22 @@ public final class ApiPermissionMapping {
         // 门店
         add(METHOD_GET, "/admin/shop/list", "shop:manage");
         add(METHOD_POST, "/admin/shop/save", "shop:manage");
+        add(METHOD_POST, "/admin/shop/init", "shop:manage|admin:manage");
+        add(METHOD_POST, "/api/saas/v1/stores", "shop:manage|admin:manage");
+        add(METHOD_POST, "/api/saas/v1/billing/orders", "shop:manage|admin:manage");
+        add(METHOD_GET, "/api/saas/v1/billing/orders", "shop:manage|admin:manage");
+        add(METHOD_GET, "/api/saas/v1/billing/orders/*", "shop:manage|admin:manage");
+        add(METHOD_POST, "/api/saas/v1/billing/orders/*/cancel", "shop:manage|admin:manage");
+        add(METHOD_POST, "/api/saas/v1/imports/csv", "shop:manage|admin:manage");
+        add(METHOD_GET, "/api/saas/v1/imports/batches", "shop:manage|admin:manage");
+        add(METHOD_GET, "/api/saas/v1/imports/batches/*", "shop:manage|admin:manage");
+        add(METHOD_POST, "/api/saas/v1/imports/batches/*/rollback", "shop:manage|admin:manage");
+        add(METHOD_GET, "/api/saas/v1/imports/health", "shop:manage|admin:manage");
+        add(METHOD_GET, "/api/saas/v1/analytics/trends", "statistics:view|shop:manage|admin:manage");
+        add(METHOD_POST, "/api/saas/v1/analytics/sync-pos", "shop:manage|admin:manage");
+        add(METHOD_POST, "/api/saas/v1/advisor/diagnose", "statistics:view|shop:manage|admin:manage");
+        add(METHOD_GET, "/api/saas/v1/advisor/reports", "statistics:view|shop:manage|admin:manage");
+        add(METHOD_POST, "/api/saas/v1/advisor/reports/*/feedback", "statistics:view|shop:manage|admin:manage");
         add(METHOD_POST, "/admin/shop/offline-collect/upload", "shop:manage");
 
         // 跨平台客户端版本策略（仅超级管理员）
@@ -228,6 +263,10 @@ public final class ApiPermissionMapping {
         add(METHOD_GET, "/admin/report/compare", "report:view");
         add(METHOD_GET, "/admin/report/repurchase/", "report:view");
         add(METHOD_GET, "/admin/report/dashboard", "report:view");
+        add(METHOD_GET, "/admin/report/overview", "report:view");
+        add(METHOD_GET, "/admin/report/daily-dashboard", "report:view");
+        add(METHOD_GET, "/cashier/report/overview$", "report:view");
+        add(METHOD_GET, "/cashier/report/daily-dashboard$", "report:view");
         add(METHOD_GET, "/admin/report/recharge/list", "report:view");
         add(METHOD_GET, "/admin/receivables/accounts", "receivable:view|receivable:manage");
         add(METHOD_GET, "/admin/receivables/accounts/*", "receivable:view|receivable:manage");
@@ -246,17 +285,17 @@ public final class ApiPermissionMapping {
         add(METHOD_GET, "/admin/report/stockPrepForecast/run/", "statistics:view");
         add(METHOD_POST, "/admin/report/stockPrepForecast/run/", "statistics:view");
         add(METHOD_POST, "/admin/daily/settle", "daily:settle");
-        add(METHOD_GET, "/admin/daily/context", "daily:settle|report:view");
-        add(METHOD_GET, "/admin/daily/summary", "daily:settle");
-        add(METHOD_GET, "/admin/daily/income", "daily:settle");
-        add(METHOD_GET, "/admin/daily/byChannel", "daily:settle");
-        add(METHOD_GET, "/admin/daily/grossProfit", "report:view");
+        add(METHOD_GET, "/admin/daily/context", "daily:settle|daily:view|report:view");
+        add(METHOD_GET, "/admin/daily/summary", "daily:settle|daily:view|report:view");
+        add(METHOD_GET, "/admin/daily/income", "daily:settle|daily:view|report:view");
+        add(METHOD_GET, "/admin/daily/byChannel", "daily:settle|daily:view|report:view");
+        add(METHOD_GET, "/admin/daily/grossProfit", "report:view|daily:view");
         add(METHOD_GET, "/admin/daily/pre-check", "daily:settle");
         add(METHOD_POST, "/admin/daily/void-stale-takeout-orders", "daily:settle|order:operate");
-        add(METHOD_GET, "/admin/daily/z-report", "daily:settle");
-        add(METHOD_GET, "/admin/daily/z-reports", "daily:settle");
+        add(METHOD_GET, "/admin/daily/z-report", "daily:settle|daily:view|report:view");
+        add(METHOD_GET, "/admin/daily/z-reports", "daily:settle|daily:view|report:view");
         add(METHOD_POST, "/admin/daily/adjustments", "daily:settle");
-        add(METHOD_GET, "/admin/daily/adjustments", "daily:settle");
+        add(METHOD_GET, "/admin/daily/adjustments", "daily:settle|daily:view|report:view");
         add(METHOD_POST, "/admin/daily/reopen", "daily:settle");
         add(METHOD_POST, "/admin/reconciliation/import", "daily:settle");
         add(METHOD_GET, "/admin/reconciliation/overview", "daily:settle|report:view");
@@ -272,6 +311,9 @@ public final class ApiPermissionMapping {
         add(METHOD_POST, "/admin/material/inbound", "material:manage");
         add(METHOD_POST, "/admin/material/outbound", "material:manage");
         add(METHOD_GET, "/admin/material/alert", "material:manage");
+        add(METHOD_GET, "/admin/material/delete", "material:manage");
+        add(METHOD_GET, "/admin/material/ledger", "material:manage");
+        add(METHOD_POST, "/admin/material/stocktake", "material:manage");
         add(METHOD_GET, "/admin/stock-prep/bom/list", "material:manage");
         add(METHOD_POST, "/admin/stock-prep/bom/save", "material:manage");
         add(METHOD_POST, "/admin/stock-prep/bom/delete", "material:manage");
@@ -347,6 +389,8 @@ public final class ApiPermissionMapping {
 
         // 收银端
         add(METHOD_POST, "/cashier/order/quickOrder", "cashier:operate");
+        add(METHOD_POST, "/cashier/offline/sync-orders", "cashier:operate");
+        add(METHOD_GET, "/cashier/offline/mappings", "cashier:operate");
         add(METHOD_POST, "/cashier/order/addDishes", "cashier:operate");
         add(METHOD_POST, "/cashier/order/refundDish", "cashier:operate");
         add(METHOD_POST, "/cashier/order/refund", "cashier:operate");
@@ -358,6 +402,45 @@ public final class ApiPermissionMapping {
         add(METHOD_POST, "/cashier/order/unhang", "cashier:operate");
         add(METHOD_GET, "/cashier/order/hang-list", "cashier:operate");
         add(METHOD_POST, "/cashier/order/unCheckout", "cashier:operate");
+        add(METHOD_GET, "/cashier/orders/*/void/preview", "cashier:operate|order:operate");
+        add(METHOD_POST, "/cashier/orders/*/void/preview", "cashier:operate|order:operate");
+        add(METHOD_GET, "/cashier/orders/void/preview", "cashier:operate|order:operate");
+        add(METHOD_POST, "/cashier/orders/void/preview", "cashier:operate|order:operate");
+        add(METHOD_POST, "/cashier/orders/*/void", "cashier:operate|order:operate");
+        add(METHOD_POST, "/cashier/orders/void", "cashier:operate|order:operate");
+        add(METHOD_GET, "/cashier/orders/void/*", "cashier:operate|order:view");
+        add(METHOD_GET, "/cashier/order/*/void/preview", "cashier:operate|order:operate");
+        add(METHOD_POST, "/cashier/order/*/void/preview", "cashier:operate|order:operate");
+        add(METHOD_GET, "/cashier/order/void/preview", "cashier:operate|order:operate");
+        add(METHOD_POST, "/cashier/order/void/preview", "cashier:operate|order:operate");
+        add(METHOD_POST, "/cashier/order/*/void", "cashier:operate|order:operate");
+        add(METHOD_POST, "/cashier/order/void", "cashier:operate|order:operate");
+        add(METHOD_GET, "/cashier/order/void/*", "cashier:operate|order:view");
+        add(METHOD_GET, "/admin/orders/*/void/preview", "order:operate|cashier:operate");
+        add(METHOD_POST, "/admin/orders/*/void/preview", "order:operate|cashier:operate");
+        add(METHOD_GET, "/admin/orders/void/preview", "order:operate|cashier:operate");
+        add(METHOD_POST, "/admin/orders/void/preview", "order:operate|cashier:operate");
+        add(METHOD_POST, "/admin/orders/*/void", "order:operate|cashier:operate");
+        add(METHOD_POST, "/admin/orders/void", "order:operate|cashier:operate");
+        add(METHOD_GET, "/admin/orders/void/*", "order:view|cashier:operate");
+        add(METHOD_GET, "/admin/order/*/void/preview", "order:operate|cashier:operate");
+        add(METHOD_POST, "/admin/order/*/void/preview", "order:operate|cashier:operate");
+        add(METHOD_GET, "/admin/order/void/preview", "order:operate|cashier:operate");
+        add(METHOD_POST, "/admin/order/void/preview", "order:operate|cashier:operate");
+        add(METHOD_POST, "/admin/order/*/void", "order:operate|cashier:operate");
+        add(METHOD_POST, "/admin/order/void", "order:operate|cashier:operate");
+        add(METHOD_GET, "/admin/order/void/*", "order:view|cashier:operate");
+        add(METHOD_GET, "/api/pos/orders/*/void/preview", "cashier:operate|order:operate");
+        add(METHOD_POST, "/api/pos/orders/*/void/preview", "cashier:operate|order:operate");
+        add(METHOD_GET, "/api/pos/orders/void/preview", "cashier:operate|order:operate");
+        add(METHOD_POST, "/api/pos/orders/void/preview", "cashier:operate|order:operate");
+        add(METHOD_POST, "/api/pos/orders/*/void", "cashier:operate|order:operate");
+        add(METHOD_POST, "/api/pos/orders/void", "cashier:operate|order:operate");
+        add(METHOD_GET, "/api/pos/orders/void/*", "cashier:operate|order:view");
+        add(METHOD_POST, "/cashier/order/dining/invitations", "cashier:operate");
+        add(METHOD_POST, "/cashier/orders/dining/invitations", "cashier:operate");
+        add(METHOD_POST, "/api/pos/orders/dining/invitations", "cashier:operate");
+        add(METHOD_POST, "/api/pos/dining/invitations", "cashier:operate");
         add(METHOD_POST, "/cashier/payment/wechat/native/orders", "cashier:operate");
         add(METHOD_GET, "/cashier/payment/wechat/native/orders/", "cashier:operate");
         add(METHOD_POST, "/cashier/payment/wechat/native/orders/", "cashier:operate");
@@ -465,12 +548,12 @@ public final class ApiPermissionMapping {
         add(METHOD_GET, "/admin/marketing/first-order/redemptions", "marketing:firstorder:view");
 
         // 高级库存 (BOM / 批次 / 采购 / 供应商 / 调拨 / 仓库)
-        add(METHOD_GET, "/admin/inventory/batches", "inventory:view");
+        add(METHOD_GET, "/admin/inventory/batches", "inventory:view|inventory:manage");
         add(METHOD_GET, "/admin/inventory/boms", "inventory:view|inventory:manage");
         add(METHOD_POST, "/admin/inventory/boms", "inventory:view|inventory:manage");
         add(METHOD_PUT, "/admin/inventory/boms/", "inventory:manage");
-        add(METHOD_GET, "/admin/inventory/purchases", "inventory:view|inventory:manage");
-        add(METHOD_POST, "/admin/inventory/purchases", "inventory:view|inventory:manage");
+        add(METHOD_GET, "/admin/inventory/purchases$", "inventory:view|inventory:manage");
+        add(METHOD_POST, "/admin/inventory/purchases", "inventory:manage");
         add(METHOD_PUT, "/admin/inventory/purchases/", "inventory:manage");
         add(METHOD_GET, "/admin/inventory/suppliers", "inventory:view|inventory:manage");
         add(METHOD_POST, "/admin/inventory/suppliers", "inventory:view|inventory:manage");
@@ -495,8 +578,8 @@ public final class ApiPermissionMapping {
         add(METHOD_PUT, "/admin/notifications/rules/", "notifications:manage");
         add(METHOD_DELETE, "/admin/notifications/rules/", "notifications:manage");
         add(METHOD_GET, "/admin/notifications/deliveries", "notifications:view");
-        add(METHOD_GET, "/admin/shop/notification-config", "shop:manage|order:config|settings:view|cashier:operate");
-        add(METHOD_PUT, "/admin/shop/notification-config", "shop:manage|order:config|settings:manage");
+        add(METHOD_GET, "/admin/shop/notification-config", "shop:manage|order:config|settings:manage|cashier:operate");
+        add(METHOD_PUT, "/admin/shop/notification-config", "shop:manage|order:config|settings:manage|cashier:operate");
         add(METHOD_GET, "/cashier/notifications/sync", "cashier:operate|order:view");
         add(METHOD_POST, "/cashier/notifications/ack", "cashier:operate|order:operate");
         add(METHOD_GET, "/api/v1/notifications/sync", "cashier:operate|order:view");
@@ -619,6 +702,114 @@ public final class ApiPermissionMapping {
         add(METHOD_PUT, "/api/pos/orders/order/*/diners", "cashier:operate|order:operate");
         add(METHOD_PUT, "/api/pos/order/*/diners", "cashier:operate|order:operate");
 
+        // 小程序未付款订单收银端手动催付提醒 (WI-158)
+        add(METHOD_GET, "/api/v1/cashier/orders/*/payment-reminder", "order:view|cashier:operate");
+        add(METHOD_POST, "/api/v1/cashier/orders/*/payment-reminder", "order:operate|cashier:operate");
+
+        // 测试数据隔离与单笔标记 (WI-093 / WI-094)
+        add(METHOD_POST, "/admin/test-data/preview", "order:operate|cashier:operate|admin:manage");
+        add(METHOD_POST, "/admin/test-data/isolate", "order:testdata:manage|order:operate|admin:manage");
+        add(METHOD_POST, "/admin/test-data/restore", "order:testdata:manage|order:operate|admin:manage");
+        add(METHOD_POST, "/admin/test-data/mark-single", "order:operate|cashier:operate");
+        add(METHOD_GET, "/admin/test-data/logs", "order:view|cashier:operate|admin:manage");
+
+        // 收银端与管理端路径清洗与双路由权限支持 (V088)
+        add(METHOD_GET, "/cashier/menu/categories", "dish:manage|cashier:operate");
+        add(METHOD_GET, "/cashier/menu/dishes", "dish:manage|cashier:operate");
+        add(METHOD_POST, "/cashier/menu/dishes", "dish:manage|cashier:operate");
+        add(METHOD_POST, "/cashier/menu/dishes/sale-status", "dish:manage|cashier:operate");
+        add(METHOD_GET, "/cashier/menu/combos/by-dish", "dish:manage|cashier:operate");
+        add(METHOD_GET, "/cashier/menu/units", "dish:manage|cashier:operate");
+        add(METHOD_GET, "/cashier/table/list", "table:manage|cashier:operate");
+        add(METHOD_POST, "/cashier/table/list", "table:manage|cashier:operate");
+        add(METHOD_GET, "/cashier/order/list", "order:view|cashier:operate");
+        add(METHOD_POST, "/cashier/order/list", "order:view|cashier:operate");
+        add(METHOD_GET, "/cashier/orders/list", "order:view|cashier:operate");
+        add(METHOD_POST, "/cashier/orders/list", "order:view|cashier:operate");
+        add(METHOD_GET, "/cashier/report/dashboard", "report:view");
+        add(METHOD_GET, "/cashier/daily/summary", "daily:settle|cashier:operate");
+        add(METHOD_GET, "/cashier/daily/context", "daily:settle|report:view|cashier:operate");
+        add(METHOD_POST, "/cashier/daily/settle", "daily:settle|cashier:operate");
+        add(METHOD_GET, "/cashier/daily/z-report", "daily:settle|cashier:operate");
+        add(METHOD_GET, "/cashier/daily/z-reports", "daily:settle|cashier:operate");
+        add(METHOD_GET, "/cashier/daily/income", "daily:settle|cashier:operate");
+        add(METHOD_GET, "/cashier/daily/byChannel", "daily:settle|cashier:operate");
+        add(METHOD_GET, "/cashier/daily/grossProfit", "report:view|cashier:operate");
+        add(METHOD_GET, "/cashier/daily/pre-check", "daily:settle|cashier:operate");
+        add(METHOD_POST, "/cashier/daily/void-stale-takeout-orders", "daily:settle|order:operate|cashier:operate");
+        add(METHOD_GET, "/cashier/daily/adjustments", "daily:settle|cashier:operate");
+        add(METHOD_POST, "/cashier/daily/adjustments", "daily:settle|cashier:operate");
+        add(METHOD_POST, "/cashier/daily/reopen", "daily:settle|cashier:operate");
+        add(METHOD_GET, "/cashier/takeout/config", "order:view|cashier:operate");
+        add(METHOD_POST, "/cashier/takeout/config/save", "order:operate|cashier:operate");
+        add(METHOD_POST, "/cashier/takeout/delivery/list", "order:view|cashier:operate");
+        add(METHOD_POST, "/cashier/takeout/deliveries", "order:view|cashier:operate");
+        add(METHOD_GET, "/cashier/takeout/delivery/detail", "order:view|cashier:operate");
+        add(METHOD_GET, "/cashier/takeout/delivery/tracking", "order:view|cashier:operate");
+        add(METHOD_POST, "/cashier/takeout/delivery/status", "order:operate|cashier:operate");
+        add(METHOD_POST, "/cashier/takeout/delivery/zsq/dispatch", "order:operate|cashier:operate");
+        add(METHOD_POST, "/cashier/takeout/delivery/zsq/redispatch", "order:operate|cashier:operate");
+        add(METHOD_POST, "/cashier/takeout/delivery/zsq/sync", "order:operate|cashier:operate");
+        add(METHOD_POST, "/cashier/takeout/delivery/cancel", "order:operate|cashier:operate");
+        add(METHOD_POST, "/cashier/takeout/delivery/refund", "order:operate|cashier:operate");
+        add(METHOD_GET, "/cashier/printing/devices", "printing:view|cashier:operate");
+        add(METHOD_GET, "/cashier/printing/rules", "printing:view|cashier:operate");
+        add(METHOD_GET, "/cashier/printing/jobs", "printing:view|cashier:operate");
+        add(METHOD_POST, "/cashier/kds/replication/events", "cashier:operate");
+        add(METHOD_GET, "/admin/shift/reports", "daily:view|finance:manage|admin:manage");
+        add(METHOD_GET, "/admin/shift/report/*", "daily:view|finance:manage|admin:manage");
+        add(METHOD_GET, "/admin/shift/*/cash-events", "daily:view|finance:manage|admin:manage");
+        add(METHOD_GET, "/admin/table/monitor/status", "table:manage|admin:manage");
+        add(METHOD_GET, "/admin/mcp/v1/tools", "ai:ops:view");
+        add(METHOD_GET, "/admin/mcp/v1/config", "ai:ops:view");
+        add(METHOD_GET, "/admin/mcp/v1/strategy", "ai:ops:view");
+        add(METHOD_POST, "/admin/mcp/v1/strategy/preview", "ai:strategy:manage");
+        add(METHOD_POST, "/admin/mcp/v1/tools/", "ai:ops:view");
+        add(METHOD_POST, "/admin/mcp/v1/chat", "ai:ops:view");
+
+        // V2.1 商业化运营后台能力 (WI-139 / WI-144)
+        add("*", "/admin/takeout/platforms", "order:config");
+        add(METHOD_PUT, "/admin/takeout/platforms/*/toggle", "order:config");
+        add(METHOD_PUT, "/admin/takeout/platforms/*", "order:config");
+        add(METHOD_PUT, "/admin/takeout/platforms/*$", "order:config");
+        add(METHOD_DELETE, "/admin/takeout/platforms/*", "order:config");
+        add(METHOD_GET, "/admin/analytics/commercial/overview", "statistics:view");
+        add(METHOD_GET, "/admin/analytics/commercial/coupon-attribution", "coupon:manage");
+        add(METHOD_GET, "/admin/saas/super/tenants", "admin:manage");
+        add(METHOD_POST, "/admin/saas/super/tenants/register", "admin:manage");
+        add(METHOD_POST, "/admin/saas/super/tenants/*/recharge", "admin:manage");
+        add(METHOD_PUT, "/admin/saas/super/tenants/*/plan", "admin:manage");
+        add(METHOD_PUT, "/admin/saas/super/tenants/*/status", "admin:manage");
+        add(METHOD_DELETE, "/admin/saas/super/tenants/*", "admin:manage");
+        add(METHOD_GET, "/admin/saas/super/plans", "admin:manage");
+        add(METHOD_GET, "/admin/saas/super/applications", "admin:manage");
+        add(METHOD_POST, "/admin/saas/super/applications/*/approve", "admin:manage");
+        add(METHOD_POST, "/admin/saas/super/applications/*/reject", "admin:manage");
+        add(METHOD_GET, "/admin/saas/super/ai/config", "admin:manage");
+        add(METHOD_PUT, "/admin/saas/super/ai/config", "admin:manage");
+        add(METHOD_POST, "/admin/saas/super/ai/config/test", "admin:manage");
+        add(METHOD_POST, "/admin/saas/super/ai/stores/*/activate", "admin:manage");
+        add(METHOD_POST, "/admin/saas/super/ai/health-refresh", "admin:manage");
+        add(METHOD_GET, "/admin/saas/super/ai/console/overview", "admin:manage");
+        add(METHOD_GET, "/admin/saas/super/ai/skills", "admin:manage");
+        add(METHOD_GET, "/admin/saas/super/ai/skills/*", "admin:manage");
+        add(METHOD_POST, "/admin/saas/super/ai/skills", "admin:manage");
+        add(METHOD_POST, "/admin/saas/super/ai/skills/upload", "admin:manage");
+        add(METHOD_POST, "/admin/saas/super/ai/skills/route-test", "admin:manage");
+        add(METHOD_PUT, "/admin/saas/super/ai/skills/*/enabled", "admin:manage");
+        add(METHOD_DELETE, "/admin/saas/super/ai/skills/*", "admin:manage");
+        add(METHOD_GET, "/admin/saas/super/ai/capabilities", "admin:manage");
+        add(METHOD_PUT, "/admin/saas/super/ai/capabilities/*/enabled", "admin:manage");
+        add(METHOD_GET, "/admin/saas/super/ai/mcp-servers", "admin:manage");
+        add(METHOD_POST, "/admin/saas/super/ai/mcp-servers", "admin:manage");
+        add(METHOD_PUT, "/admin/saas/super/ai/mcp-servers/*/enabled", "admin:manage");
+        add(METHOD_DELETE, "/admin/saas/super/ai/mcp-servers/*", "admin:manage");
+        add(METHOD_POST, "/admin/saas/super/ai/mcp-servers/*/probe", "admin:manage");
+        add(METHOD_GET, "/admin/saas/super/billing/orders", "admin:manage");
+        add(METHOD_POST, "/admin/saas/super/billing/orders/*/confirm-paid", "admin:manage");
+        add(METHOD_GET, "/api/saas/v1/billing/summary", "admin:login");
+        add(METHOD_POST, "/api/saas/v1/billing/orders/*/pay-balance", "shop:manage|admin:manage");
+
         java.util.LinkedHashMap<String, String> byPath = new java.util.LinkedHashMap<>();
         for (Entry e : RAW) {
             byPath.merge(e.pathPattern, e.permissionCode, DbApiPermissionMapping::mergePermissionCode);
@@ -640,7 +831,7 @@ public final class ApiPermissionMapping {
         }
         String normalizedPath = path.split("\\?")[0].trim();
         for (Entry e : MAPPINGS) {
-            if (DbApiPermissionMapping.matchesPath(e.pathPattern, normalizedPath)) {
+            if (!e.pathPattern.endsWith("$") && DbApiPermissionMapping.matchesPath(e.pathPattern, normalizedPath)) {
                 return e.permissionCode;
             }
         }

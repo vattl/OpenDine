@@ -86,6 +86,10 @@ public class UnifiedNotificationPhase2Test {
         ShopNotificationConfigService configService = new ShopNotificationConfigService(mock(ShopNotificationConfigMapper.class));
         NotificationChannelController controller = new NotificationChannelController(
                 notificationService, configService, jwtTokenService);
+        com.lanf.mapper.UserMapper loginOrigins = org.mockito.Mockito.mock(com.lanf.mapper.UserMapper.class);
+        org.mockito.Mockito.when(loginOrigins.validRawLogin("openid_alice")).thenReturn(1);
+        org.mockito.Mockito.when(loginOrigins.activeIdentityEpoch("openid_alice")).thenReturn(1L);
+        org.springframework.test.util.ReflectionTestUtils.setField(controller, "loginOrigins", loginOrigins);
 
         // 1. Valid X-User-Token auto-binds openid="openid_alice" when openid param is omitted
         MockHttpServletRequest reqAlice = new MockHttpServletRequest("GET", "/user/notifications/sync");
@@ -118,6 +122,7 @@ public class UnifiedNotificationPhase2Test {
         UnifiedSessionRegistry registry = new UnifiedSessionRegistry(dispatcher);
         UnifiedNotificationWebSocketHandler wsHandler = new UnifiedNotificationWebSocketHandler(
                 registry, notificationService, jwtTokenService, mock(CashierKdsLeaseService.class));
+        org.springframework.test.util.ReflectionTestUtils.setField(wsHandler, "loginOrigins", loginOrigins);
 
         List<String> aliceWsFrames = new ArrayList<>();
         WebSocketSession aliceSession = createRecordingSession(
@@ -202,6 +207,7 @@ public class UnifiedNotificationPhase2Test {
 
         List<String> onlineUserFrames = new ArrayList<>();
         WebSocketSession onlineSession = createRecordingSession("mp-exp-online", onlineUserFrames);
+        onlineSession.getAttributes().put(UnifiedSessionRegistry.ATTR_PRIVATE_VERIFIER, (java.util.function.Supplier<String>) () -> "openid_online_exp");
         registry.register(onlineSession, "MINI_PROGRAM", 1, "openid_online_exp", null, null, null);
 
         CouponExpiringWatchdogScheduler watchdog = new CouponExpiringWatchdogScheduler(
@@ -241,6 +247,7 @@ public class UnifiedNotificationPhase2Test {
 
         List<String> customerFrames = new ArrayList<>();
         WebSocketSession customerSession = createRecordingSession("mp-cust-777", customerFrames);
+        customerSession.getAttributes().put(UnifiedSessionRegistry.ATTR_PRIVATE_VERIFIER, (java.util.function.Supplier<String>) () -> "openid_customer_777");
         registry.register(customerSession, "MINI_PROGRAM", 1, "openid_customer_777", null, null, null);
 
         List<String> cashierFrames = new ArrayList<>();
@@ -301,6 +308,7 @@ public class UnifiedNotificationPhase2Test {
 
         List<String> customerFrames = new ArrayList<>();
         WebSocketSession customerSession = createRecordingSession("mp-cust-multi", customerFrames);
+        customerSession.getAttributes().put(UnifiedSessionRegistry.ATTR_PRIVATE_VERIFIER, (java.util.function.Supplier<String>) () -> "openid_queue_user");
         registry.register(customerSession, "MINI_PROGRAM", 1, "openid_queue_user", null, null, null);
 
         // 1. Marketing Activity Popup Published (P2, MODAL_POPUP_OR_INVALIDATE)
@@ -383,6 +391,10 @@ public class UnifiedNotificationPhase2Test {
                 return true;
             }
             return false;
+        });
+        when(dispatcher.dispatchPrivate(any(WebSocketSession.class), any(TextMessage.class), any())).thenAnswer(inv -> {
+            java.util.function.BooleanSupplier allowed = inv.getArgument(2);
+            return allowed.getAsBoolean() && dispatcher.dispatch(inv.getArgument(0), inv.getArgument(1));
         });
         return dispatcher;
     }

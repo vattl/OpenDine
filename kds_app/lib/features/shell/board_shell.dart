@@ -295,7 +295,13 @@ class _TopBar extends StatelessWidget {
                 tooltip: '设置',
               ),
               const SizedBox(width: 20),
-              const Text('老肥餐饮系统', style: KdsTypography.brandTitle),
+              Text(
+                '后厨智能KDS出餐系统',
+                style: KdsTypography.brandTitle.copyWith(
+                  fontSize: 21,
+                  letterSpacing: 1,
+                ),
+              ),
             ],
           ),
         ),

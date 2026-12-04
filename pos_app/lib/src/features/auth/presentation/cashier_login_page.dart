@@ -574,9 +574,9 @@ class _CashierLoginPageState extends State<CashierLoginPage> {
                                 ),
                         ),
                       ),
-                      const SizedBox(height: 16),
+                      const SizedBox(height: 14),
                       Text(
-                        '提示：如遇工号未分配，请联系门店管理员创建',
+                        '提示：如遇工号或门店未分配，请联系商户管理员在 SaaS 管理端创建与授权',
                         textAlign: TextAlign.center,
                         style: TextStyle(
                           color: dark ? scheme.onSurfaceVariant : _textMuted,
@@ -609,7 +609,7 @@ class _CashierLoginPageState extends State<CashierLoginPage> {
                   const SizedBox(height: 4),
                 ],
                 Text(
-                  '老肥家收银系统 · V${AppConfig.version}',
+                  'OpenDine收银系统 · V${AppConfig.version}',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: dark ? scheme.onSurfaceVariant : _textMuted,

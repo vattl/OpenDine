@@ -1,0 +1,33 @@
+{
+  "actionId": "dish.catalog.search",
+  "version": 1,
+  "description": "按关键字检索当前门店菜品目录，返回真实 dishId、菜品名称、当前售价(分)与库存状态",
+  "risk": "READ",
+  "permission": "dish:manage",
+  "entitlement": "ai.chat.use",
+  "roles": [
+    "OWNER",
+    "MANAGER"
+  ],
+  "preconditions": [
+    "POS_MAPPED_STORE"
+  ],
+  "executorKey": "merchantReadQueryService",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "keyword": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 20
+      }
+    },
+    "required": []
+  }
+}

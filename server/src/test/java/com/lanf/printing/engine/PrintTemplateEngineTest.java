@@ -73,7 +73,7 @@ class PrintTemplateEngineTest {
         String ticket = engine.renderReceiptTicket(order, false, PrintTemplateOptions.defaultOptions());
 
         assertNotNull(ticket);
-        assertTrue(ticket.contains("老肥油边王"));
+        assertTrue(ticket.contains("OpenDine 餐饮门店"));
         assertTrue(ticket.contains("A08"));
         assertTrue(ticket.contains("结账单"));
         assertTrue(ticket.contains("特色油边"));
@@ -234,7 +234,7 @@ class PrintTemplateEngineTest {
         Order order = createTestOrder();
         String ticket = engine.renderDynamicTicket(order, dsl, PrintTemplateOptions.defaultOptions());
         assertNotNull(ticket);
-        assertTrue(ticket.contains("老肥油边王"));
+        assertTrue(ticket.contains("OpenDine 餐饮门店"));
         assertTrue(ticket.contains("A08"));
         assertTrue(ticket.contains("38.00元"));
         assertTrue(ticket.contains("<CUT>"));

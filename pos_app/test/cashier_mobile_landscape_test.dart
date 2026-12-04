@@ -1,9 +1,9 @@
-import 'package:admin_panel_flutter/src/features/cashier_shell/presentation/cashier_components.dart';
-import 'package:admin_panel_flutter/src/features/cashier_shell/presentation/cashier_shell.dart';
-import 'package:admin_panel_flutter/src/features/mobile/responsive/breakpoints.dart';
-import 'package:admin_panel_flutter/src/features/tables/data/table_repository.dart';
-import 'package:admin_panel_flutter/src/features/tables/domain/dining_table.dart';
-import 'package:admin_panel_flutter/src/features/tables/presentation/table_overview_page.dart';
+import 'package:pos_app/src/features/cashier_shell/presentation/cashier_components.dart';
+import 'package:pos_app/src/features/cashier_shell/presentation/cashier_shell.dart';
+import 'package:pos_app/src/features/mobile/responsive/breakpoints.dart';
+import 'package:pos_app/src/features/tables/data/table_repository.dart';
+import 'package:pos_app/src/features/tables/domain/dining_table.dart';
+import 'package:pos_app/src/features/tables/presentation/table_overview_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

@@ -105,7 +105,12 @@ public class WechatPaymentSuccessService {
             order.setTransac_status("success");
             order.setTransaction_id(transactionId);
             if (order.getMerchant_config_id() == null) {
-                order.setMerchantId(StringUtils.hasText(merchantId) ? merchantId : "1");
+                if (!StringUtils.hasText(order.getMerchantId())) {
+                    order.setMerchantId(StringUtils.hasText(merchantId) ? merchantId : "1");
+                }
+            }
+            if (!StringUtils.hasText(order.getMerchant_key()) && resolved != null && StringUtils.hasText(resolved.merchantKey)) {
+                order.setMerchant_key(resolved.merchantKey);
             }
             order.setPayment_method("微信支付");
             order.setPay_time(PaymentDateUtil.parseWechatSuccessTime(text(payment.get("success_time"))));
@@ -122,6 +127,9 @@ public class WechatPaymentSuccessService {
                     order, null, null, "WECHAT_" + transactionId);
             if (!orderService.updateById(order)) {
                 throw new IllegalStateException("订单入账失败，权威资金流水已回滚");
+            }
+            if (order.isReservationOrder()) {
+                orderPaymentBridge.lockReservationStockOnPaid(order);
             }
             orderPaymentBridge.runPostPaymentSuccessSideEffects(order, paidYuan);
             return ApplyResult.applied();

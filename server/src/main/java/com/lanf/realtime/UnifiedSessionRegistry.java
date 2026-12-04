@@ -27,6 +27,13 @@ public class UnifiedSessionRegistry {
     public static final String CLIENT_TYPE_ALL = "ALL";
 
     public static final String ATTR_CLIENT_TYPE = "unified_client_type";
+    static final String ATTR_PRIVATE_VERIFIER = "unified_private_verifier";
+
+    static boolean authorizedPrivateSession(WebSocketSession session, String expected) {
+        Object verifier = session.getAttributes().get(ATTR_PRIVATE_VERIFIER);
+        return StringUtils.hasText(expected) && verifier instanceof java.util.function.Supplier<?>
+                && expected.equals(((java.util.function.Supplier<?>) verifier).get());
+    }
     public static final String ATTR_SHOP_ID = "unified_shop_id";
     public static final String ATTR_OPENID = "unified_openid";
     public static final String ATTR_USER_ID = "unified_user_id";
@@ -177,7 +184,9 @@ public class UnifiedSessionRegistry {
         if (userId != null && userId > 0) {
             targets.addAll(userIdSessions.getOrDefault(userId, Collections.emptySet()));
         }
-        return dispatchEnvelopeToSessions(targets, envelope);
+        targets.removeIf(session -> CLIENT_TYPE_MINI_PROGRAM.equals(session.getAttributes().get(ATTR_CLIENT_TYPE))
+                && !authorizedPrivateSession(session, openid));
+        return dispatchEnvelopeToSessions(targets, envelope, openid);
     }
 
     public int broadcastAll(UnifiedMessageEnvelope envelope) {
@@ -212,6 +221,10 @@ public class UnifiedSessionRegistry {
     }
 
     private int dispatchEnvelopeToSessions(Set<WebSocketSession> sessions, UnifiedMessageEnvelope envelope) {
+        return dispatchEnvelopeToSessions(sessions, envelope, null);
+    }
+
+    private int dispatchEnvelopeToSessions(Set<WebSocketSession> sessions, UnifiedMessageEnvelope envelope, String privateOpenid) {
         if (sessions == null || sessions.isEmpty()) {
             return 0;
         }
@@ -230,7 +243,11 @@ public class UnifiedSessionRegistry {
                 continue;
             }
             try {
-                boolean accepted = outbound.dispatch(session, message);
+                boolean privateCustomer = privateOpenid != null &&
+                        CLIENT_TYPE_MINI_PROGRAM.equals(session.getAttributes().get(ATTR_CLIENT_TYPE));
+                boolean accepted = privateCustomer
+                        ? outbound.dispatchPrivate(session, message, () -> authorizedPrivateSession(session, privateOpenid))
+                        : outbound.dispatch(session, message);
                 if (accepted) {
                     sent++;
                 }

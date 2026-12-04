@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:admin_panel_flutter/src/features/kds_local/sync/cashier_cloud_events_client.dart';
+import 'package:pos_app/src/features/kds_local/sync/cashier_cloud_events_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

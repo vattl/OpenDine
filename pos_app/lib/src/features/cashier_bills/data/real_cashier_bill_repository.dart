@@ -1,7 +1,10 @@
 import '../../../core/admin_api_client.dart';
 import '../../../core/api_contract.dart';
+import '../../../core/settlement_day.dart';
+import '../../reports/data/report_repository.dart';
 import '../../cashier_settings/domain/receipt_preview_models.dart';
 import '../domain/cashier_bill.dart';
+import '../domain/bill_void_models.dart';
 import 'cashier_bill_repository.dart';
 
 class RealCashierBillRepository implements CashierBillRepository {
@@ -12,36 +15,21 @@ class RealCashierBillRepository implements CashierBillRepository {
   @override
   Future<CashierBillSummary> loadSummary() async {
     try {
-      final response = await client.get(reportDashboardEndpoint);
-      if (response is Map) {
-        final map = _asMap(response);
-        final businessDay =
-            _namedMap(map, 'businessDay') ??
-            _namedMap(map, 'business_day') ??
-            map;
-        final rev = _money(
-          businessDay['todayRevenue'] ??
-              businessDay['businessRevenueNet'] ??
-              businessDay['sett_amount'],
-        );
-        final cnt = _int(
-          businessDay['todayPaidOrderCount'] ??
-              businessDay['todayOrderCount'] ??
-              businessDay['orderCount'],
-        );
-        final disc = _money(
-          businessDay['totalDiscountAmount'] ?? businessDay['discount_amount'],
-        );
-        final avg = cnt > 0 ? rev / cnt : 0.0;
-        if (rev > 0 || cnt > 0 || disc > 0) {
-          return CashierBillSummary(
-            todayRevenue: rev,
-            orderCount: cnt,
-            avgOrderPrice: avg,
-            totalDiscount: disc,
-          );
-        }
-      }
+      final report = await loadShopOperationalDashboard(client);
+      final businessDay = _namedMap(report, 'businessDay') ??
+          _namedMap(report, 'business_day')!;
+      final revenue = _money(
+        businessDay['todayRevenue'] ?? businessDay['businessRevenueNet'],
+      );
+      final orderCount = _int(
+        businessDay['todayPaidOrderCount'] ?? businessDay['todayOrderCount'],
+      );
+      return CashierBillSummary(
+        todayRevenue: revenue,
+        orderCount: orderCount,
+        avgOrderPrice: orderCount > 0 ? revenue / orderCount : 0.0,
+        totalDiscount: _money(businessDay['totalDiscountAmount']),
+      );
     } catch (_) {}
 
     final todayData = await client.get(
@@ -87,7 +75,7 @@ class RealCashierBillRepository implements CashierBillRepository {
     final filtered = all
         .where((b) => _matchesQuery(b, query))
         .toList(growable: false);
-    final summary = _calculateSummary(filtered.isNotEmpty ? filtered : all);
+    final summary = _calculateSummary(filtered);
     final start = (query.pageNum - 1) * query.pageSize;
     final visible = start >= filtered.length
         ? const <CashierBill>[]
@@ -187,16 +175,19 @@ class RealCashierBillRepository implements CashierBillRepository {
     DateTime? resolvedEnd = query.endTime;
     if (resolvedStart == null && resolvedEnd == null) {
       final now = DateTime.now();
-      final todayStart = DateTime(now.year, now.month, now.day);
-      final todayEnd = DateTime(now.year, now.month, now.day, 23, 59, 59);
+      // 按门店 settle_time 切日：早于切日时刻仍属于前一营业日
+      final baseDay = ShopSettleTimeRegistry.resolveBusinessAnchorDate(now: now);
+      final todayStart = DateTime(baseDay.year, baseDay.month, baseDay.day);
+      final todayEnd = DateTime(baseDay.year, baseDay.month, baseDay.day, 23, 59, 59);
       switch (query.datePreset) {
         case CashierDatePreset.today:
           resolvedStart = todayStart;
           resolvedEnd = todayEnd;
           break;
         case CashierDatePreset.yesterday:
-          resolvedStart = todayStart.subtract(const Duration(days: 1));
-          resolvedEnd = DateTime(now.year, now.month, now.day - 1, 23, 59, 59);
+          final yesterday = todayStart.subtract(const Duration(days: 1));
+          resolvedStart = yesterday;
+          resolvedEnd = DateTime(yesterday.year, yesterday.month, yesterday.day, 23, 59, 59);
           break;
         case CashierDatePreset.last7Days:
           resolvedStart = todayStart.subtract(const Duration(days: 6));
@@ -339,6 +330,7 @@ class RealCashierBillRepository implements CashierBillRepository {
   Future<void> unCheckout({
     required String orderNo,
     required String reason,
+    bool offlineRefundConfirmed = false,
     String? approvalToken,
   }) async {
     final normalizedReason = reason.trim();
@@ -354,6 +346,7 @@ class RealCashierBillRepository implements CashierBillRepository {
       body: {
         'order_no': orderNo.trim(),
         'reason': normalizedReason,
+        if (offlineRefundConfirmed) 'offlineRefundConfirmed': true,
         if (approvalToken != null && approvalToken.isNotEmpty)
           'approvalToken': approvalToken,
       },
@@ -533,7 +526,114 @@ class RealCashierBillRepository implements CashierBillRepository {
     } catch (_) {}
     return CashierAuditTimeline(orderNo: normalizedOrderNo, events: const []);
   }
+
+  @override
+  Future<Map<String, dynamic>> syncWechatPayment(String orderNo) async {
+    final normalizedOrderNo = orderNo.trim();
+    if (normalizedOrderNo.isEmpty) {
+      throw const ApiException('订单号不能为空');
+    }
+    final response = await client.post(
+      cashierOrderSyncWechatEndpoint,
+      body: {'order_no': normalizedOrderNo},
+    );
+    return _asMap(response);
+  }
+
+  @override
+  Future<BillVoidPreviewResult> previewVoidOrder({required String orderNo}) async {
+    final normalizedOrderNo = orderNo.trim();
+    if (normalizedOrderNo.isEmpty) {
+      throw ArgumentError('作废预检需要有效订单号');
+    }
+    final response = await client.get(
+      cashierOrderVoidPreviewEndpoint.withPathParams({'orderNo': normalizedOrderNo}),
+      query: {'orderNo': normalizedOrderNo},
+    );
+    final map = _asMap(response);
+    final data = map['data'] is Map ? (map['data'] as Map).cast<String, dynamic>() : map.cast<String, dynamic>();
+    return BillVoidPreviewResult.fromJson(data);
+  }
+
+  @override
+  Future<BillVoidSubmitResult> submitVoidOrder({
+    required String orderNo,
+    required String reason,
+    String? stockAction,
+    bool offlineRefundConfirmed = false,
+    String? approvalToken,
+  }) async {
+    final normalizedOrderNo = orderNo.trim();
+    final normalizedReason = reason.trim();
+    if (normalizedOrderNo.isEmpty) {
+      throw ArgumentError('提交全单退单需要有效订单号');
+    }
+    if (normalizedReason.isEmpty) {
+      throw ArgumentError('请填写退单原因');
+    }
+    final Object? response;
+    try {
+      response = await client.post(
+        cashierOrderVoidSubmitEndpoint.withPathParams({'orderNo': normalizedOrderNo}),
+        headers: {'X-Client-Request-Id': _clientRequestId('void')},
+        body: {
+          'orderNo': normalizedOrderNo,
+          'reason': normalizedReason,
+          if (stockAction != null && stockAction.trim().isNotEmpty)
+            'stockAction': stockAction.trim(),
+          if (offlineRefundConfirmed) 'offlineRefundConfirmed': true,
+          if (approvalToken != null && approvalToken.isNotEmpty)
+            'approvalToken': approvalToken,
+        },
+      );
+    } on ApiException catch (error) {
+      final receipt = error.data;
+      if (receipt is! Map ||
+          receipt['status'] != 'MANUAL_INTERVENTION' ||
+          receipt['orderNo'] != normalizedOrderNo ||
+          receipt['voidNo'] is! String ||
+          (receipt['voidNo'] as String).isEmpty) {
+        rethrow;
+      }
+      return BillVoidSubmitResult.fromJson(receipt.cast<String, dynamic>());
+    }
+    final map = _asMap(response);
+    final data = map['data'] is Map ? (map['data'] as Map).cast<String, dynamic>() : map.cast<String, dynamic>();
+    return BillVoidSubmitResult.fromJson(data);
+  }
+
+  @override
+  Future<BillVoidDetailResult> getVoidDetail({required String voidNo}) async {
+    final normalizedVoidNo = voidNo.trim();
+    if (normalizedVoidNo.isEmpty) {
+      throw ArgumentError('查询作废详情需要有效业务单号');
+    }
+    final response = await client.get(
+      cashierOrderVoidDetailEndpoint.withPathParams({'voidNo': normalizedVoidNo}),
+    );
+    final map = _asMap(response);
+    final data = map['data'] is Map ? (map['data'] as Map).cast<String, dynamic>() : map.cast<String, dynamic>();
+    return BillVoidDetailResult.fromJson(data);
+  }
+  @override
+  Future<void> toggleTestMark({
+    required int orderId,
+    required bool targetIsTest,
+    bool rollbackMemberAssets = true,
+    String? remark,
+  }) async {
+    await client.post(
+      adminTestDataMarkSingleEndpoint,
+      body: {
+        'orderId': orderId,
+        'targetIsTest': targetIsTest ? 1 : 0,
+        'rollbackMemberAssets': rollbackMemberAssets,
+        if (remark != null && remark.trim().isNotEmpty) 'remark': remark.trim(),
+      },
+    );
+  }
 }
+
 
 CashierBillSummary _calculateSummary(List<CashierBill> bills) {
   if (bills.isEmpty) return const CashierBillSummary();
@@ -543,9 +643,9 @@ CashierBillSummary _calculateSummary(List<CashierBill> bills) {
   for (final bill in bills) {
     if (bill.status == CashierBillStatus.success) {
       revenue += bill.paidAmount > 0 ? bill.paidAmount : bill.payableAmount;
+      discount += bill.discountAmount;
       paidCount++;
     }
-    discount += bill.discountAmount;
   }
   final count = bills.length;
   final avgPrice = paidCount > 0

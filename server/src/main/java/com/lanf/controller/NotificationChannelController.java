@@ -35,6 +35,10 @@ public class NotificationChannelController {
     private final UnifiedNotificationService notificationService;
     private final ShopNotificationConfigService configService;
     private JwtTokenService jwtTokenService;
+    @Autowired
+    private com.lanf.mapper.UserMapper loginOrigins;
+    @Autowired(required = false)
+    private com.lanf.service.IAdminShopAccessService adminShopAccessService;
 
     public NotificationChannelController(UnifiedNotificationService notificationService,
                                          ShopNotificationConfigService configService) {
@@ -119,6 +123,15 @@ public class NotificationChannelController {
         String effectiveOpenid = userRes.effectiveOpenid;
 
         Integer shopId = resolveShopId(request, shopIdParam != null ? shopIdParam : shopIdCamel, null);
+        if (!StringUtils.hasText(effectiveOpenid)) {
+            Integer adminId = resolveVerifiedAdminId(request);
+            if (adminId == null) {
+                return R.error(401, "未登录或登录已过期");
+            }
+            if (!canAdminAccessShop(adminId, shopId)) {
+                return R.error(403, "无权访问该门店通知");
+            }
+        }
         Long lastSeqId = lastSeqIdParam != null ? lastSeqIdParam : (lastSeqIdCamel != null ? lastSeqIdCamel : 0L);
         String clientType = StringUtils.hasText(clientTypeParam)
                 ? clientTypeParam
@@ -128,6 +141,7 @@ public class NotificationChannelController {
                                 ? UnifiedSessionRegistry.CLIENT_TYPE_MINI_PROGRAM
                                 : UnifiedSessionRegistry.CLIENT_TYPE_CASHIER));
 
+        if (isUserPath(request) || StringUtils.hasText(effectiveOpenid)) clientType = UnifiedSessionRegistry.CLIENT_TYPE_MINI_PROGRAM;
         Map<String, Object> syncData = notificationService.syncNotifications(
                 shopId, clientType, effectiveOpenid, lastSeqId, limit);
         return R.ok().put("data", syncData);
@@ -156,7 +170,15 @@ public class NotificationChannelController {
         if (messageIds.isEmpty()) {
             return R.error(400, "message_ids 不能为空");
         }
-        Integer adminId = resolveAdminId(request);
+        Integer adminId = resolveVerifiedAdminId(request);
+        if (!StringUtils.hasText(effectiveOpenid)) {
+            if (adminId == null) {
+                return R.error(401, "未登录或登录已过期");
+            }
+            if (!canAdminAccessShop(adminId, shopId)) {
+                return R.error(403, "无权确认该门店通知");
+            }
+        }
         String deviceId = request != null ? request.getHeader("X-Device-Id") : null;
         String ackedBy = StringUtils.hasText(deviceId)
                 ? deviceId.trim()
@@ -164,6 +186,7 @@ public class NotificationChannelController {
                         ? "admin:" + adminId
                         : (StringUtils.hasText(effectiveOpenid) ? "user:" + effectiveOpenid : "http_ack"));
 
+        if (isUserPath(request) && !StringUtils.hasText(effectiveOpenid)) return R.error(401, "Customer identity proof required");
         Integer ackShopId = (StringUtils.hasText(effectiveOpenid) && adminId == null) ? null : shopId;
         Map<String, Object> ackData = notificationService.acknowledgeNotifications(
                 ackShopId, effectiveOpenid, messageIds, ackedBy);
@@ -198,10 +221,18 @@ public class NotificationChannelController {
     }
 
     /**
-     * 手动触发过期实时通知清理。
+     * 手动触发过期实时通知清理（仅平台超级管理员可执行全量跨租户清理）。
      */
     @PostMapping("/admin/notifications/cleanup")
-    public R cleanupNotifications(@RequestBody(required = false) Map<String, Object> body) {
+    public R cleanupNotifications(@RequestBody(required = false) Map<String, Object> body,
+                                  HttpServletRequest request) {
+        Integer adminId = resolveVerifiedAdminId(request);
+        if (adminId == null) {
+            return R.error(401, "未登录或登录已过期");
+        }
+        if (adminShopAccessService != null && !adminShopAccessService.isSuperAdmin(adminId)) {
+            return R.error(403, "仅平台超级管理员可执行全量通知清理");
+        }
         Integer days = body != null ? parseIntOrNull(firstNonNull(body.get("retention_days"), body.get("retentionDays"))) : null;
         int deleted = notificationService.cleanupExpiredNotifications(days != null && days > 0 ? days : 7);
         Map<String, Object> res = new java.util.LinkedHashMap<>();
@@ -215,7 +246,8 @@ public class NotificationChannelController {
     private UserOpenidResolution resolveAndVerifyCUserOpenid(HttpServletRequest request, String suppliedOpenid) {
         String cleanSupplied = StringUtils.hasText(suppliedOpenid) ? suppliedOpenid.trim() : null;
         if (request == null) {
-            return UserOpenidResolution.ok(cleanSupplied);
+            return cleanSupplied == null ? UserOpenidResolution.ok(null)
+                    : UserOpenidResolution.error(R.error(401, "Customer identity proof required"));
         }
 
         Object attrOpenid = request.getAttribute(UserIdentityInterceptor.ATTR_USER_OPENID);
@@ -237,7 +269,11 @@ public class NotificationChannelController {
                 if (claims == null || !"user".equals(claims.getSubject()) || !StringUtils.hasText(claims.getId())) {
                     return UserOpenidResolution.error(R.error(401, "用户登录已过期，请重新登录"));
                 }
-                String verified = claims.getId().trim();
+                String verified = claims.getId();
+                if (!verified.equals(verified.trim()) || (!com.lanf.security.MemberGrantValidator.containsGrantClaims(claims)
+                        && !com.lanf.security.MemberGrantValidator.currentRawOrigin(loginOrigins, claims))) {
+                    return UserOpenidResolution.error(R.error(401, "Customer identity changed"));
+                }
                 if (cleanSupplied != null && !verified.equals(cleanSupplied)) {
                     return UserOpenidResolution.error(R.error(403, "用户身份与请求数据不一致"));
                 }
@@ -247,7 +283,8 @@ public class NotificationChannelController {
             }
         }
 
-        return UserOpenidResolution.ok(cleanSupplied);
+        return cleanSupplied == null ? UserOpenidResolution.ok(null)
+                    : UserOpenidResolution.error(R.error(401, "Customer identity proof required"));
     }
 
     private static boolean isUserPath(HttpServletRequest request) {
@@ -309,6 +346,56 @@ public class NotificationChannelController {
             return (Integer) attr;
         }
         return null;
+    }
+
+    /**
+     * 解析并校验 B 端管理员身份：优先读取 SysInterceptor 注入属性，
+     * 对排除在 SysInterceptor 之外的 /api/v1/notifications/* 路径则校验 Authorization Bearer JWT。
+     */
+    private Integer resolveVerifiedAdminId(HttpServletRequest request) {
+        Integer attrAdminId = resolveAdminId(request);
+        if (attrAdminId != null) {
+            return attrAdminId;
+        }
+        if (request == null || jwtTokenService == null) {
+            return null;
+        }
+        String auth = request.getHeader("Authorization");
+        if (!StringUtils.hasText(auth)) {
+            auth = request.getHeader("token");
+        }
+        if (!StringUtils.hasText(auth)) {
+            return null;
+        }
+        String token = auth.trim();
+        if (token.startsWith("Bearer ")) {
+            token = token.substring(7).trim();
+        }
+        if (token.isEmpty()) {
+            return null;
+        }
+        try {
+            Claims claims = jwtTokenService.parseToken(token);
+            if (claims != null && "admin".equals(claims.getSubject()) && StringUtils.hasText(claims.getId())) {
+                return Integer.parseInt(claims.getId().trim());
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
+    private boolean canAdminAccessShop(Integer adminId, Integer shopId) {
+        if (adminId == null) {
+            return false;
+        }
+        if (adminShopAccessService == null || adminShopAccessService.isSuperAdmin(adminId)) {
+            return true;
+        }
+        if (shopId == null || shopId <= 0) {
+            return false;
+        }
+        java.util.Set<Integer> allowed = adminShopAccessService.listAccessibleShopIds(adminId);
+        return allowed != null && allowed.contains(shopId);
     }
 
     private static List<String> extractMessageIds(Map<String, Object> body) {

@@ -457,7 +457,7 @@ void main() {
 
     // 加菜成功后停留桌台明细，二次强制重载覆盖为云端真实订单（真实 detailId=501）
     expect(find.byKey(const Key('occupied-left-column')), findsOneWidget);
-    expect(find.byKey(const Key('order-refund-501')), findsOneWidget);
+    expect(find.byKey(const Key('order-row-501')), findsOneWidget);
     expect(repository.workspaceLoadCount, 2);
   });
 
@@ -902,10 +902,10 @@ void main() {
       await tester.pumpAndSettle();
 
       final originalY = tester
-          .getTopLeft(find.byKey(const Key('order-refund-101')))
+          .getTopLeft(find.byKey(const Key('order-row-101')))
           .dy;
       final addedY = tester
-          .getTopLeft(find.byKey(const Key('order-refund-102')))
+          .getTopLeft(find.byKey(const Key('order-row-102')))
           .dy;
       expect(originalY, lessThan(addedY));
     },
@@ -1025,15 +1025,13 @@ void main() {
     expect(find.text('组合支付'), findsNothing);
     expect(find.text('整单免单'), findsNothing);
     expect(find.text('储值划扣'), findsNothing);
-    expect(find.byKey(const Key('order-gift-91')), findsOneWidget);
-    expect(
-      tester.getSize(find.byKey(const Key('occupied-left-column'))),
-      const Size(420, 1050),
-    );
-    expect(
-      tester.getTopLeft(find.byKey(const Key('occupied-order-lines'))).dy,
-      100,
-    );
+    expect(find.byKey(const Key('order-row-91')), findsOneWidget);
+    expect(find.byKey(const Key('occupied-gift-dish-button')), findsOneWidget);
+    final leftWidth = tester.getSize(find.byKey(const Key('occupied-left-column'))).width;
+    final midWidth = tester.getSize(find.byKey(const Key('occupied-mid-column'))).width;
+    final rightWidth = tester.getSize(find.byKey(const Key('occupied-right-column'))).width;
+    expect(leftWidth, equals(midWidth));
+    expect(midWidth, equals(rightWidth));
     final mergeRect = tester.getRect(
       find.byKey(const Key('occupied-merge-button')),
     );
@@ -1054,11 +1052,20 @@ void main() {
     expect(amountBarFinder, findsOneWidget);
     expect(paymentBarFinder, findsOneWidget);
     expect(wechatCardFinder, findsOneWidget);
-    expect(tester.getRect(amountBarFinder).left, equals(1541.0));
-    expect(tester.getRect(amountBarFinder).width, equals(360.0));
-    expect(tester.getRect(paymentBarFinder).left, equals(1541.0));
-    expect(tester.getRect(paymentBarFinder).width, equals(360.0));
-    expect(tester.getRect(wechatCardFinder).height, equals(64.0));
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('occupied-mid-column')),
+        matching: amountBarFinder,
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('occupied-right-column')),
+        matching: paymentBarFinder,
+      ),
+      findsOneWidget,
+    );
     for (final code in ['wechat', 'alipay', 'cash']) {
       expect(_decorationColor(tester, Key('pay-fill-$code')), Colors.white);
       final cardCenter = tester
@@ -1070,16 +1077,14 @@ void main() {
       final labelCenter = tester
           .getRect(find.byKey(Key('pay-label-$code')))
           .center;
-      expect(iconCenter.dy, closeTo(cardCenter.dy, .5));
-      expect(labelCenter.dy, closeTo(cardCenter.dy, .5));
-      expect(iconCenter.dx, lessThan(cardCenter.dx));
-      expect(labelCenter.dx, greaterThan(cardCenter.dx));
+      expect(iconCenter.dy, lessThan(cardCenter.dy));
+      expect(labelCenter.dy, greaterThan(cardCenter.dy));
     }
     await tester.tap(find.byKey(const Key('pay-card-alipay')));
     await tester.pump();
     expect(
       _decorationColor(tester, const Key('pay-fill-alipay')),
-      const Color(0x3858a6ff),
+      const Color(0xfff0f9ff),
     );
     await tester.tap(find.byKey(const Key('checkout-dialog-cancel')));
     await tester.pumpAndSettle();
@@ -1495,7 +1500,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const Key('order-gift-91')));
+    await tester.tap(find.byKey(const Key('order-row-91')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('occupied-gift-dish-button')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('pos-notice-dialog')), findsOneWidget);
     expect(find.text('确认赠送'), findsNWidgets(2));
@@ -1596,7 +1603,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(repository.workspaceLoadCount, 1);
-    await tester.tap(find.byKey(const Key('order-refund-91')));
+    await tester.tap(find.byKey(const Key('order-row-91')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('occupied-refund-dish-button')));
     await tester.pumpAndSettle();
     final dishCenter = tester.getCenter(
       find.byKey(const Key('refund-dish-name')),
@@ -1678,7 +1687,7 @@ void main() {
     expect(find.text('￥15.00'), findsOneWidget);
     expect(
       tester
-          .widget<TextButton>(find.byKey(const Key('order-refund-91')))
+          .widget<OutlinedButton>(find.byKey(const Key('occupied-refund-dish-button')))
           .onPressed,
       isNotNull,
     );
@@ -4413,7 +4422,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // 退菜：大拌菜（子单2明细，ID 102）
-      await tester.tap(find.byKey(const Key('order-refund-102')));
+      await tester.tap(find.byKey(const Key('order-row-102')));
       await tester.pumpAndSettle();
 
       await tester.enterText(
@@ -4519,7 +4528,9 @@ void main() {
       await tester.pumpAndSettle();
 
       // 赠菜：大拌菜（子单2明细，ID 102）
-      await tester.tap(find.byKey(const Key('order-gift-102')));
+      await tester.tap(find.byKey(const Key('order-row-102')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('occupied-gift-dish-button')));
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('pos-notice-dialog')), findsOneWidget);
@@ -4974,7 +4985,9 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        await tester.tap(find.byKey(const Key('order-refund-201')));
+        await tester.tap(find.byKey(const Key('order-row-201')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('occupied-refund-dish-button')));
         await tester.pumpAndSettle();
         await tester.enterText(
           find.byKey(const Key('refund-quantity-input')),
@@ -5316,6 +5329,9 @@ class _FakePosRepository
         ? refreshedWorkspace!
         : workspace;
   }
+
+  @override
+  Future<Map<String, dynamic>> syncWechatPayment(String orderNo) async => {};
 
   @override
   Future<PosSubmissionResult> submitOrder({
@@ -5834,6 +5850,10 @@ class _FakeMemberHistoryRepository implements CashierMemberRepository {
     required String phone,
     required double amount,
     required double giftAmount,
+    String paymentMethod = 'CASH',
+    String? idempotencyKey,
+    String? remark,
+    String? approvalToken,
   }) async {
     throw UnimplementedError();
   }
@@ -5881,4 +5901,17 @@ class _FakeMemberHistoryRepository implements CashierMemberRepository {
   }) async {
     return const [];
   }
+
+  @override
+  Future<List<DuplicateMemberGroup>> loadDuplicates() async => const [];
+
+  @override
+  Future<MemberMergeResult> mergeMembers({
+    required int primaryUserId,
+    required int secondaryUserId,
+    String reason = '管理员手动合并',
+  }) async => throw UnimplementedError();
+
+  @override
+  Future<int> mergeAllDuplicates() async => 0;
 }

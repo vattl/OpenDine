@@ -82,7 +82,7 @@ public class InviteController {
             com.lanf.dto.R<List<InviteRecordDTO>> sr = inviteService.getInviteRecords(openid);
             if (sr != null && Integer.valueOf(0).equals(sr.getCode())) {
                 List<InviteRecordDTO> list = sr.getData() != null ? sr.getData() : java.util.Collections.emptyList();
-                return R.ok().put("data", list);
+                return R.ok().put("data", list).put("coverage", com.lanf.service.OrderRecordOrigin.coverage());
             }
             int code = (sr != null && sr.getCode() != null) ? sr.getCode() : 500;
             String msg = (sr != null && StringUtils.hasText(sr.getMsg())) ? sr.getMsg() : "获取邀请记录失败，请稍后重试";
@@ -122,11 +122,13 @@ public class InviteController {
             com.lanf.dto.R<List<InviteRecordDTO>> sr = inviteService.getRewardRecords(openid);
             if (sr != null && Integer.valueOf(0).equals(sr.getCode())) {
                 List<InviteRecordDTO> list = sr.getData() != null ? sr.getData() : java.util.Collections.emptyList();
-                return R.ok().put("data", list);
+                return R.ok().put("data", list).put("coverage", com.lanf.service.OrderRecordOrigin.coverage());
             }
             int code = (sr != null && sr.getCode() != null) ? sr.getCode() : 500;
             String msg = (sr != null && StringUtils.hasText(sr.getMsg())) ? sr.getMsg() : "获取奖励记录失败";
             return R.error(code, msg);
+        } catch (com.lanf.common.ApiException e) {
+            throw e;
         } catch (Exception e) {
             logger.error("获取奖励记录失败", e);
             return R.error(500, "获取奖励记录失败，请稍后重试");

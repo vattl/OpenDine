@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:admin_panel_flutter/src/core/cashier_operation_audit.dart';
+import 'package:pos_app/src/core/cashier_operation_audit.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

@@ -29,6 +29,7 @@ class CashierSettingsLogPage extends StatefulWidget {
     required this.storeName,
     this.currentShopId,
     this.permissions = const {},
+    this.isSuperAdmin = false,
   });
 
   final AdminApiClient? client;
@@ -36,6 +37,7 @@ class CashierSettingsLogPage extends StatefulWidget {
   final String storeName;
   final int? currentShopId;
   final Set<String> permissions;
+  final bool isSuperAdmin;
 
   @override
   State<CashierSettingsLogPage> createState() => _CashierSettingsLogPageState();
@@ -1476,14 +1478,14 @@ class _ExportRecordTable extends StatelessWidget {
       minWidth: 1080,
       child: Table(
         columnWidths: const {
-          0: FixedColumnWidth(210), // 审计编号
-          1: FixedColumnWidth(85),  // 任务ID
-          2: FixedColumnWidth(100), // 模块
-          3: FixedColumnWidth(200), // 导出用途
-          4: FixedColumnWidth(170), // 时间范围
-          5: FixedColumnWidth(130), // 提交时间
+          0: FlexColumnWidth(1.8),  // 审计编号
+          1: FixedColumnWidth(90),  // 任务ID
+          2: FixedColumnWidth(105), // 模块
+          3: FlexColumnWidth(2.2),  // 导出用途
+          4: FixedColumnWidth(175), // 时间范围
+          5: FixedColumnWidth(135), // 提交时间
           6: FixedColumnWidth(105), // 状态
-          7: FixedColumnWidth(80),  // 操作
+          7: FixedColumnWidth(84),  // 操作
         },
         children: [
           TableRow(
@@ -1678,18 +1680,28 @@ class _ScrollableTableCardState extends State<_ScrollableTableCard> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Scrollbar(
-            controller: _hScrollController,
-            thumbVisibility: true,
-            trackVisibility: true,
-            notificationPredicate: (notif) => notif.metrics.axis == Axis.horizontal,
-            child: SingleChildScrollView(
-              controller: _hScrollController,
-              scrollDirection: Axis.horizontal,
-              child: SizedBox(
-                width: widget.minWidth,
-                child: widget.child),
-            ),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final effectiveWidth = constraints.maxWidth.isFinite &&
+                      constraints.maxWidth > widget.minWidth
+                  ? constraints.maxWidth
+                  : widget.minWidth;
+              return Scrollbar(
+                controller: _hScrollController,
+                thumbVisibility: true,
+                trackVisibility: true,
+                notificationPredicate: (notif) =>
+                    notif.metrics.axis == Axis.horizontal,
+                child: SingleChildScrollView(
+                  controller: _hScrollController,
+                  scrollDirection: Axis.horizontal,
+                  child: SizedBox(
+                    width: effectiveWidth,
+                    child: widget.child,
+                  ),
+                ),
+              );
+            },
           ),
           if (widget.footer != null) ...[
             Divider(height: 1, color: context.cashier.border),
@@ -1874,15 +1886,15 @@ class _LogTable extends StatelessWidget {
       footer: footer,
       child: Table(
         columnWidths: const {
-          0: FixedColumnWidth(130), // 时间
-          1: FixedColumnWidth(95),  // 模块
-          2: FixedColumnWidth(80),  // 类型
-          3: FixedColumnWidth(200), // 操作
-          4: FixedColumnWidth(140), // 对象
-          5: FixedColumnWidth(150), // 操作人
-          6: FixedColumnWidth(130), // 门店
+          0: FixedColumnWidth(135), // 时间
+          1: FixedColumnWidth(100), // 模块
+          2: FixedColumnWidth(84),  // 类型
+          3: FlexColumnWidth(2.0),  // 操作
+          4: FlexColumnWidth(1.4),  // 对象
+          5: FlexColumnWidth(1.4),  // 操作人
+          6: FlexColumnWidth(1.2),  // 门店
           7: FixedColumnWidth(105), // 结果
-          8: FixedColumnWidth(80),  // 详情
+          8: FixedColumnWidth(84),  // 详情
         },
         children: [
           TableRow(
@@ -2006,11 +2018,11 @@ class _DeviceLogTable extends StatelessWidget {
       footer: footer,
       child: Table(
         columnWidths: const {
-          0: FixedColumnWidth(130), // 时间
-          1: FixedColumnWidth(140), // 设备模块
-          2: FixedColumnWidth(180), // 操作
-          3: FixedColumnWidth(330), // 对象 / 说明
-          4: FixedColumnWidth(130), // 门店
+          0: FixedColumnWidth(135), // 时间
+          1: FixedColumnWidth(145), // 设备模块
+          2: FlexColumnWidth(1.6),  // 操作
+          3: FlexColumnWidth(2.8),  // 对象 / 说明
+          4: FlexColumnWidth(1.2),  // 门店
           5: FixedColumnWidth(105), // 结果
           6: FixedColumnWidth(85),  // 操作
         },

@@ -1,5 +1,6 @@
 import '../../cashier_settings/domain/receipt_preview_models.dart';
 import '../domain/cashier_bill.dart';
+import '../domain/bill_void_models.dart';
 
 class CashierBillResult {
   const CashierBillResult({
@@ -23,6 +24,7 @@ abstract class CashierBillRepository {
   Future<void> unCheckout({
     required String orderNo,
     required String reason,
+    bool offlineRefundConfirmed = false,
     String? approvalToken,
   });
 
@@ -93,4 +95,38 @@ abstract class CashierBillRepository {
 
   /// UI061: 获取全流程细粒度审计日志追踪时间线（GET /admin/order/audit-timeline/{orderNo}）
   Future<CashierAuditTimeline> loadAuditTimeline(String orderNo);
+
+  /// 主动查询并核验微信支付订单状态（POST /cashier/order/sync-wechat）
+  Future<Map<String, dynamic>> syncWechatPayment(String orderNo) async {
+    return const {'code': 0, 'msg': '微信对账成功'};
+  }
+
+  /// 账单作废预检查与预览 (WI-091)
+  Future<BillVoidPreviewResult> previewVoidOrder({required String orderNo}) async {
+    return BillVoidPreviewResult(orderNo: orderNo);
+  }
+
+  /// 提交账单作废/全单退单 (WI-091 / WI-156)
+  Future<BillVoidSubmitResult> submitVoidOrder({
+    required String orderNo,
+    required String reason,
+    String? stockAction,
+    bool offlineRefundConfirmed = false,
+    String? approvalToken,
+  }) async {
+    return BillVoidSubmitResult(voidNo: 'VOID-TEST', orderNo: orderNo, status: 'COMPLETED', message: '全单退单成功');
+  }
+
+  /// 查询作废工单详情与执行时间线 (WI-091)
+  Future<BillVoidDetailResult> getVoidDetail({required String voidNo}) async {
+    return BillVoidDetailResult(voidNo: voidNo, orderNo: '', status: 'COMPLETED');
+  }
+
+  /// 标记测试单 / 移出测试 (POST /admin/test-data/mark-single, WI-094)
+  Future<void> toggleTestMark({
+    required int orderId,
+    required bool targetIsTest,
+    bool rollbackMemberAssets = true,
+    String? remark,
+  });
 }

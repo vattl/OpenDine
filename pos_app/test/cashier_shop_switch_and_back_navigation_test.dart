@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:admin_panel_flutter/src/core/app_state.dart';
-import 'package:admin_panel_flutter/src/core/crash_log.dart';
-import 'package:admin_panel_flutter/src/features/auth/domain/auth_models.dart';
+import 'package:pos_app/src/core/app_state.dart';
+import 'package:pos_app/src/core/crash_log.dart';
+import 'package:pos_app/src/features/auth/domain/auth_models.dart';
 
 void main() {
   group('Shop Model Deduplication Tests', () {

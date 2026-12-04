@@ -466,6 +466,12 @@ public class KdsWorkflowService {
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> reportLack(int shopId, int detailId, String fromQueue, Integer quantity, String remark) {
+        return reportLack(shopId, detailId, fromQueue, quantity, remark, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> reportLack(int shopId, int detailId, String fromQueue, Integer quantity,
+                                          String remark, Boolean setSoldOut) {
         String q = KdsWorkflowQueue.normalize(fromQueue);
         if (!KdsWorkflowQueue.PENDING_PREP.equals(q) && !KdsWorkflowQueue.PENDING_COOK.equals(q)) {
             throw new IllegalArgumentException("缺货仅支持待配菜/待制作队列");
@@ -474,7 +480,7 @@ public class KdsWorkflowService {
         if (ticket == null) {
             throw new IllegalArgumentException("工单不存在或不在当前队列");
         }
-        return lackService.reportLack(shopId, detailId, quantity, ticket.getScreen_tag(), remark, true);
+        return lackService.reportLackWithSoldOut(shopId, detailId, quantity, ticket.getScreen_tag(), remark, setSoldOut);
     }
 
     @Transactional(rollbackFor = Exception.class)
@@ -560,6 +566,12 @@ public class KdsWorkflowService {
 
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> refundDish(int shopId, int detailId, String fromQueue, Integer quantity, String remark) {
+        return refundDish(shopId, detailId, fromQueue, quantity, remark, false);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> refundDish(int shopId, int detailId, String fromQueue, Integer quantity,
+                                          String remark, boolean setSoldOut) {
         String q = KdsWorkflowQueue.normalize(fromQueue);
         if (!KdsWorkflowQueue.PENDING_PREP.equals(q) && !KdsWorkflowQueue.PENDING_COOK.equals(q)) {
             throw new IllegalArgumentException("退菜仅支持待配菜/待制作队列");
@@ -568,7 +580,7 @@ public class KdsWorkflowService {
         if (ticket == null) {
             throw new IllegalArgumentException("工单不存在或不在当前队列");
         }
-        return lackService.refundDish(shopId, detailId, quantity, ticket.getScreen_tag(), remark);
+        return lackService.refundDish(shopId, detailId, quantity, ticket.getScreen_tag(), remark, setSoldOut);
     }
 
     @Transactional(rollbackFor = Exception.class)

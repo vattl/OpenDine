@@ -89,7 +89,7 @@ PREPARE stmt FROM @sql; EXECUTE stmt; DEALLOCATE PREPARE stmt;
 INSERT INTO `t_admin_app_version`
 (`platform`,`channel`,`latest`,`version_code`,`min_supported`,`force_update`,`package_type`,`install_mode`,`file_size`,`sha256`,`release_notes`,`download_url`,`enabled`)
 VALUES
-('windows','pos','2.1.2',209,'2.0.0',0,'full','silent',28186454,'1AF0EF1DF690FA7EDCAE3E87BF553EDBBA45E807E03C59690DCE61235D541676','Windows收银桌面端版本发布\n1. 优化收银界面与交互\n2. 支持静默下载升级与完整性哈希校验','https://www.laofei.com.cn/admin/app/packages/windows/laofei-cashier-windows-x64-v2.1.2+209-20261019-0137.zip',1),
+('windows','pos','2.1.2',209,'2.0.0',0,'full','silent',28186454,'1AF0EF1DF690FA7EDCAE3E87BF553EDBBA45E807E03C59690DCE61235D541676','Windows收银桌面端版本发布\n1. 优化收银界面与交互\n2. 支持静默下载升级与完整性哈希校验','https://api.opendine.example.com/admin/app/packages/windows/laofei-cashier-windows-x64-v2.1.2+209-20261019-0137.zip',1),
 ('windows','desktop','2.1.0',20100,'2.0.0',0,'full','silent',NULL,NULL,'Windows运营管理端版本发布',NULL,1),
 ('android','mobile','2.1.0',20100,'2.0.0',0,'full','interactive',NULL,NULL,'移动运营端Android版本发布',NULL,1),
 ('ios','mobile','2.1.0',20100,'2.0.0',0,'full','store_redirect',NULL,NULL,'移动运营端iOS版本发布',NULL,1)

@@ -22,11 +22,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Slf4j
 @Service
 public class DiningSessionServiceImpl implements IDiningSessionService {
 
+    @Autowired private com.lanf.ai.service.AiOrderOrigin origins;
     @Autowired
     private DiningSessionMapper sessionMapper;
 
@@ -61,11 +64,17 @@ public class DiningSessionServiceImpl implements IDiningSessionService {
         session.setSession_id(sessionId);
         Integer resolvedShopId = dto.getShop_id() != null ? dto.getShop_id() : (dto.getStore_id() != null ? dto.getStore_id() : 1);
         session.setShop_id(resolvedShopId);
-        session.setTable_number(dto.getTable_number() != null ? dto.getTable_number() : "A01");
+        String normalizedMode = normalizeDiningMode(dto.getDining_mode());
+        session.setDining_mode(normalizedMode);
+        String rawTable = dto.getTable_number() != null ? dto.getTable_number().trim() : "";
+        if (!rawTable.isEmpty()) {
+            session.setTable_number(rawTable);
+        } else {
+            session.setTable_number("take_out".equals(normalizedMode) ? "666" : "A01");
+        }
         session.setParty_size(partySize);
         session.setBudget_fen(budgetFen);
         session.setCurrency(dto.getCurrency() != null ? dto.getCurrency() : "CNY");
-        session.setDining_mode(dto.getDining_mode() != null ? dto.getDining_mode() : "dine_in");
         session.setInclude_drinks(Boolean.TRUE.equals(dto.getInclude_drinks()) ? 1 : 0);
         session.setStrategy(dto.getStrategy() != null ? dto.getStrategy() : "balanced");
         session.setRevision(1);
@@ -84,7 +93,8 @@ public class DiningSessionServiceImpl implements IDiningSessionService {
         session.setCreated_at(new Date());
         session.setUpdated_at(new Date());
 
-        sessionMapper.insert(session);
+        if (sessionMapper.insert(session) != 1) throw new IllegalStateException("保存会话失败");
+        origins.record("session",sessionId);
 
         // 初始化成员卡片
         List<DinerMemberDTO> memberDTOs = dto.getMembers();
@@ -134,7 +144,7 @@ public class DiningSessionServiceImpl implements IDiningSessionService {
 
     @Override
     public DiningSession getSession(String sessionId) {
-        if (sessionId == null) return null;
+        origins.require("session",sessionId);
         DiningSession session = sessionMapper.selectOne(new QueryWrapper<DiningSession>().eq("session_id", sessionId));
         if (session != null && session.getExpires_at() != null && session.getExpires_at().before(new Date())) {
             session.setStatus("EXPIRED");
@@ -144,7 +154,7 @@ public class DiningSessionServiceImpl implements IDiningSessionService {
 
     @Override
     public List<DiningSessionMember> getSessionMembers(String sessionId) {
-        if (sessionId == null) return Collections.emptyList();
+        origins.require("session",sessionId);
         return memberMapper.selectList(new QueryWrapper<DiningSessionMember>().eq("session_id", sessionId));
     }
 
@@ -169,6 +179,12 @@ public class DiningSessionServiceImpl implements IDiningSessionService {
         }
         if (dto.getParty_size() != null && dto.getParty_size() > 0) {
             session.setParty_size(dto.getParty_size());
+        }
+        if (dto.getDining_mode() != null && !dto.getDining_mode().trim().isEmpty()) {
+            session.setDining_mode(normalizeDiningMode(dto.getDining_mode()));
+        }
+        if (dto.getTable_number() != null && !dto.getTable_number().trim().isEmpty()) {
+            session.setTable_number(dto.getTable_number().trim());
         }
         if (dto.getStrategy() != null) {
             session.setStrategy(dto.getStrategy());
@@ -221,6 +237,10 @@ public class DiningSessionServiceImpl implements IDiningSessionService {
     @Override
     @Transactional(rollbackFor = Exception.class)
     public MealPlanResponseDTO solveMealPlan(String sessionId, String strategy) {
+        return solveMealPlanInternal(sessionId, strategy, null);
+    }
+
+    private MealPlanResponseDTO solveMealPlanInternal(String sessionId, String strategy, Set<Integer> excludedDishIds) {
         DiningSession session = getSession(sessionId);
         if (session == null) {
             throw new ApiException(404, "SESSION_NOT_FOUND", "点餐会话不存在: " + sessionId);
@@ -247,6 +267,9 @@ public class DiningSessionServiceImpl implements IDiningSessionService {
         input.setStrategy(strategy != null ? strategy : session.getStrategy());
         input.setMenu_version(menuSnapshot.getMenu_version());
         input.setMenu_items(menuSnapshot.getItems());
+        if (excludedDishIds != null && !excludedDishIds.isEmpty()) {
+            input.setExcluded_dish_ids(excludedDishIds);
+        }
 
         if (session.getTable_goals() != null) {
             try {
@@ -348,42 +371,24 @@ public class DiningSessionServiceImpl implements IDiningSessionService {
             throw new ApiException(404, "SESSION_NOT_FOUND", "对应点餐会话不存在");
         }
 
-        // 解析补丁并递增 revision
+        Set<Integer> excludedDishIds = new HashSet<>();
+
+        // 解析结构化补丁与自然语言补丁
         if (patchDTO != null) {
             if (patchDTO.getBudget_delta_fen() != null) {
-                session.setBudget_fen(session.getBudget_fen() + patchDTO.getBudget_delta_fen());
+                session.setBudget_fen(Math.max(1000, session.getBudget_fen() + patchDTO.getBudget_delta_fen()));
+            }
+            if (patchDTO.getRemove_dish_ids() != null && !patchDTO.getRemove_dish_ids().isEmpty()) {
+                excludedDishIds.addAll(patchDTO.getRemove_dish_ids());
+            }
+            if (patchDTO.getAdd_member_restriction() != null && !patchDTO.getAdd_member_restriction().isEmpty()) {
+                applyStructuredMemberRestriction(session, patchDTO.getAdd_member_restriction());
             }
 
-            // 自然语言补丁解析：如「再便宜20元」「不要牛肉」
+            // 自然语言补丁解析：支持任意预算调整、人数变更、忌口/过敏原、不吃辣、健身目标、换一套
             String text = patchDTO.getNatural_language_patch();
             if (text != null && !text.trim().isEmpty()) {
-                if (text.contains("便宜") || text.contains("降预算") || text.contains("减少")) {
-                    // 尝试匹配数字
-                    if (text.contains("20") || text.contains("二十")) {
-                        session.setBudget_fen(Math.max(1000, session.getBudget_fen() - 2000));
-                    } else if (text.contains("30")) {
-                        session.setBudget_fen(Math.max(1000, session.getBudget_fen() - 3000));
-                    }
-                }
-                if (text.contains("不要牛肉") || text.contains("不吃牛肉")) {
-                    List<DiningSessionMember> members = getSessionMembers(session.getSession_id());
-                    if (!members.isEmpty()) {
-                        DiningSessionMember m1 = members.get(0);
-                        List<String> dislikes = new ArrayList<>();
-                        if (m1.getDisliked_ingredients() != null) {
-                            try {
-                                dislikes = objectMapper.readValue(m1.getDisliked_ingredients(), new TypeReference<List<String>>() {});
-                            } catch (Exception ignored) {}
-                        }
-                        if (!dislikes.contains("牛肉")) {
-                            dislikes.add("牛肉");
-                            try {
-                                m1.setDisliked_ingredients(objectMapper.writeValueAsString(dislikes));
-                                memberMapper.updateById(m1);
-                            } catch (Exception ignored) {}
-                        }
-                    }
-                }
+                applyNaturalLanguagePatch(session, oldPlan, text.trim(), excludedDishIds);
             }
         }
 
@@ -392,6 +397,152 @@ public class DiningSessionServiceImpl implements IDiningSessionService {
         sessionMapper.updateById(session);
 
         // 重新调用求解器生成新方案
-        return solveMealPlan(session.getSession_id(), session.getStrategy());
+        return solveMealPlanInternal(session.getSession_id(), session.getStrategy(), excludedDishIds);
+    }
+
+    private String normalizeDiningMode(String mode) {
+        if (mode == null) return "dine_in";
+        String m = mode.trim().toLowerCase(Locale.ROOT);
+        if ("打包".equals(m) || "take_out".equals(m) || "takeout".equals(m)) {
+            return "take_out";
+        }
+        return "dine_in";
+    }
+
+    private void applyStructuredMemberRestriction(DiningSession session, Map<String, Object> restriction) {
+        List<DiningSessionMember> members = getSessionMembers(session.getSession_id());
+        if (members == null || members.isEmpty()) return;
+        DiningSessionMember target = members.get(0);
+        Object nonSpicyObj = restriction.get("is_non_spicy");
+        if (Boolean.TRUE.equals(nonSpicyObj)) {
+            target.setIs_non_spicy(1);
+        }
+        Object dislikeObj = restriction.get("dislike");
+        if (dislikeObj != null && !dislikeObj.toString().trim().isEmpty()) {
+            appendJsonListField(target, true, dislikeObj.toString().trim());
+        }
+        Object allergenObj = restriction.get("allergen");
+        if (allergenObj != null && !allergenObj.toString().trim().isEmpty()) {
+            appendJsonListField(target, false, allergenObj.toString().trim());
+        }
+        memberMapper.updateById(target);
+    }
+
+    private void applyNaturalLanguagePatch(DiningSession session, MealPlan oldPlan, String text, Set<Integer> excludedDishIds) {
+        // 1. 预算绝对值：如「预算150」「预算改成200元」
+        Matcher absBudget = Pattern.compile("预算\\D{0,4}(\\d{2,4})").matcher(text);
+        if (absBudget.find()) {
+            int yuan = Integer.parseInt(absBudget.group(1));
+            session.setBudget_fen(Math.max(1000, yuan * 100));
+        } else {
+            // 降预算：如「再便宜20元」「省30块」「少花50」
+            Matcher decBudget = Pattern.compile("(?:便宜|降预算|减少|省|少花|降)\\D{0,4}(\\d{1,4})").matcher(text);
+            if (decBudget.find()) {
+                int yuan = Integer.parseInt(decBudget.group(1));
+                session.setBudget_fen(Math.max(1000, session.getBudget_fen() - yuan * 100));
+            } else if (text.contains("便宜") || text.contains("省钱") || text.contains("降预算")) {
+                int delta = text.contains("三十") ? 3000 : 2000;
+                session.setBudget_fen(Math.max(1000, session.getBudget_fen() - delta));
+            }
+            // 加预算：如「加30元」「提高50」
+            Matcher incBudget = Pattern.compile("(?:加预算|提高|增加|多花|加)\\D{0,4}(\\d{1,4})\\s*(?:元|块)").matcher(text);
+            if (incBudget.find()) {
+                int yuan = Integer.parseInt(incBudget.group(1));
+                session.setBudget_fen(Math.min(500000, session.getBudget_fen() + yuan * 100));
+            }
+        }
+
+        // 2. 用餐人数变更：如「3个人」「改成4位」
+        Matcher partyMatcher = Pattern.compile("(\\d{1,2})\\s*(?:个?人|位)").matcher(text);
+        if (partyMatcher.find()) {
+            int p = Integer.parseInt(partyMatcher.group(1));
+            if (p >= 1 && p <= 20) {
+                session.setParty_size(p);
+            }
+        }
+
+        // 3. 辣度约束
+        List<DiningSessionMember> members = getSessionMembers(session.getSession_id());
+        if (members != null && !members.isEmpty()) {
+            if (text.contains("全员不辣") || text.contains("都不吃辣") || text.contains("全免辣") || text.contains("都要不辣")) {
+                for (DiningSessionMember m : members) {
+                    m.setIs_non_spicy(1);
+                    memberMapper.updateById(m);
+                }
+            } else if (text.contains("不吃辣") || text.contains("免辣") || text.contains("不要辣") || text.contains("不能吃辣")) {
+                DiningSessionMember m1 = members.get(0);
+                m1.setIs_non_spicy(1);
+                memberMapper.updateById(m1);
+            } else if (text.contains("都可以吃辣") || text.contains("全吃辣") || text.contains("爱吃辣")) {
+                for (DiningSessionMember m : members) {
+                    m.setIs_non_spicy(0);
+                    memberMapper.updateById(m);
+                }
+            }
+
+            // 4. 忌口/排除食材：如「不要牛肉」「不吃海鲜」「去掉茄子」
+            Matcher dislikeMatcher = Pattern.compile("(?:不要|不吃|忌口|去掉|别放|讨厌)([\\u4e00-\\u9fa5]{1,5})").matcher(text);
+            boolean updatedMember = false;
+            DiningSessionMember m1 = members.get(0);
+            while (dislikeMatcher.find()) {
+                String kw = dislikeMatcher.group(1).trim();
+                if (kw.isEmpty() || kw.contains("辣") || kw.contains("太贵") || kw.contains("太油")) continue;
+                appendJsonListField(m1, true, kw);
+                updatedMember = true;
+            }
+            if (updatedMember) {
+                memberMapper.updateById(m1);
+            }
+        }
+
+        // 5. 健身/高蛋白目标
+        if (text.contains("健身") || text.contains("减脂") || text.contains("增肌") || text.contains("高蛋白") || text.contains("低脂")) {
+            List<String> goals = new ArrayList<>();
+            if (session.getTable_goals() != null) {
+                try {
+                    goals = objectMapper.readValue(session.getTable_goals(), new TypeReference<List<String>>() {});
+                } catch (Exception ignored) {}
+            }
+            if (!goals.contains("fitness")) {
+                goals.add("fitness");
+                try {
+                    session.setTable_goals(objectMapper.writeValueAsString(goals));
+                } catch (Exception ignored) {}
+            }
+            session.setStrategy("high_protein");
+        }
+
+        // 6. 换一套：排除上一版方案中的非保底菜品以生成新组合
+        if ((text.contains("换一套") || text.contains("换一批") || text.contains("换别的")) && oldPlan != null && oldPlan.getLine_items_json() != null) {
+            try {
+                List<MealLineItemDTO> prevItems = objectMapper.readValue(oldPlan.getLine_items_json(), new TypeReference<List<MealLineItemDTO>>() {});
+                if (prevItems != null && prevItems.size() > 1) {
+                    // 排除后半部分推荐菜，保留基础组合可行性同时给出明显不同的菜品
+                    for (int idx = prevItems.size() / 2; idx < prevItems.size(); idx++) {
+                        if (prevItems.get(idx).getDish_id() != null) {
+                            excludedDishIds.add(prevItems.get(idx).getDish_id());
+                        }
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void appendJsonListField(DiningSessionMember member, boolean isDislike, String value) {
+        String existingJson = isDislike ? member.getDisliked_ingredients() : member.getVerified_allergens();
+        List<String> list = new ArrayList<>();
+        if (existingJson != null && !existingJson.trim().isEmpty()) {
+            try {
+                list = objectMapper.readValue(existingJson, new TypeReference<List<String>>() {});
+            } catch (Exception ignored) {}
+        }
+        if (!list.contains(value)) {
+            list.add(value);
+            try {
+                String json = objectMapper.writeValueAsString(list);
+                if (isDislike) member.setDisliked_ingredients(json);
+                else member.setVerified_allergens(json);
+            } catch (Exception ignored) {}
+        }
     }
 }

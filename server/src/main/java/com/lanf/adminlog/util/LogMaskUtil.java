@@ -27,7 +27,7 @@ public final class LogMaskUtil {
 
     /** JSON 中不得进入审计快照的凭据字段，支持转义后的字符串值。 */
     private static final Pattern JSON_SECRET = Pattern.compile(
-            "(?i)(\\\"(?:password|newPassword|new_password|token|secret)\\\"\\s*:\\s*\\\")((?:\\\\.|[^\\\"\\\\])*)(\\\")");
+            "(?i)(\\\"(?:password|newPassword|new_password|accountPassword|account_password|accountPasswordCipher|account_password_cipher|appSecret|app_secret|token|secret)\\\"\\s*:\\s*\\\")((?:\\\\.|[^\\\"\\\\])*)(\\\")");
 
     /** 对文本中的手机号/身份证号打码；null 原样返回 */
     public static String mask(String text) {

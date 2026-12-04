@@ -182,7 +182,7 @@ class AdminAppVersionManagementTest {
     void uploadPackage_whenValidFile_computesSha256AndReturnsMetadata() {
         request.setAttribute(SysInterceptor.ATTR_ADMIN_ID, 1);
         when(permissionService.getPermissionCodesByAdminId(1)).thenReturn(Collections.singleton("admin:super"));
-        ReflectionTestUtils.setField(controller, "publicBaseUrl", "https://laofei.com.cn");
+        ReflectionTestUtils.setField(controller, "publicBaseUrl", "https://opendine.example.com");
         ReflectionTestUtils.setField(controller, "appPackagesFilePath", "target/test-packages/");
 
         byte[] payload = "Hello-Package-Installer-Binary-Test".getBytes(StandardCharsets.UTF_8);
@@ -201,8 +201,14 @@ class AdminAppVersionManagementTest {
 
         String downloadUrl = (String) data.get("downloadUrl");
         assertNotNull(downloadUrl);
-        assertTrue(downloadUrl.startsWith("https://laofei.com.cn/admin/app/packages/windows/"));
+        // 默认返回相对路径，不暴露服务器域名
+        assertTrue(downloadUrl.startsWith("/admin/app/packages/windows/"));
         assertTrue(downloadUrl.endsWith(".exe"));
+
+        String absoluteDownloadUrl = (String) data.get("absoluteDownloadUrl");
+        assertNotNull(absoluteDownloadUrl);
+        assertTrue(absoluteDownloadUrl.startsWith("https://opendine.example.com/admin/app/packages/windows/"));
+        assertTrue(absoluteDownloadUrl.endsWith(".exe"));
 
         String sha256 = (String) data.get("sha256");
         assertNotNull(sha256);
@@ -215,7 +221,7 @@ class AdminAppVersionManagementTest {
         when(permissionService.getPermissionCodesByAdminId(2)).thenReturn(Collections.emptySet());
 
         Map<String, Object> body = new HashMap<>();
-        body.put("downloadUrl", "https://laofei.com.cn/test.exe");
+        body.put("downloadUrl", "https://opendine.example.com/test.exe");
         R res = controller.verifyUrl(body);
         assertEquals(403, res.get("code"));
     }
@@ -227,5 +233,28 @@ class AdminAppVersionManagementTest {
 
         R res = controller.verifyUrl(Collections.emptyMap());
         assertEquals(400, res.get("code"));
+    }
+
+    @Test
+    void verifyUrl_withRelativePath_andLocalFile_verifiesSuccessfully() throws Exception {
+        request.setAttribute(SysInterceptor.ATTR_ADMIN_ID, 1);
+        when(permissionService.getPermissionCodesByAdminId(1)).thenReturn(Collections.singleton("admin:super"));
+        ReflectionTestUtils.setField(controller, "appPackagesFilePath", "target/test-packages/");
+
+        java.io.File testDir = new java.io.File("target/test-packages/windows");
+        testDir.mkdirs();
+        java.io.File pkgFile = new java.io.File(testDir, "test-verify.exe");
+        java.nio.file.Files.write(pkgFile.toPath(), "test-binary-data".getBytes(StandardCharsets.UTF_8));
+
+        Map<String, Object> body = new HashMap<>();
+        body.put("downloadUrl", "/admin/app/packages/windows/test-verify.exe");
+        R res = controller.verifyUrl(body);
+        assertEquals(0, res.get("code"));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> data = (Map<String, Object>) res.get("data");
+        assertEquals(200, data.get("statusCode"));
+        assertEquals("application/octet-stream", data.get("contentType"));
+        assertEquals(true, data.get("hashMatched"));
+        assertEquals(true, data.get("isLocalFileVerified"));
     }
 }

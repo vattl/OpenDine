@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:admin_panel_flutter/src/features/reports/data/business_report_query.dart';
+import 'package:pos_app/src/features/reports/data/business_report_query.dart';
 
 void main() {
   test('日报只传营业日，不在客户端计算时间窗口', () {

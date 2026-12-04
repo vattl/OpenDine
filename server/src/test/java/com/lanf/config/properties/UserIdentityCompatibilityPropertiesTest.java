@@ -11,11 +11,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class UserIdentityCompatibilityPropertiesTest {
 
     @Test
-    void defaultConfigurationIsEffectiveUntilYearEnd2026() {
+    void defaultConfigurationIsDisabled() {
         UserIdentityCompatibilityProperties props = new UserIdentityCompatibilityProperties();
-        assertTrue(props.isCompatibilityEnabled());
+        assertFalse(props.isCompatibilityEnabled());
         assertTrue(props.getCompatibilityDeadline().startsWith("2026-12-31"));
-        assertTrue(props.isEffective());
+        assertFalse(props.isEffective());
     }
 
     @Test
@@ -33,10 +33,11 @@ class UserIdentityCompatibilityPropertiesTest {
     }
 
     @Test
-    void futureDeadlineIsEffective() {
+    void futureDeadlineCannotRestoreCompatibility() {
         UserIdentityCompatibilityProperties props = new UserIdentityCompatibilityProperties();
+        props.setCompatibilityEnabled(true);
         String future = ZonedDateTime.now().plusDays(10).format(DateTimeFormatter.ISO_OFFSET_DATE_TIME);
         props.setCompatibilityDeadline(future);
-        assertTrue(props.isEffective());
+        assertFalse(props.isEffective());
     }
 }

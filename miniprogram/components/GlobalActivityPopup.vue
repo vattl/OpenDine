@@ -1,13 +1,19 @@
 <template>
   <view class="unified-notify-root">
-    <!-- 1. P0 / P1 置顶强提醒卡片（出餐取餐 / 排队叫号 / 退款结果） -->
+    <!-- 1. P0 / P1 置顶强提醒卡片（安全区避让胶囊 + 3s 自动关闭 + 支持上划/横划手动划走） -->
     <view
       v-if="topBanner"
       class="unified-top-banner"
       :class="{
         'unified-top-banner--queue': topBanner.mode === 'queue',
         'unified-top-banner--refund': topBanner.mode === 'refund',
+        'unified-top-banner--dragging': topBannerDragging,
       }"
+      :style="topBannerStyle"
+      @touchstart="onTopBannerTouchStart"
+      @touchmove.stop="onTopBannerTouchMove"
+      @touchend="onTopBannerTouchEnd"
+      @touchcancel="onTopBannerTouchEnd"
     >
       <view class="unified-top-badge">{{ topBanner.badge }}</view>
       <view class="unified-top-info" @click="handleTopBannerAction(true)">
@@ -20,7 +26,7 @@
     </view>
 
     <!-- 2. 结账确认页防打扰胶囊横幅（新优惠券到账降级展示，绝不打断支付） -->
-    <view v-if="suppressCapsule" class="unified-suppress-capsule">
+    <view v-if="suppressCapsule" class="unified-suppress-capsule" :style="{ top: topBannerTopPx + 'px' }">
       <text class="unified-capsule-text">{{ suppressCapsule.text }}</text>
       <view class="unified-capsule-btn" @click.stop="handleSuppressCapsuleClick">
         重选优惠
@@ -86,7 +92,7 @@
                   :src="imageUrl(item)"
                   mode="widthFix"
                   :lazy-load="index > 0"
-                  @click="goToActivityPage(item.image_url)"
+                  @click="goToActivityPage(item)"
                 ></image>
                 <view class="page-indicator">
                   <view
@@ -118,6 +124,7 @@
 
 <script>
 import { staticUrl } from "../utils/staticAssetUrl.js";
+import { navigateActivityTarget } from "../utils/activityLinkNavigator.js";
 import {
   appendActivityShowRecords,
   buildPopupImageUrl,
@@ -161,17 +168,43 @@ export default {
       suppressCapsule: null,
       couponModal: null,
       expiringSnackbar: null,
+      topBannerTopPx: 14,
+      topBannerDragX: 0,
+      topBannerDragY: 0,
+      topBannerDragging: false,
+      _topBannerTouchStartX: 0,
+      _topBannerTouchStartY: 0,
+      _topBannerAutoTimer: null,
       _unsubUiState: null,
       _unsubActivityInvalidate: null,
     };
   },
+  computed: {
+    topBannerStyle() {
+      const dx = this.topBannerDragX || 0;
+      const dy = this.topBannerDragY || 0;
+      const dist = Math.max(Math.abs(dx) / 140, dy < 0 ? Math.abs(dy) / 80 : 0);
+      const opacity = Math.max(0.25, 1 - dist * 0.75);
+      return `top:${this.topBannerTopPx}px;transform:translate3d(${dx}px,${dy}px,0);opacity:${opacity};`;
+    },
+  },
   mounted() {
+    this.updateTopBannerSafeTop();
     this._unsubUiState = subscribeUnifiedUiState((snap) => {
       if (!snap) return;
+      const prevBanner = this.topBanner;
       this.topBanner = snap.topBanner;
       this.suppressCapsule = snap.suppressCapsule;
       this.couponModal = snap.couponModal;
       this.expiringSnackbar = snap.expiringSnackbar;
+      if (snap.topBanner && snap.topBanner !== prevBanner) {
+        this.updateTopBannerSafeTop();
+        this.resetTopBannerDrag();
+        this.scheduleTopBannerAutoDismiss(snap.topBanner);
+      } else if (!snap.topBanner) {
+        this.clearTopBannerAutoTimer();
+        this.resetTopBannerDrag();
+      }
     });
     this._unsubActivityInvalidate = subscribeActivityPopupInvalidate(() => {
       invalidateActivityPopupCache(app);
@@ -183,6 +216,7 @@ export default {
   },
   beforeDestroy() {
     this.stopBannerTimer();
+    this.clearTopBannerAutoTimer();
     this._tryShowRoute = "";
     if (typeof this._unsubUiState === "function") {
       this._unsubUiState();
@@ -218,7 +252,94 @@ export default {
       dismissSuppressCapsule(true);
     },
     handleTopBannerAction(navigateAction) {
+      this.clearTopBannerAutoTimer();
+      this.resetTopBannerDrag();
       dismissTopBanner(navigateAction);
+    },
+    updateTopBannerSafeTop() {
+      const route = String(getTopPageRoute() || "").replace(/^\//, "");
+      const customNavRoutes = [
+        "pages/index/index",
+        "pages/home-page/page",
+        "pages/my/my",
+      ];
+      if (!customNavRoutes.includes(route)) {
+        this.topBannerTopPx = 14;
+        return;
+      }
+      let safeTop = 96;
+      try {
+        if (typeof wx !== "undefined" && typeof wx.getMenuButtonBoundingClientRect === "function") {
+          const rect = wx.getMenuButtonBoundingClientRect();
+          if (rect && rect.bottom > 0) {
+            safeTop = Math.round(rect.bottom + 12);
+          }
+        } else if (typeof wx !== "undefined" && typeof wx.getWindowInfo === "function") {
+          const win = wx.getWindowInfo();
+          if (win && win.statusBarHeight > 0) {
+            safeTop = Math.round(win.statusBarHeight + 56);
+          }
+        }
+      } catch (e) {
+        safeTop = 96;
+      }
+      this.topBannerTopPx = safeTop;
+    },
+    clearTopBannerAutoTimer() {
+      if (this._topBannerAutoTimer) {
+        clearTimeout(this._topBannerAutoTimer);
+        this._topBannerAutoTimer = null;
+      }
+    },
+    scheduleTopBannerAutoDismiss(banner) {
+      this.clearTopBannerAutoTimer();
+      const ms = banner && Number(banner.durationMs) > 0 ? Number(banner.durationMs) : 3000;
+      this._topBannerAutoTimer = setTimeout(() => {
+        this._topBannerAutoTimer = null;
+        if (this.topBanner) {
+          this.resetTopBannerDrag();
+          dismissTopBanner(false);
+        }
+      }, ms);
+    },
+    resetTopBannerDrag() {
+      this.topBannerDragX = 0;
+      this.topBannerDragY = 0;
+      this.topBannerDragging = false;
+    },
+    onTopBannerTouchStart(e) {
+      if (!e || !e.touches || !e.touches.length) return;
+      this.clearTopBannerAutoTimer();
+      this._topBannerTouchStartX = e.touches[0].clientX;
+      this._topBannerTouchStartY = e.touches[0].clientY;
+      this.topBannerDragging = true;
+    },
+    onTopBannerTouchMove(e) {
+      if (!this.topBannerDragging || !e || !e.touches || !e.touches.length) return;
+      const dx = e.touches[0].clientX - this._topBannerTouchStartX;
+      const dy = e.touches[0].clientY - this._topBannerTouchStartY;
+      if (Math.abs(dy) >= Math.abs(dx)) {
+        // 向上划走跟手移动，向下仅轻微阻尼
+        this.topBannerDragX = 0;
+        this.topBannerDragY = dy < 0 ? dy : Math.min(18, dy * 0.25);
+      } else {
+        this.topBannerDragX = dx;
+        this.topBannerDragY = 0;
+      }
+    },
+    onTopBannerTouchEnd() {
+      if (!this.topBannerDragging) return;
+      const shouldDismiss = this.topBannerDragY < -32 || Math.abs(this.topBannerDragX) > 64;
+      this.topBannerDragging = false;
+      if (shouldDismiss) {
+        this.resetTopBannerDrag();
+        dismissTopBanner(false);
+      } else {
+        this.resetTopBannerDrag();
+        if (this.topBanner) {
+          this.scheduleTopBannerAutoDismiss(this.topBanner);
+        }
+      }
     },
     handleExpiringSnackbarClick() {
       dismissExpiringSnackbar(true);
@@ -377,13 +498,15 @@ export default {
         this.bannerTimer = null;
       }
     },
-    goToActivityPage(url) {
-      if (!url) return;
-      this.close();
-      wx.navigateTo({
-        url,
-        fail: () => {
-          wx.showToast({ title: "页面不存在", icon: "none" });
+    goToActivityPage(itemOrUrl) {
+      navigateActivityTarget(itemOrUrl, {
+        onBeforeNavigate: () => {
+          this.close();
+        },
+        onNavigateSuccess: () => {
+          if (this.visible) {
+            this.close();
+          }
         },
       });
     },
@@ -392,7 +515,7 @@ export default {
 </script>
 
 <style scoped>
-/* 1. P0/P1 顶部强提醒卡片 */
+/* 1. P0/P1 顶部强提醒卡片（安全区避让 + 划走手势动画） */
 .unified-top-banner {
   position: fixed;
   top: 24rpx;
@@ -407,6 +530,10 @@ export default {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  transition: transform 0.2s ease, opacity 0.2s ease;
+}
+.unified-top-banner--dragging {
+  transition: none;
 }
 .unified-top-banner--queue {
   background: linear-gradient(135deg, #ea580c, #dc2626);

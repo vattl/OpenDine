@@ -18,10 +18,10 @@ public class Admin {
 
     private String userName; // 用户名
 
-    /** 员工工号，用于工号登录 */
+    /** 员工工号或 SaaS 登录手机号，用于登录 */
     @TableField("work_no")
     @com.fasterxml.jackson.annotation.JsonProperty("workNo")
-    @com.fasterxml.jackson.annotation.JsonAlias({"work_no", "workNo", "jobNumber", "job_number"})
+    @com.fasterxml.jackson.annotation.JsonAlias({"work_no", "workNo", "jobNumber", "job_number", "phone", "mobile"})
     private String workNo;
 
     /** 员工姓名，系统内所有操作人展示优先采用此姓名 */

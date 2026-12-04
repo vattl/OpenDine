@@ -1,0 +1,51 @@
+{
+  "skillId": "inventory-demand-planning",
+  "name": "Inventory Demand Planning（智能备货与需求预测）",
+  "version": "1.0.0",
+  "source": "clawhub:nocodemf/inventory-demand-planning@1.0.0",
+  "license": "Apache-2.0",
+  "summary": "餐饮与零售需求预测、安全库存计算、补货点与采购量测算、促销/天气增量估算及预测误差复盘方法论（仅在备货/补货/安全库存/需求预测需求时按需调用）",
+  "triggers": [
+    "备货",
+    "备料",
+    "补货",
+    "进货量",
+    "采购量",
+    "采购预算",
+    "安全库存",
+    "需求预测",
+    "销量预测",
+    "卖多少",
+    "买多少",
+    "准备多少",
+    "缺货风险",
+    "断货",
+    "损耗率",
+    "周转天数",
+    "明日备货",
+    "明天备货",
+    "今日备货",
+    "周末备货",
+    "节假日备货",
+    "大促备货",
+    "forecast",
+    "replenishment",
+    "safety stock",
+    "demand planning",
+    "reorder point",
+    "abc/xyz"
+  ],
+  "relatedCapabilities": [
+    "prep.forecast.read",
+    "inventory.stock.read",
+    "weather.forecast.read",
+    "purchase.create"
+  ],
+  "sections": {
+    "core": "SKILL.md",
+    "frameworks": "references/decision-frameworks.md",
+    "edge-cases": "references/edge-cases.md"
+  },
+  "maxInlineChars": 6000,
+  "adaptationNotes": "OpenDine 单门店餐饮适配：优先结合 prep.forecast.read（菜品预计销量与BOM耗材缺口）、inventory.stock.read（现有原料库存与进货单价）、weather.forecast.read（天气客流影响）做日级/周级生鲜备货测算；生鲜短保质期原料（肉类/海鲜/叶菜）优先按 1~2 天周转与可控损耗率设置安全库存，耐储干货调料按交期+安全库存设置补货点；所有采购/改库存操作须经人工确认后方可执行。"
+}

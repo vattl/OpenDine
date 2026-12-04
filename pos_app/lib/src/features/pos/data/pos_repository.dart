@@ -1,4 +1,5 @@
 import '../../cashier_settings/domain/receipt_preview_models.dart';
+import '../../cashier_bills/domain/bill_void_models.dart';
 import '../../tables/domain/dining_table.dart';
 import '../domain/hang_order_models.dart';
 import '../domain/pos_models.dart';
@@ -80,6 +81,10 @@ class CashierWechatMicropayException implements Exception {
 
   @override
   String toString() => message;
+}
+
+abstract interface class DiningInvitationRepository {
+  Future<String> issueDiningInvitation(String orderNo);
 }
 
 abstract class PosRepository {
@@ -203,6 +208,37 @@ abstract class PosRepository {
     bool force = false,
     String? approvalToken,
   });
+
+  /// 主动查询并核验微信支付订单状态（POST /cashier/order/sync-wechat）
+  Future<Map<String, dynamic>> syncWechatPayment(String orderNo) async {
+    return const {'code': 0, 'msg': '微信对账成功'};
+  }
+
+  /// 全单退单预检（GET /cashier/orders/{orderNo}/void/preview，WI-156）
+  Future<BillVoidPreviewResult> previewVoidOrder({
+    required String orderNo,
+  }) async {
+    return BillVoidPreviewResult(
+      orderNo: orderNo,
+      directVoidWithoutRefund: true,
+    );
+  }
+
+  /// 提交全单退单（POST /cashier/orders/{orderNo}/void，WI-156）
+  Future<BillVoidSubmitResult> submitVoidOrder({
+    required String orderNo,
+    required String reason,
+    String? stockAction,
+    bool offlineRefundConfirmed = false,
+    String? approvalToken,
+  }) async {
+    return BillVoidSubmitResult(
+      voidNo: 'VOID-TEST',
+      orderNo: orderNo,
+      status: 'COMPLETED',
+      message: '全单退单成功',
+    );
+  }
 }
 
 abstract interface class PosCashCheckoutRepository {
@@ -444,4 +480,5 @@ abstract interface class PosReceivableRepository {
     String? note,
     int? drawerSessionId,
   });
+
 }

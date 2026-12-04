@@ -262,6 +262,8 @@ public class AnalyticsServiceImpl implements IAnalyticsService {
 
         QueryWrapper<MemberRecharge> q = new QueryWrapper<MemberRecharge>()
                 .eq("status", "success")
+                .and(w -> w.isNull("biz_type").or().eq("biz_type", MemberRecharge.BIZ_TYPE_RECHARGE))
+                .gt("recharge_amount", BigDecimal.ZERO)
                 .ge("pay_time", parseLooseDateTime(startTime))
                 .lt("pay_time", parseLooseDateTime(endTime));
         if (shopId != null) {

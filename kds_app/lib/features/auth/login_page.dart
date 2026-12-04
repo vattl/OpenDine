@@ -381,7 +381,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const Text('老肥餐饮系统',
+                const Text('后厨智能KDS出餐系统',
                     style: KdsTypography.brandTitle,
                     textAlign: TextAlign.center),
                 const SizedBox(height: 8),

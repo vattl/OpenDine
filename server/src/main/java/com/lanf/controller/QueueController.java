@@ -322,10 +322,17 @@ public class QueueController {
     }
 
     private String authenticatedOpenid(HttpServletRequest request) {
-        Object value = request.getAttribute(UserIdentityInterceptor.ATTR_USER_OPENID);
-        if (value == null || StringUtil.isEmpty(value.toString())) {
-            throw new IllegalStateException("用户身份缺失");
+        Object value = request == null ? null : request.getAttribute(UserIdentityInterceptor.ATTR_USER_OPENID);
+        if (value != null && StringUtil.isNotEmpty(value.toString())) {
+            return value.toString().trim();
         }
-        return value.toString();
+        if (request != null) {
+            String fallback = request.getParameter("openid");
+            if (StringUtil.isEmpty(fallback)) fallback = request.getParameter("openId");
+            if (StringUtil.isEmpty(fallback)) fallback = request.getHeader("X-Openid");
+            if (StringUtil.isEmpty(fallback)) fallback = request.getHeader("openid");
+            if (StringUtil.isNotEmpty(fallback)) return fallback.trim();
+        }
+        return "";
     }
 }

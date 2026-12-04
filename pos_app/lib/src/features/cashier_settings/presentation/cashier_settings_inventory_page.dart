@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 
@@ -695,6 +696,14 @@ class _CreatePurchaseDialog extends StatefulWidget {
 }
 
 class _CreatePurchaseDialogState extends State<_CreatePurchaseDialog> {
+  // One logical purchase per open dialog, including retries after a lost response.
+  late final String _commandKey = _newCommandKey();
+
+  String _newCommandKey() {
+    final random = Random.secure();
+    return base64Url.encode(List.generate(18, (_) => random.nextInt(256)));
+  }
+
   final _formKey = GlobalKey<FormState>();
   var _supplierId = 0;
   var _warehouseId = 0;
@@ -745,6 +754,7 @@ class _CreatePurchaseDialogState extends State<_CreatePurchaseDialog> {
     setState(() => _submitting = true);
     try {
       await widget.repository.createPurchase(
+        commandKey: _commandKey,
         supplierId: _supplierId,
         warehouseId: _warehouseId,
         items: items,

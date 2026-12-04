@@ -1,0 +1,44 @@
+{
+  "actionId": "product.price.update",
+  "version": 1,
+  "description": "生成单个门店商品价格变更提案",
+  "risk": "MEDIUM",
+  "permission": "dish:manage",
+  "entitlement": "ai.chat.use",
+  "roles": [
+    "OWNER",
+    "MANAGER"
+  ],
+  "preconditions": [
+    "POS_MAPPED_STORE",
+    "USER_CONFIRMATION",
+    "RECHECK_CURRENT_PRICE"
+  ],
+  "executorKey": "merchantActionDomains",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "dishId": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "expectedPriceFen": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647
+      },
+      "priceFen": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647
+      }
+    },
+    "required": [
+      "dishId",
+      "expectedPriceFen",
+      "priceFen"
+    ]
+  }
+}

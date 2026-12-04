@@ -5,12 +5,13 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/features/kds_local/sync/cashier_kds_proxy.dart';
+import '../../../core/admin_api_client.dart';
+import '../sync/cashier_kds_proxy.dart';
 import '../data/cashier_kds_database.dart';
 import '../domain/cashier_kds_command_service.dart';
 import '../domain/cashier_kds_interaction_log.dart';
 import '../domain/cashier_kds_models.dart';
+import '../runtime/cashier_offline_failover_manager.dart';
 import 'cashier_kds_transport_proof.dart';
 
 typedef CashierKdsUpstreamWebSocketConnector =
@@ -173,10 +174,26 @@ class CashierKdsLanServer {
           );
     _server = server;
     _requiresTransportProof = securityContext != null;
+    CashierOfflineFailoverManager.instance.onOfflineOrderEnqueued =
+        _handleOfflineOrderEnqueued;
+    CashierOfflineFailoverManager.instance.onOfflineOrdersSynced =
+        _handleOfflineOrdersSynced;
     unawaited(server.forEach(_handleRequest));
   }
 
   Future<void> close() async {
+    if (identical(
+      CashierOfflineFailoverManager.instance.onOfflineOrderEnqueued,
+      _handleOfflineOrderEnqueued,
+    )) {
+      CashierOfflineFailoverManager.instance.onOfflineOrderEnqueued = null;
+    }
+    if (identical(
+      CashierOfflineFailoverManager.instance.onOfflineOrdersSynced,
+      _handleOfflineOrdersSynced,
+    )) {
+      CashierOfflineFailoverManager.instance.onOfflineOrdersSynced = null;
+    }
     final sessions = _sockets.values.toList(growable: false);
     for (final session in sessions) {
       await _closeSocket(session);
@@ -184,6 +201,50 @@ class CashierKdsLanServer {
     await _server?.close(force: true);
     _server = null;
     _requiresTransportProof = false;
+  }
+
+  void _handleOfflineOrderEnqueued(
+    int shopId,
+    Map<String, dynamic> offlineOrder,
+  ) {
+    final patches = CashierOfflineFailoverManager.toKdsV2Lines(offlineOrder);
+    if (patches.isEmpty) return;
+    final orderUuid = '${offlineOrder['client_order_uuid'] ?? ''}';
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    _broadcastDegraded(shopId, {
+      'protocol_version': 2,
+      'event_seq': 0,
+      'event_id': 'offline:$orderUuid',
+      'type': 'order_created',
+      'degraded_mode': true,
+      'shop_id': shopId,
+      'occurred_at_ms': nowMs,
+      'patches': patches,
+      'order_details': const <Map<String, Object?>>[],
+      'queue_counts': const <String, int>{},
+      'config_version': _configVersion(shopId),
+    });
+  }
+
+  void _handleOfflineOrdersSynced(
+    int shopId,
+    Map<String, dynamic> syncSummary,
+  ) {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    _broadcastDegraded(shopId, {
+      'protocol_version': 2,
+      'event_seq': 0,
+      'event_id': 'offline-sync:$shopId:$nowMs',
+      'type': 'offline_sync_completed',
+      'degraded_mode': false,
+      'shop_id': shopId,
+      'occurred_at_ms': nowMs,
+      'patches': const <Map<String, Object?>>[],
+      'order_details': const <Map<String, Object?>>[],
+      'queue_counts': const <String, int>{},
+      'sync_summary': syncSummary,
+      'config_version': _configVersion(shopId),
+    });
   }
 
   Future<void> revokeDevice(String deviceCode) async {
@@ -630,10 +691,13 @@ class CashierKdsLanServer {
       return path == '/kds/device/me' ||
           path == '/kds/v2/bootstrap' ||
           path == '/kds/v2/changes' ||
-          path == '/kds/v2/business-day/orders';
+          path == '/kds/v2/business-day/orders' ||
+          path == '/kds/v2/offline/mappings';
     }
     return method == 'POST' &&
-        (path == '/kds/device/heartbeat' || path == '/kds/v2/config');
+        (path == '/kds/device/heartbeat' ||
+            path == '/kds/v2/config' ||
+            path == '/kds/v2/commands/replay-offline');
   }
 
   Future<void> _proxyCloudHttp(HttpRequest request) async {
@@ -686,6 +750,58 @@ class CashierKdsLanServer {
         ),
       );
     } catch (error) {
+      if (request.uri.path == '/kds/v2/bootstrap' && cachedSession != null) {
+        final degradedLines = CashierOfflineFailoverManager.instance
+            .degradedKdsLinesForShop(cachedSession.shopId);
+        final stale = (enableStaleFallback && cacheIdentity != null)
+            ? _readStaleCache(cacheIdentity.cacheKey)
+            : null;
+        if (stale != null) {
+          final merged = degradedLines.isEmpty
+              ? stale
+              : _mergeDegradedLinesIntoProxyBootstrap(stale, degradedLines);
+          _recordProxyForward(
+            shopId: cachedSession.shopId,
+            deviceCode: deviceCode,
+            requestId: requestId,
+            commandId: commandId,
+            method: request.method,
+            path: request.uri.path,
+            status: KdsInteractionStatus.succeeded,
+            httpStatus: merged.statusCode,
+            durationMs: stopwatch.elapsedMilliseconds,
+            servedVia: degradedLines.isEmpty ? 'lan-cache' : 'lan-degraded',
+          );
+          await _writeProxyResponse(
+            request.response,
+            merged,
+            requestId: requestId,
+          );
+          return;
+        }
+        final degradedPayload = {
+          ..._bootstrapData(cachedSession),
+          'degraded_mode': true,
+        };
+        _recordProxyForward(
+          shopId: cachedSession.shopId,
+          deviceCode: deviceCode,
+          requestId: requestId,
+          commandId: commandId,
+          method: request.method,
+          path: request.uri.path,
+          status: KdsInteractionStatus.succeeded,
+          httpStatus: HttpStatus.ok,
+          durationMs: stopwatch.elapsedMilliseconds,
+          servedVia: 'lan-degraded',
+        );
+        _writeJson(request.response, {
+          'code': 0,
+          'msg': 'ok',
+          'data': degradedPayload,
+        });
+        return;
+      }
       if (enableStaleFallback) {
         final stale = cacheIdentity == null
             ? null
@@ -721,22 +837,76 @@ class CashierKdsLanServer {
       );
       throw const _ServiceUnavailable('云端代理服务暂不可用，请稍后重试');
     }
-    if (enableStaleFallback && cacheIdentity != null && _isTransientUpstreamFailure(upstream)) {
-      final stale = _readStaleCache(cacheIdentity.cacheKey);
-      if (stale != null) {
+    if (_isTransientUpstreamFailure(upstream)) {
+      if (request.uri.path == '/kds/v2/bootstrap' && cachedSession != null) {
+        final degradedLines = CashierOfflineFailoverManager.instance
+            .degradedKdsLinesForShop(cachedSession.shopId);
+        final stale = (enableStaleFallback && cacheIdentity != null)
+            ? _readStaleCache(cacheIdentity.cacheKey)
+            : null;
+        if (stale != null) {
+          final merged = degradedLines.isEmpty
+              ? stale
+              : _mergeDegradedLinesIntoProxyBootstrap(stale, degradedLines);
+          _recordProxyForward(
+            shopId: cachedSession.shopId,
+            deviceCode: deviceCode,
+            requestId: requestId,
+            commandId: commandId,
+            method: request.method,
+            path: request.uri.path,
+            status: KdsInteractionStatus.succeeded,
+            httpStatus: merged.statusCode,
+            durationMs: stopwatch.elapsedMilliseconds,
+            servedVia: degradedLines.isEmpty ? 'lan-cache' : 'lan-degraded',
+          );
+          await _writeProxyResponse(
+            request.response,
+            merged,
+            requestId: requestId,
+          );
+          return;
+        }
+        final degradedPayload = {
+          ..._bootstrapData(cachedSession),
+          'degraded_mode': true,
+        };
         _recordProxyForward(
-          shopId: cachedSession?.shopId ?? _activeShopId ?? 0,
-          deviceCode: cachedSession?.deviceCode ?? '',
+          shopId: cachedSession.shopId,
+          deviceCode: deviceCode,
           requestId: requestId,
+          commandId: commandId,
           method: request.method,
           path: request.uri.path,
           status: KdsInteractionStatus.succeeded,
-          httpStatus: stale.statusCode,
+          httpStatus: HttpStatus.ok,
           durationMs: stopwatch.elapsedMilliseconds,
-          servedVia: 'lan-cache',
+          servedVia: 'lan-degraded',
         );
-        await _writeProxyResponse(request.response, stale);
+        _writeJson(request.response, {
+          'code': 0,
+          'msg': 'ok',
+          'data': degradedPayload,
+        });
         return;
+      }
+      if (enableStaleFallback && cacheIdentity != null) {
+        final stale = _readStaleCache(cacheIdentity.cacheKey);
+        if (stale != null) {
+          _recordProxyForward(
+            shopId: cachedSession?.shopId ?? _activeShopId ?? 0,
+            deviceCode: cachedSession?.deviceCode ?? '',
+            requestId: requestId,
+            method: request.method,
+            path: request.uri.path,
+            status: KdsInteractionStatus.succeeded,
+            httpStatus: stale.statusCode,
+            durationMs: stopwatch.elapsedMilliseconds,
+            servedVia: 'lan-cache',
+          );
+          await _writeProxyResponse(request.response, stale);
+          return;
+        }
       }
     }
     if (request.uri.path == '/kds/device/me' &&
@@ -1730,6 +1900,14 @@ class CashierKdsLanServer {
                 )
                 .toList(growable: false);
     }
+    final degradedLines = CashierOfflineFailoverManager.instance
+        .degradedKdsLinesForShop(session.shopId);
+    if (degradedLines.isNotEmpty && visibleQueues.contains('pending_cook')) {
+      queues['pending_cook'] = [
+        ...?queues['pending_cook'],
+        ...degradedLines,
+      ];
+    }
     final rawCounts = _database.readQueueCounts(
       session.shopId,
       startMs: _businessDayStartMs(session.shopId),
@@ -1737,7 +1915,10 @@ class CashierKdsLanServer {
     );
     final queueCounts = <String, int>{
       for (final queue in _queues)
-        queue: visibleQueues.contains(queue) ? (rawCounts[queue] ?? 0) : 0,
+        queue: visibleQueues.contains(queue)
+            ? (rawCounts[queue] ?? 0) +
+                (queue == 'pending_cook' ? degradedLines.length : 0)
+            : 0,
     };
     final snapshot = _database.readConfigSnapshot(
       shopId: session.shopId,
@@ -2137,7 +2318,8 @@ class CashierKdsLanServer {
           errorSummary: '$error',
           stage: KdsInteractionStage.proxyWebSocketForward,
         );
-        throw const _ServiceUnavailable('云端实时代理暂不可用，请稍后重试');
+        // KDS-CA-2.0: 云端不可达时，本机已缓存该 KDS 设备认证信息，
+        // 直接降级为纯局域网 WS 通道（upstream=null），以便接收离线容灾推单与恢复广播。
       }
     }
     final WebSocket socket;
@@ -2438,6 +2620,58 @@ class CashierKdsLanServer {
 
   int _broadcast(int shopId, Map<String, Object?> event) {
     if (cloudAuthorityMode) return 0;
+    return _broadcastToShopSockets(shopId, event);
+  }
+
+  /// KDS-CA-2.0: 云端故障降级期间向本门店已连接 KDS 广播离线容灾单与恢复通知。
+  int _broadcastDegraded(int shopId, Map<String, Object?> event) {
+    return _broadcastToShopSockets(shopId, event);
+  }
+
+  CashierKdsProxyResponse _mergeDegradedLinesIntoProxyBootstrap(
+    CashierKdsProxyResponse cached,
+    List<Map<String, Object?>> degradedLines,
+  ) {
+    try {
+      final decoded = jsonDecode(cached.body);
+      if (decoded is! Map) return cached;
+      final root = Map<String, Object?>.from(decoded);
+      final rawData = root['data'];
+      if (rawData is! Map) return cached;
+      final data = Map<String, Object?>.from(rawData);
+      final rawQueues = data['queues'];
+      final queues = rawQueues is Map
+          ? Map<String, Object?>.from(rawQueues)
+          : <String, Object?>{};
+      final existingPendingCook = queues['pending_cook'] is List
+          ? List<Object?>.from(queues['pending_cook'] as List)
+          : <Object?>[];
+      queues['pending_cook'] = [...existingPendingCook, ...degradedLines];
+      data['queues'] = queues;
+      final rawCounts = data['queue_counts'];
+      if (rawCounts is Map) {
+        final counts = Map<String, Object?>.from(rawCounts);
+        final prev = _readInt(counts['pending_cook']);
+        counts['pending_cook'] = prev + degradedLines.length;
+        data['queue_counts'] = counts;
+      }
+      final existingPatches = data['patches'] is List
+          ? List<Object?>.from(data['patches'] as List)
+          : <Object?>[];
+      data['patches'] = [...existingPatches, ...degradedLines];
+      data['degraded_mode'] = true;
+      root['data'] = data;
+      return CashierKdsProxyResponse(
+        statusCode: cached.statusCode,
+        body: jsonEncode(root),
+        headers: cached.headers,
+      );
+    } catch (_) {
+      return cached;
+    }
+  }
+
+  int _broadcastToShopSockets(int shopId, Map<String, Object?> event) {
     var recipients = 0;
     final catalog = _dishScreenTags(shopId);
     for (final entry in _sockets.entries.toList(growable: false)) {
@@ -2531,9 +2765,18 @@ class CashierKdsLanServer {
     return device;
   }
 
-  String? _sessionToken(HttpRequest request) =>
-      request.headers.value('X-Kds-Device-Token') ??
-      request.uri.queryParameters['token'];
+  String? _sessionToken(HttpRequest request) {
+    final isWebSocket = WebSocketTransformer.isUpgradeRequest(request);
+    if (!isWebSocket &&
+        (request.uri.queryParameters.containsKey('token') ||
+            request.uri.queryParameters.containsKey('device_token'))) {
+      throw const _Unauthorized(
+        'HTTP URL query token is retired; pass X-Kds-Device-Token header',
+      );
+    }
+    return request.headers.value('X-Kds-Device-Token') ??
+        (isWebSocket ? request.uri.queryParameters['token'] : null);
+  }
 
   void _verifyTransportProof(
     HttpRequest request, {

@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:admin_panel_flutter/src/features/reports/domain/daily_report.dart';
+import 'package:pos_app/src/features/reports/domain/daily_report.dart';
 
 void main() {
   group('DailyReport JSON deserialization', () {

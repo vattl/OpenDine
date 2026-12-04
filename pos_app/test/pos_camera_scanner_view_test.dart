@@ -1,4 +1,4 @@
-import 'package:admin_panel_flutter/src/features/pos/presentation/pos_camera_scanner_view.dart';
+import 'package:pos_app/src/features/pos/presentation/pos_camera_scanner_view.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

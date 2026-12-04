@@ -70,7 +70,8 @@ class ApiPermissionMappingCompletenessSecurityTest {
         expected.put("/admin/marketing/first-order/redemptions", "marketing:firstorder:view");
         expected.put("/admin/inventory/batches", "inventory:view");
         expected.put("/admin/inventory/boms", "inventory:view|inventory:manage");
-        expected.put("/admin/inventory/purchases", "inventory:view|inventory:manage");
+        expected.put("/admin/inventory/purchases", "inventory:manage");
+        assertEquals("inventory:view|inventory:manage", ApiPermissionMapping.inventory().get("/admin/inventory/purchases$"));
         expected.put("/admin/inventory/transfers", "inventory:view|inventory:manage");
         expected.put("/admin/inventory/warehouses", "inventory:view|inventory:manage");
         expected.put("/admin/logs", "log:view");
@@ -99,6 +100,12 @@ class ApiPermissionMappingCompletenessSecurityTest {
         expected.put("/api/pos/tables/checkout", "cashier:operate|table:operate");
         expected.put("/cashier/order/updateDiners", "cashier:operate|order:operate");
         expected.put("/api/pos/orders/updateDiners", "cashier:operate|order:operate");
+        // 测试数据治理 (WI-093 / WI-094)
+        expected.put("/admin/test-data/preview", "order:operate|cashier:operate|admin:manage");
+        expected.put("/admin/test-data/isolate", "order:testdata:manage|order:operate|admin:manage");
+        expected.put("/admin/test-data/restore", "order:testdata:manage|order:operate|admin:manage");
+        expected.put("/admin/test-data/mark-single", "order:operate|cashier:operate");
+        expected.put("/admin/test-data/logs", "order:view|cashier:operate|admin:manage");
 
         for (Map.Entry<String, String> entry : expected.entrySet()) {
             assertEquals(entry.getValue(), ApiPermissionMapping.getRequiredPermission(entry.getKey()),

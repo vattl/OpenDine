@@ -153,7 +153,7 @@ class StoreDishSalesIsolationTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void testDailyReportNewMembersShop1Compatibility() {
+    void testDailyReportNewMembersHeadquartersShopOneUsesGlobalTimeScope() {
         Shop shop1 = new Shop();
         shop1.setId(1);
         shop1.setName("老斐烤肉总店");
@@ -176,7 +176,8 @@ class StoreDishSalesIsolationTest {
         assertNotNull(wrapper);
         String sql = wrapper.getCustomSqlSegment();
         assertNotNull(sql);
-        assertTrue(sql.contains("(shop_id = 1 OR shop_id IS NULL)"), "Shop 1 must support legacy unassigned records");
+        assertFalse(sql.contains("shop_id"), "Headquarters shop1 uses the existing global time scope");
+        assertTrue(sql.contains("phone IS NOT NULL") && sql.contains("time >=") && sql.contains("time <"));
     }
 
     @Test

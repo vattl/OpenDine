@@ -393,34 +393,106 @@ class _CashierSettingsNotificationPageState
                               ),
                               onSelected: (val) {
                                 switch (val) {
-                                  case 'ORDER_PICKUP':
-                                    paramMappingCtrl.text = '{\n  "character_string1": "{pickup_code}",\n  "phrase2": "已出餐",\n  "thing3": "餐品已全部制作完成，请前往取餐",\n  "thing4": "{table_tip}"\n}';
+                                  case 'ORDER_DELIVERY':
+                                    if (isNew || sceneCodeCtrl.text.isEmpty) sceneCodeCtrl.text = 'ORDER_DELIVERY';
+                                    if (isNew || titleCtrl.text.isEmpty) titleCtrl.text = '订单配送通知';
+                                    if (isNew || templateIdCtrl.text.isEmpty) templateIdCtrl.text = '7r6ZVWy94RfI127ilYeweU4aBFwQge8sEtymKRccaYs';
+                                    setDialogState(() => triggerPoint = 'SUBMIT_ORDER');
+                                    if (isNew || remarkCtrl.text.isEmpty) remarkCtrl.text = '外卖骑手接单与配送状态流转时通知顾客';
+                                    paramMappingCtrl.text = '{\n  "thing3": "{shop_name}",\n  "time6": "{delivery_time}",\n  "thing7": "{rider_name}",\n  "thing10": "{delivery_company}",\n  "phrase2": "已完成"\n}';
                                     break;
-                                  case 'ORDER_STATUS':
-                                    paramMappingCtrl.text = '{\n  "character_string1": "{order_no}",\n  "phrase2": "制作中",\n  "thing3": "{shop_name}",\n  "thing4": "{dish_summary}",\n  "time5": "{order_time}"\n}';
+                                  case 'TAKEOUT_ORDER':
+                                    if (isNew || sceneCodeCtrl.text.isEmpty) sceneCodeCtrl.text = 'TAKEOUT_ORDER';
+                                    if (isNew || titleCtrl.text.isEmpty) titleCtrl.text = '外卖接单成功通知';
+                                    if (isNew || templateIdCtrl.text.isEmpty) templateIdCtrl.text = 'UqhNpli8NK0gbYXP-i2s6nFtZWGncRGHFDsPZbQk3Qo';
+                                    setDialogState(() => triggerPoint = 'SUBMIT_ORDER');
+                                    if (isNew || remarkCtrl.text.isEmpty) remarkCtrl.text = '外卖订单商户接单成功时通知顾客';
+                                    paramMappingCtrl.text = '{\n  "thing1": "{shop_name}",\n  "character_string6": "{order_no}",\n  "thing7": "{user_name}",\n  "thing3": "{delivery_address}",\n  "thing5": "{order_remark}"\n}';
                                     break;
-                                  case 'ORDER_PAID':
-                                    paramMappingCtrl.text = '{\n  "character_string1": "{order_no}",\n  "amount2": "{pay_amount}元",\n  "thing3": "{shop_name}",\n  "phrase4": "支付成功",\n  "thing5": "后厨已收到您的订单并开始备餐"\n}';
+                                  case 'POINTS_CHANGE':
+                                    if (isNew || sceneCodeCtrl.text.isEmpty) sceneCodeCtrl.text = 'POINTS_CHANGE';
+                                    if (isNew || titleCtrl.text.isEmpty) titleCtrl.text = '账户积分变动提醒';
+                                    if (isNew || templateIdCtrl.text.isEmpty) templateIdCtrl.text = 'yx7sym7pvMW7oNRJvWuvvBtze7oxp3GR2wUz-M3TjE0';
+                                    setDialogState(() => triggerPoint = 'PAY_SUCCESS');
+                                    if (isNew || remarkCtrl.text.isEmpty) remarkCtrl.text = '会员消费返积分或积分核销变动时提醒顾客';
+                                    paramMappingCtrl.text = '{\n  "number8": "{current_points}",\n  "character_string2": "{change_points}",\n  "date6": "{change_date}",\n  "thing4": "{remark}"\n}';
+                                    break;
+                                  case 'LOTTERY_RESULT':
+                                    if (isNew || sceneCodeCtrl.text.isEmpty) sceneCodeCtrl.text = 'LOTTERY_RESULT';
+                                    if (isNew || titleCtrl.text.isEmpty) titleCtrl.text = '中奖结果通知';
+                                    if (isNew || templateIdCtrl.text.isEmpty) templateIdCtrl.text = 'TEFF2bekGkvFWxrWis0nBKnHplW5T485CxlvMwFPdcI';
+                                    setDialogState(() => triggerPoint = 'MANUAL_PROMPT');
+                                    if (isNew || remarkCtrl.text.isEmpty) remarkCtrl.text = '活动抽奖中奖结果通知';
+                                    paramMappingCtrl.text = '{\n  "thing1": "{activity_name}",\n  "thing6": "{prize_name}",\n  "time7": "{win_time}",\n  "thing16": "{shop_name}",\n  "thing10": "{remark}"\n}';
                                     break;
                                   case 'REFUND_RESULT':
-                                    paramMappingCtrl.text = '{\n  "character_string1": "{order_no}",\n  "amount2": "{refund_amount}元",\n  "phrase3": "退款成功",\n  "thing4": "顾客退菜或商户发起退款",\n  "thing5": "资金已原路退回您的微信账户"\n}';
+                                    if (isNew || sceneCodeCtrl.text.isEmpty) sceneCodeCtrl.text = 'REFUND_RESULT';
+                                    if (isNew || titleCtrl.text.isEmpty) titleCtrl.text = '订单退款通知';
+                                    if (isNew || templateIdCtrl.text.isEmpty) templateIdCtrl.text = 'PEEzdf8MXdRCA_KfVA1phAvVepOwozBHBzFYFd9iQ64';
+                                    setDialogState(() => triggerPoint = 'PAY_SUCCESS');
+                                    if (isNew || remarkCtrl.text.isEmpty) remarkCtrl.text = '订单退款成功资金原路退回时通知顾客';
+                                    paramMappingCtrl.text = '{\n  "amount9": "{refund_amount}元",\n  "time10": "{refund_time}",\n  "phrase11": "退款成功",\n  "thing1": "{shop_name}",\n  "character_string6": "{order_no}"\n}';
+                                    break;
+                                  case 'ORDER_PICKUP':
+                                    if (isNew || sceneCodeCtrl.text.isEmpty) sceneCodeCtrl.text = 'ORDER_PICKUP';
+                                    if (isNew || titleCtrl.text.isEmpty) titleCtrl.text = '取餐提醒';
+                                    if (isNew || templateIdCtrl.text.isEmpty) templateIdCtrl.text = 'WFf0k7CN73QIWQnsRIi3WDQlpJzRHDI4AogDrERzbQc';
+                                    setDialogState(() => triggerPoint = 'SUBMIT_ORDER');
+                                    if (isNew || remarkCtrl.text.isEmpty) remarkCtrl.text = '全单出餐完成时通知顾客前往取餐台取餐';
+                                    paramMappingCtrl.text = '{\n  "thing2": "{shop_name}",\n  "character_string4": "{pickup_code}",\n  "time21": "{complete_time}",\n  "character_string1": "{order_no}",\n  "thing11": "餐品已备齐，请速来取餐"\n}';
+                                    break;
+                                  case 'ORDER_STATUS':
+                                    if (isNew || sceneCodeCtrl.text.isEmpty) sceneCodeCtrl.text = 'ORDER_STATUS';
+                                    if (isNew || titleCtrl.text.isEmpty) titleCtrl.text = '点餐成功通知';
+                                    if (isNew || templateIdCtrl.text.isEmpty) templateIdCtrl.text = 'rdKy-4b7bl5AmmNhkgXIrBOEi0EP5dKFNHCGH6vJgF8';
+                                    setDialogState(() => triggerPoint = 'SUBMIT_ORDER');
+                                    if (isNew || remarkCtrl.text.isEmpty) remarkCtrl.text = '顾客下单成功或后厨接单备餐时通知顾客';
+                                    paramMappingCtrl.text = '{\n  "character_string3": "{pickup_code}",\n  "phrase5": "待接单",\n  "thing6": "{shop_name}",\n  "time4": "{order_time}",\n  "thing9": "{order_remark}"\n}';
+                                    break;
+                                  case 'ORDER_PAID':
+                                    if (isNew || sceneCodeCtrl.text.isEmpty) sceneCodeCtrl.text = 'ORDER_PAID';
+                                    if (isNew || titleCtrl.text.isEmpty) titleCtrl.text = '支付成功通知';
+                                    setDialogState(() => triggerPoint = 'PAY_SUCCESS');
+                                    paramMappingCtrl.text = '{\n  "character_string1": "{order_no}",\n  "amount2": "{pay_amount}元",\n  "thing3": "{shop_name}",\n  "phrase4": "支付成功",\n  "thing5": "后厨已收到您的订单并开始备餐"\n}';
                                     break;
                                   case 'QUEUE_CALL':
+                                    if (isNew || sceneCodeCtrl.text.isEmpty) sceneCodeCtrl.text = 'QUEUE_CALL';
+                                    if (isNew || titleCtrl.text.isEmpty) titleCtrl.text = '排队叫号通知';
+                                    setDialogState(() => triggerPoint = 'QUEUE_GET_NO');
                                     paramMappingCtrl.text = '{\n  "character_string1": "{queue_no}",\n  "thing2": "{shop_name}",\n  "number3": "{wait_tables}",\n  "phrase4": "请前往就餐",\n  "thing5": "请携带号单前往迎宾台入座"\n}';
                                     break;
                                   case 'COUPON_EXPIRING':
-                                    paramMappingCtrl.text = '{\n  "thing1": "{coupon_name}",\n  "time2": "{expire_time}",\n  "thing3": "{shop_name}",\n  "thing4": "您的优惠券即将过期，请尽快来店使用"\n}';
+                                    if (isNew || sceneCodeCtrl.text.isEmpty) sceneCodeCtrl.text = 'COUPON_EXPIRING';
+                                    if (isNew || titleCtrl.text.isEmpty) titleCtrl.text = '优惠券过期提醒';
+                                    if (isNew || templateIdCtrl.text.isEmpty) templateIdCtrl.text = 'QzdgMOFSiEX3Jt04tGg5KNj2CWHmGfsJkJvYElEa9HY';
+                                    setDialogState(() => triggerPoint = 'PAY_SUCCESS');
+                                    if (isNew || remarkCtrl.text.isEmpty) remarkCtrl.text = '优惠券临近到期前提醒顾客核销使用';
+                                    paramMappingCtrl.text = '{\n  "thing1": "{coupon_name}",\n  "thing2": "您的优惠券即将过期，请尽快使用",\n  "time4": "{expire_time}"\n}';
+                                    break;
+                                  case 'COUPON_RECEIVED':
+                                    if (isNew || sceneCodeCtrl.text.isEmpty) sceneCodeCtrl.text = 'COUPON_RECEIVED';
+                                    if (isNew || titleCtrl.text.isEmpty) titleCtrl.text = '优惠券到账通知';
+                                    if (isNew || templateIdCtrl.text.isEmpty) templateIdCtrl.text = 'msJPF0VQAnJnKc-s7mg8KxxH_5bmLOpYNIaJ5ygCLPM';
+                                    setDialogState(() => triggerPoint = 'PAY_SUCCESS');
+                                    if (isNew || remarkCtrl.text.isEmpty) remarkCtrl.text = '新用户注册、营销发券或消费满赠优惠券到账通知';
+                                    paramMappingCtrl.text = '{\n  "thing7": "{shop_name}",\n  "thing1": "{coupon_name}",\n  "short_thing2": "{coupon_type}",\n  "time5": "{expire_time}",\n  "thing6": "优惠券已入账，快去使用吧"\n}';
                                     break;
                                 }
                                 validateJson(paramMappingCtrl.text, setDialogState);
                               },
                               itemBuilder: (context) => const [
-                                PopupMenuItem(value: 'ORDER_PICKUP', child: Text('1. 取餐通知 (ORDER_PICKUP)')),
-                                PopupMenuItem(value: 'ORDER_STATUS', child: Text('2. 接单制作 (ORDER_STATUS)')),
-                                PopupMenuItem(value: 'ORDER_PAID', child: Text('3. 支付成功 (ORDER_PAID)')),
-                                PopupMenuItem(value: 'REFUND_RESULT', child: Text('4. 退款结果 (REFUND_RESULT)')),
-                                PopupMenuItem(value: 'QUEUE_CALL', child: Text('5. 排队叫号 (QUEUE_CALL)')),
-                                PopupMenuItem(value: 'COUPON_EXPIRING', child: Text('6. 券到期提醒 (COUPON_EXPIRING)')),
+                                PopupMenuItem(value: 'ORDER_DELIVERY', child: Text('1. 订单配送通知 (ORDER_DELIVERY) - 13776')),
+                                PopupMenuItem(value: 'TAKEOUT_ORDER', child: Text('2. 外卖接单通知 (TAKEOUT_ORDER) - 1815')),
+                                PopupMenuItem(value: 'POINTS_CHANGE', child: Text('3. 账户积分变动 (POINTS_CHANGE) - 1003')),
+                                PopupMenuItem(value: 'LOTTERY_RESULT', child: Text('4. 中奖结果通知 (LOTTERY_RESULT) - 580')),
+                                PopupMenuItem(value: 'REFUND_RESULT', child: Text('5. 订单退款通知 (REFUND_RESULT) - 583')),
+                                PopupMenuItem(value: 'ORDER_PICKUP', child: Text('6. 取餐提醒 (ORDER_PICKUP) - 1820')),
+                                PopupMenuItem(value: 'ORDER_STATUS', child: Text('7. 点餐成功通知 (ORDER_STATUS) - 1818')),
+                                PopupMenuItem(value: 'COUPON_EXPIRING', child: Text('8. 优惠券过期提醒 (COUPON_EXPIRING) - 24977')),
+                                PopupMenuItem(value: 'COUPON_RECEIVED', child: Text('9. 优惠券到账通知 (COUPON_RECEIVED) - 57234')),
+                                PopupMenuDivider(),
+                                PopupMenuItem(value: 'ORDER_PAID', child: Text('10. 支付成功 (ORDER_PAID)')),
+                                PopupMenuItem(value: 'QUEUE_CALL', child: Text('11. 排队叫号 (QUEUE_CALL)')),
                               ],
                             ),
                           ],
@@ -468,6 +540,7 @@ class _CashierSettingsNotificationPageState
                                 spacing: 6,
                                 runSpacing: 6,
                                 children: [
+                                  // 基础与订单
                                   _buildVariableChip(
                                     label: '{pickup_code}',
                                     tooltip: '取餐叫号码 (如 A088) -> 对应 character_string',
@@ -523,24 +596,6 @@ class _CashierSettingsNotificationPageState
                                     isDark: isDark,
                                   ),
                                   _buildVariableChip(
-                                    label: '{pay_amount}',
-                                    tooltip: '实付金额(元) -> 对应 amount (可带元: {pay_amount}元)',
-                                    onTap: () {
-                                      _insertPlaceholderIntoController(paramMappingCtrl, '"{pay_amount}元"');
-                                      validateJson(paramMappingCtrl.text, setDialogState);
-                                    },
-                                    isDark: isDark,
-                                  ),
-                                  _buildVariableChip(
-                                    label: '{refund_amount}',
-                                    tooltip: '退款金额(元) -> 对应 amount',
-                                    onTap: () {
-                                      _insertPlaceholderIntoController(paramMappingCtrl, '"{refund_amount}元"');
-                                      validateJson(paramMappingCtrl.text, setDialogState);
-                                    },
-                                    isDark: isDark,
-                                  ),
-                                  _buildVariableChip(
                                     label: '{order_time}',
                                     tooltip: '下单时间 (YYYY-MM-DD HH:mm:ss) -> 对应 time',
                                     onTap: () {
@@ -554,6 +609,203 @@ class _CashierSettingsNotificationPageState
                                     tooltip: '出餐时间 (HH:mm:ss) -> 对应 time',
                                     onTap: () {
                                       _insertPlaceholderIntoController(paramMappingCtrl, '"{pickup_time}"');
+                                      validateJson(paramMappingCtrl.text, setDialogState);
+                                    },
+                                    isDark: isDark,
+                                  ),
+                                  _buildVariableChip(
+                                    label: '{complete_time}',
+                                    tooltip: '餐品完成时间 (YYYY-MM-DD HH:mm:ss) -> 对应 time',
+                                    onTap: () {
+                                      _insertPlaceholderIntoController(paramMappingCtrl, '"{complete_time}"');
+                                      validateJson(paramMappingCtrl.text, setDialogState);
+                                    },
+                                    isDark: isDark,
+                                  ),
+
+                                  // 外卖与配送
+                                  _buildVariableChip(
+                                    label: '{delivery_time}',
+                                    tooltip: '送达时间 (YYYY-MM-DD HH:mm:ss) -> 对应 time',
+                                    onTap: () {
+                                      _insertPlaceholderIntoController(paramMappingCtrl, '"{delivery_time}"');
+                                      validateJson(paramMappingCtrl.text, setDialogState);
+                                    },
+                                    isDark: isDark,
+                                  ),
+                                  _buildVariableChip(
+                                    label: '{rider_name}',
+                                    tooltip: '跑腿/骑手名称 (如 张三) -> 对应 thing',
+                                    onTap: () {
+                                      _insertPlaceholderIntoController(paramMappingCtrl, '"{rider_name}"');
+                                      validateJson(paramMappingCtrl.text, setDialogState);
+                                    },
+                                    isDark: isDark,
+                                  ),
+                                  _buildVariableChip(
+                                    label: '{delivery_company}',
+                                    tooltip: '快递/配送公司名称 (如 顺丰快递) -> 对应 thing',
+                                    onTap: () {
+                                      _insertPlaceholderIntoController(paramMappingCtrl, '"{delivery_company}"');
+                                      validateJson(paramMappingCtrl.text, setDialogState);
+                                    },
+                                    isDark: isDark,
+                                  ),
+                                  _buildVariableChip(
+                                    label: '{delivery_address}',
+                                    tooltip: '配送地址 (自动截断至20字) -> 对应 thing',
+                                    onTap: () {
+                                      _insertPlaceholderIntoController(paramMappingCtrl, '"{delivery_address}"');
+                                      validateJson(paramMappingCtrl.text, setDialogState);
+                                    },
+                                    isDark: isDark,
+                                  ),
+                                  _buildVariableChip(
+                                    label: '{user_name}',
+                                    tooltip: '用户名/顾客姓名 (如 张三) -> 对应 thing',
+                                    onTap: () {
+                                      _insertPlaceholderIntoController(paramMappingCtrl, '"{user_name}"');
+                                      validateJson(paramMappingCtrl.text, setDialogState);
+                                    },
+                                    isDark: isDark,
+                                  ),
+                                  _buildVariableChip(
+                                    label: '{order_remark}',
+                                    tooltip: '外卖备注/整单备注 (如 多加辣) -> 对应 thing',
+                                    onTap: () {
+                                      _insertPlaceholderIntoController(paramMappingCtrl, '"{order_remark}"');
+                                      validateJson(paramMappingCtrl.text, setDialogState);
+                                    },
+                                    isDark: isDark,
+                                  ),
+                                  _buildVariableChip(
+                                    label: '{order_status}',
+                                    tooltip: '订单状态 (如 已完成 / 配送中) -> 对应 phrase',
+                                    onTap: () {
+                                      _insertPlaceholderIntoController(paramMappingCtrl, '"{order_status}"');
+                                      validateJson(paramMappingCtrl.text, setDialogState);
+                                    },
+                                    isDark: isDark,
+                                  ),
+
+                                  // 支付与退款
+                                  _buildVariableChip(
+                                    label: '{pay_amount}',
+                                    tooltip: '实付金额(元) -> 对应 amount (可带元: {pay_amount}元)',
+                                    onTap: () {
+                                      _insertPlaceholderIntoController(paramMappingCtrl, '"{pay_amount}元"');
+                                      validateJson(paramMappingCtrl.text, setDialogState);
+                                    },
+                                    isDark: isDark,
+                                  ),
+                                  _buildVariableChip(
+                                    label: '{refund_amount}',
+                                    tooltip: '退款金额(元) -> 对应 amount (可带元: {refund_amount}元)',
+                                    onTap: () {
+                                      _insertPlaceholderIntoController(paramMappingCtrl, '"{refund_amount}元"');
+                                      validateJson(paramMappingCtrl.text, setDialogState);
+                                    },
+                                    isDark: isDark,
+                                  ),
+                                  _buildVariableChip(
+                                    label: '{refund_time}',
+                                    tooltip: '退款时间 (YYYY-MM-DD HH:mm:ss) -> 对应 time',
+                                    onTap: () {
+                                      _insertPlaceholderIntoController(paramMappingCtrl, '"{refund_time}"');
+                                      validateJson(paramMappingCtrl.text, setDialogState);
+                                    },
+                                    isDark: isDark,
+                                  ),
+                                  _buildVariableChip(
+                                    label: '{refund_result}',
+                                    tooltip: '退款结果 (如 退款成功) -> 对应 phrase',
+                                    onTap: () {
+                                      _insertPlaceholderIntoController(paramMappingCtrl, '"退款成功"');
+                                      validateJson(paramMappingCtrl.text, setDialogState);
+                                    },
+                                    isDark: isDark,
+                                  ),
+
+                                  // 会员与积分
+                                  _buildVariableChip(
+                                    label: '{current_points}',
+                                    tooltip: '当前积分 (纯数字, 如 500) -> 对应 number',
+                                    onTap: () {
+                                      _insertPlaceholderIntoController(paramMappingCtrl, '"{current_points}"');
+                                      validateJson(paramMappingCtrl.text, setDialogState);
+                                    },
+                                    isDark: isDark,
+                                  ),
+                                  _buildVariableChip(
+                                    label: '{change_points}',
+                                    tooltip: '变动数量 (字符, 如 +20) -> 对应 character_string',
+                                    onTap: () {
+                                      _insertPlaceholderIntoController(paramMappingCtrl, '"{change_points}"');
+                                      validateJson(paramMappingCtrl.text, setDialogState);
+                                    },
+                                    isDark: isDark,
+                                  ),
+                                  _buildVariableChip(
+                                    label: '{change_date}',
+                                    tooltip: '变动时间 (如 2026-11-01 12:12:12) -> 对应 date/time',
+                                    onTap: () {
+                                      _insertPlaceholderIntoController(paramMappingCtrl, '"{change_date}"');
+                                      validateJson(paramMappingCtrl.text, setDialogState);
+                                    },
+                                    isDark: isDark,
+                                  ),
+
+                                  // 营销与活动
+                                  _buildVariableChip(
+                                    label: '{activity_name}',
+                                    tooltip: '活动项目 (如 乔安无线摄像头活动) -> 对应 thing',
+                                    onTap: () {
+                                      _insertPlaceholderIntoController(paramMappingCtrl, '"{activity_name}"');
+                                      validateJson(paramMappingCtrl.text, setDialogState);
+                                    },
+                                    isDark: isDark,
+                                  ),
+                                  _buildVariableChip(
+                                    label: '{prize_name}',
+                                    tooltip: '奖品名称 (如 海报) -> 对应 thing',
+                                    onTap: () {
+                                      _insertPlaceholderIntoController(paramMappingCtrl, '"{prize_name}"');
+                                      validateJson(paramMappingCtrl.text, setDialogState);
+                                    },
+                                    isDark: isDark,
+                                  ),
+                                  _buildVariableChip(
+                                    label: '{win_time}',
+                                    tooltip: '中奖时间 (YYYY-MM-DD) -> 对应 time',
+                                    onTap: () {
+                                      _insertPlaceholderIntoController(paramMappingCtrl, '"{win_time}"');
+                                      validateJson(paramMappingCtrl.text, setDialogState);
+                                    },
+                                    isDark: isDark,
+                                  ),
+                                  _buildVariableChip(
+                                    label: '{coupon_name}',
+                                    tooltip: '优惠券名称 -> 对应 thing',
+                                    onTap: () {
+                                      _insertPlaceholderIntoController(paramMappingCtrl, '"{coupon_name}"');
+                                      validateJson(paramMappingCtrl.text, setDialogState);
+                                    },
+                                    isDark: isDark,
+                                  ),
+                                  _buildVariableChip(
+                                    label: '{coupon_type}',
+                                    tooltip: '优惠券类型 (如 折扣券/满减券, 限5字) -> 对应 short_thing',
+                                    onTap: () {
+                                      _insertPlaceholderIntoController(paramMappingCtrl, '"{coupon_type}"');
+                                      validateJson(paramMappingCtrl.text, setDialogState);
+                                    },
+                                    isDark: isDark,
+                                  ),
+                                  _buildVariableChip(
+                                    label: '{expire_time}',
+                                    tooltip: '优惠券到期时间 -> 对应 time',
+                                    onTap: () {
+                                      _insertPlaceholderIntoController(paramMappingCtrl, '"{expire_time}"');
                                       validateJson(paramMappingCtrl.text, setDialogState);
                                     },
                                     isDark: isDark,
@@ -577,19 +829,10 @@ class _CashierSettingsNotificationPageState
                                     isDark: isDark,
                                   ),
                                   _buildVariableChip(
-                                    label: '{coupon_name}',
-                                    tooltip: '优惠券名称 -> 对应 thing',
+                                    label: '{remark}',
+                                    tooltip: '通用说明/运营备注 -> 对应 thing',
                                     onTap: () {
-                                      _insertPlaceholderIntoController(paramMappingCtrl, '"{coupon_name}"');
-                                      validateJson(paramMappingCtrl.text, setDialogState);
-                                    },
-                                    isDark: isDark,
-                                  ),
-                                  _buildVariableChip(
-                                    label: '{expire_time}',
-                                    tooltip: '优惠券到期时间 -> 对应 time',
-                                    onTap: () {
-                                      _insertPlaceholderIntoController(paramMappingCtrl, '"{expire_time}"');
+                                      _insertPlaceholderIntoController(paramMappingCtrl, '"{remark}"');
                                       validateJson(paramMappingCtrl.text, setDialogState);
                                     },
                                     isDark: isDark,
@@ -1324,16 +1567,27 @@ class _CashierSettingsNotificationPageState
                   ),
                 )
               else
-                Wrap(
-                  spacing: 16,
-                  runSpacing: 16,
-                  children: [
-                    for (final item in filtered)
-                      ConstrainedBox(
-                        constraints: const BoxConstraints(minWidth: 360, maxWidth: 440),
-                        child: _buildTemplateCard(item),
-                      ),
-                  ],
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final cols = constraints.maxWidth >= 1340
+                        ? 3
+                        : constraints.maxWidth >= 820
+                        ? 2
+                        : 1;
+                    final cardWidth =
+                        (constraints.maxWidth - 16 * (cols - 1)) / cols;
+                    return Wrap(
+                      spacing: 16,
+                      runSpacing: 16,
+                      children: [
+                        for (final item in filtered)
+                          SizedBox(
+                            width: cardWidth,
+                            child: _buildTemplateCard(item),
+                          ),
+                      ],
+                    );
+                  },
                 ),
             ],
           ),
@@ -1448,7 +1702,7 @@ class _CashierSettingsNotificationPageState
                     ),
                     const SizedBox(width: 6),
                     Text(
-                      '佬飞餐饮小程序 · 服务通知',
+                      '小程序通知',
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w600,

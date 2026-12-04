@@ -83,7 +83,7 @@ class HighRiskActionControllerWiringTest {
         CashierOrderController controller = new CashierOrderController();
         HighRiskActionAuthorizationService authorization = allowingAuthorization(9);
         CashierCheckoutService checkout = mock(CashierCheckoutService.class);
-        when(checkout.unCheckout(7, "ORD-U-1")).thenReturn(R.ok().put("alreadyUnChecked", true));
+        when(checkout.unCheckout(7, "ORD-U-1", null, null)).thenReturn(R.ok().put("alreadyUnChecked", true));
         MockHttpServletRequest request = request();
         ReflectionTestUtils.setField(controller, "highRiskActionAuthorizationService", authorization);
         ReflectionTestUtils.setField(controller, "cashierCheckoutService", checkout);
@@ -99,7 +99,7 @@ class HighRiskActionControllerWiringTest {
         verify(authorization).authorize(captured.capture());
         assertEquals("order:operate:reopen", captured.getValue().getPermissionCode());
         assertEquals("ORD-U-1", captured.getValue().getResourceId());
-        verify(checkout).unCheckout(7, "ORD-U-1");
+        verify(checkout).unCheckout(7, "ORD-U-1", null, null);
     }
 
     @Test
@@ -200,7 +200,15 @@ class HighRiskActionControllerWiringTest {
         AdminOrderController controller = new AdminOrderController();
         HighRiskActionAuthorizationService authorization = allowingAuthorization(22);
         OrderController orderController = mock(OrderController.class);
-        when(orderController.refund(any(), eq(7))).thenReturn(R.ok());
+        OrderController preparation = new OrderController();
+        IOrderService preparationOrders = mock(IOrderService.class);
+        Order preparedOrder = new Order();preparedOrder.setId(101);preparedOrder.setShop_id(7);
+        preparedOrder.setOrder_no("ORD-WX-1");preparedOrder.setTransaction_id("WX-TX-1");preparedOrder.setTransac_status("success");
+        when(preparationOrders.getOne(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class))).thenReturn(preparedOrder);
+        ReflectionTestUtils.setField(preparation,"orderService",preparationOrders);
+        ReflectionTestUtils.setField(preparation,"takeoutDeliveryService",mock(ITakeoutDeliveryService.class));
+        when(orderController.prepareRefund(any(),eq(7))).thenAnswer(call -> preparation.prepareRefund(call.getArgument(0),7));
+        when(orderController.refundPrepared(any(OrderController.PreparedRefund.class),eq(7))).thenReturn(R.ok());
         MockHttpServletRequest request = request();
         ReflectionTestUtils.setField(controller, "highRiskActionAuthorizationService", authorization);
         ReflectionTestUtils.setField(controller, "orderController", orderController);
@@ -218,7 +226,11 @@ class HighRiskActionControllerWiringTest {
         assertEquals("order:operate:refund", captured.getValue().getPermissionCode());
         assertEquals("ORD-WX-1", captured.getValue().getResourceId());
         assertEquals("30.00", captured.getValue().getAmount().toPlainString());
-        verify(orderController).refund(body, 7);
+        ArgumentCaptor<OrderController.PreparedRefund> prepared = ArgumentCaptor.forClass(OrderController.PreparedRefund.class);
+        verify(orderController).refundPrepared(prepared.capture(),eq(7));
+        assertEquals("30.00",prepared.getValue().getAmount().toPlainString());
+        assertEquals("ORD-WX-1",prepared.getValue().getResourceId());
+        assertEquals("30.00",body.get("refundAmount"));
     }
 
     private static MockHttpServletRequest request() {

@@ -88,6 +88,32 @@ class ShopMenuSortServiceTest {
     }
 
     @Test
+    void sortCategoriesBatchWritesContinuousOverridesForGivenOrder() {
+        when(categoryMapper.selectList(any(QueryWrapper.class))).thenReturn(new ArrayList<>(Arrays.asList(
+                category(1, 1), category(2, 2), category(3, 3))));
+        when(categoryShopMapper.selectList(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        when(categoryShopMapper.upsertSorting(anyInt(), anyInt(), anyInt())).thenReturn(1);
+
+        service.sortCategoriesBatch(5, Arrays.asList(3, 1, 2));
+
+        verify(categoryShopMapper).upsertSorting(5, 3, 1);
+        verify(categoryShopMapper).upsertSorting(5, 1, 2);
+        verify(categoryShopMapper).upsertSorting(5, 2, 3);
+        verify(categoryMapper, org.mockito.Mockito.atLeastOnce()).updateById(any(Category.class));
+    }
+
+    @Test
+    void sortCategoriesBatchWithNullShopUpdatesMasterCategories() {
+        when(categoryMapper.selectList(any(QueryWrapper.class))).thenReturn(new ArrayList<>(Arrays.asList(
+                category(1, 1), category(2, 2), category(3, 3))));
+
+        service.sortCategoriesBatch(null, Arrays.asList(3, 1, 2));
+
+        verify(categoryMapper, org.mockito.Mockito.atLeastOnce()).updateById(any(Category.class));
+        verify(categoryShopMapper, never()).upsertSorting(anyInt(), anyInt(), anyInt());
+    }
+
+    @Test
     void orderCategoriesUsesRequestedShopOverridesAndStableIdTieBreak() {
         when(categoryShopMapper.selectList(any(QueryWrapper.class))).thenReturn(Arrays.asList(
                 categoryShop(5, 2, 1), categoryShop(5, 1, 2)));

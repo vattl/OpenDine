@@ -26,7 +26,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 @RestController
-@RequestMapping("/admin/kds/replication")
+@RequestMapping({"/admin/kds/replication", "/cashier/kds/replication"})
 public class AdminKdsReplicationController {
 
     private final KdsReplicationService replicationService;

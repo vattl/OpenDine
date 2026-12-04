@@ -96,17 +96,20 @@ class KdsV2Controller {
   KdsV2Controller(
     this.transport, {
     void Function(KdsV2State)? onState,
+    void Function(KdsV2State, KdsV2Envelope)? onBeforeEnvelopeApplied,
     void Function(KdsV2Envelope)? onEnvelopeApplied,
     void Function(KdsDishLoadTrace)? onDishLoad,
     String Function()? channelLabel,
     this.expectedShopId,
     this.onBootstrapApplied,
   })  : _onState = onState,
+        _onBeforeEnvelopeApplied = onBeforeEnvelopeApplied,
         _onEnvelopeApplied = onEnvelopeApplied,
         _onDishLoad = onDishLoad,
         _channelLabel = channelLabel;
   final KdsV2Transport transport;
   final void Function(KdsV2State)? _onState;
+  final void Function(KdsV2State, KdsV2Envelope)? _onBeforeEnvelopeApplied;
   final void Function(KdsV2Envelope)? _onEnvelopeApplied;
   final void Function(KdsDishLoadTrace)? _onDishLoad;
   final String Function()? _channelLabel;
@@ -715,6 +718,10 @@ class KdsV2Controller {
       ..sort((a, b) => a.eventSeq.compareTo(b.eventSeq));
     for (final event in ordered) {
       if (event.eventSeq == state.eventSeq + 1) {
+        if (_requiresConfigBootstrap(event)) {
+          await _refreshConfiguration(event);
+          return;
+        }
         _apply(event, KdsDishLoadSource.changesGapRecovery, channel);
       }
     }
@@ -728,7 +735,9 @@ class KdsV2Controller {
 
   void _apply(KdsV2Envelope event, KdsDishLoadSource source, String? channel) {
     _remember(event.eventId);
-    _emit(KdsV2Reducer.applyEnvelope(state, event));
+    final previousState = state;
+    _onBeforeEnvelopeApplied?.call(previousState, event);
+    _emit(KdsV2Reducer.applyEnvelope(previousState, event));
     final carriesDishData = event.patches.isNotEmpty ||
         const {'order_created', 'order_accepted', 'order_updated'}
             .contains(event.type);
@@ -869,6 +878,27 @@ class KdsV2Controller {
     }
     if (value is List) return value.map(_canonicalJson).toList();
     return value;
+  }
+
+  /// KDS-CA-2.0: 合并收银端降级模式推送的离线容灾明细（degraded_mode=true）。
+  /// 不修改权威 eventSeq 与 _seenEventIds，云端恢复后的全量 bootstrap 会自然替换为正式云端明细。
+  void applyDegradedPatches(List<KdsV2Patch> patches) {
+    if (patches.isEmpty) return;
+    final byDetail = {for (final line in state.lines) line.detailId: line};
+    var changed = false;
+    for (final patch in patches) {
+      if (patch.removed) {
+        if (byDetail.remove(patch.detailId) != null) changed = true;
+      } else if (patch.line != null) {
+        byDetail[patch.detailId] = patch.line!;
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    _emit(state.copyWith(
+      lines: List.unmodifiable(byDetail.values),
+      clearError: true,
+    ));
   }
 
   bool _isAmbiguousCommandFailure(Object error) =>

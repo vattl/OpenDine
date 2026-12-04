@@ -22,23 +22,22 @@ import org.springframework.util.DigestUtils;
 
 import java.nio.charset.StandardCharsets;
 import java.util.*;
-import java.util.stream.Collectors;
 
 @Slf4j
 @Service
 public class AiMenuAdapterServiceImpl implements IAiMenuAdapterService {
 
-    @Autowired
+    @Autowired(required = false)
     private DishMapper dishMapper;
 
-    @Autowired
+    @Autowired(required = false)
     private DishShopMapper dishShopMapper;
-
-    @Autowired
-    private DishFoodProfileMapper dishFoodProfileMapper;
 
     @Autowired(required = false)
     private CategoryMapper categoryMapper;
+
+    @Autowired(required = false)
+    private DishFoodProfileMapper dishFoodProfileMapper;
 
     private final ObjectMapper objectMapper = new ObjectMapper();
 
@@ -46,7 +45,17 @@ public class AiMenuAdapterServiceImpl implements IAiMenuAdapterService {
     public AiMenuSnapshotDTO getStoreMenuSnapshot(Integer shopId) {
         int targetShopId = (shopId != null && shopId > 0) ? shopId : 1;
 
-        // 1. 读取门店挂载及覆盖 (t_dish_shop) 并提取门店关联菜品 ID
+        if (dishMapper == null || dishShopMapper == null) {
+            log.warn("dishMapper or dishShopMapper is null, returning empty menu snapshot");
+            AiMenuSnapshotDTO empty = new AiMenuSnapshotDTO();
+            empty.setShop_id(targetShopId);
+            empty.setMenu_version(null);
+            empty.setTimestamp(System.currentTimeMillis());
+            empty.setItems(Collections.emptyList());
+            return empty;
+        }
+
+        // 1. 读取门店配置覆盖 (t_dish_shop)
         List<DishShop> shopOverlays = dishShopMapper.selectList(new QueryWrapper<DishShop>().eq("shop_id", targetShopId));
         Map<Integer, DishShop> overlayMap = new HashMap<>();
         if (shopOverlays != null) {
@@ -96,8 +105,9 @@ public class AiMenuAdapterServiceImpl implements IAiMenuAdapterService {
         }
 
         // 5. 读取食材与风味扩展画像 (t_dish_food_profile)
-        List<DishFoodProfile> profiles = dishFoodProfileMapper.selectList(
-                new QueryWrapper<DishFoodProfile>().eq("shop_id", targetShopId));
+        List<DishFoodProfile> profiles = dishFoodProfileMapper != null
+                ? dishFoodProfileMapper.selectList(new QueryWrapper<DishFoodProfile>().eq("shop_id", targetShopId))
+                : Collections.emptyList();
         Map<Integer, DishFoodProfile> profileMap = new HashMap<>();
         if (profiles != null) {
             for (DishFoodProfile p : profiles) {
@@ -150,6 +160,12 @@ public class AiMenuAdapterServiceImpl implements IAiMenuAdapterService {
                 item.setEdible_weight_g(profile.getEdible_weight_g());
                 item.setNutrition_source(profile.getNutrition_source());
 
+                item.setFactory_amortized_cost_fen(profile.getFactory_amortized_cost_fen() != null && profile.getFactory_amortized_cost_fen() > 0
+                        ? profile.getFactory_amortized_cost_fen() : Math.round(priceFen * 0.35f));
+                item.setCategory_group(profile.getCategory_group() != null ? profile.getCategory_group() : inferCategoryGroup(dish.getName()));
+                item.setPrep_station(profile.getPrep_station() != null ? profile.getPrep_station() : inferPrepStation(dish.getName()));
+                item.setCharcoal_grill_seconds(profile.getCharcoal_grill_seconds() != null ? profile.getCharcoal_grill_seconds() : inferGrillSeconds(dish.getName()));
+
                 if (profile.getSpice_options() != null && !profile.getSpice_options().trim().isEmpty()) {
                     try {
                         List<String> opts = objectMapper.readValue(profile.getSpice_options(), new TypeReference<List<String>>() {});
@@ -175,6 +191,11 @@ public class AiMenuAdapterServiceImpl implements IAiMenuAdapterService {
                 item.setNutrition_source("UNVERIFIED");
                 item.setSpice_options(Arrays.asList("免辣", "微辣", "中辣"));
                 item.setVerified_allergens(Collections.emptyList());
+
+                item.setFactory_amortized_cost_fen(Math.round(priceFen * 0.35f));
+                item.setCategory_group(inferCategoryGroup(dish.getName()));
+                item.setPrep_station(inferPrepStation(dish.getName()));
+                item.setCharcoal_grill_seconds(inferGrillSeconds(dish.getName()));
             }
 
             dtoList.add(item);
@@ -196,5 +217,41 @@ public class AiMenuAdapterServiceImpl implements IAiMenuAdapterService {
         snapshot.setTimestamp(System.currentTimeMillis());
         snapshot.setItems(dtoList);
         return snapshot;
+    }
+
+    private String inferCategoryGroup(String name) {
+        if (name == null) return "skewer";
+        if (name.contains("酒") || name.contains("大窑") || name.contains("可乐") || name.contains("雪碧") || name.contains("饮") || name.contains("炒饭") || name.contains("面")) {
+            return "beverage";
+        }
+        if (name.contains("拉皮") || name.contains("凉菜") || name.contains("毛豆") || name.contains("花生") || name.contains("拍黄瓜") || name.contains("锡纸") || name.contains("砂锅") || name.contains("麻辣烫")) {
+            return "side_dish";
+        }
+        return "skewer";
+    }
+
+    private String inferPrepStation(String name) {
+        if (name == null) return "GRILL_SLOW";
+        if (name.contains("酒") || name.contains("大窑") || name.contains("拉皮") || name.contains("凉菜") || name.contains("毛豆") || name.contains("花生") || name.contains("拍黄瓜")) {
+            return "COLD_DRINK";
+        }
+        if (name.contains("锡纸") || name.contains("砂锅") || name.contains("麻辣烫")) {
+            return "FOIL_POT";
+        }
+        if (name.contains("鸡架") || name.contains("猪皮") || name.contains("预熟")) {
+            return "GRILL_FAST";
+        }
+        return "GRILL_SLOW";
+    }
+
+    private Integer inferGrillSeconds(String name) {
+        String station = inferPrepStation(name);
+        if ("COLD_DRINK".equals(station) || "FOIL_POT".equals(station)) {
+            return 0;
+        }
+        if ("GRILL_FAST".equals(station)) {
+            return 30;
+        }
+        return 90;
     }
 }

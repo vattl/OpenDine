@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -8,6 +9,7 @@ import '../data/cashier_shift_repository.dart';
 import '../domain/cashier_shift.dart';
 import '../../cashier_shell/presentation/cashier_tokens.dart';
 import 'cashier_shift_workbench.dart';
+import 'cashier_history_management_page.dart';
 
 class CashierShiftPage extends StatefulWidget {
   const CashierShiftPage({
@@ -18,7 +20,10 @@ class CashierShiftPage extends StatefulWidget {
     this.shopId,
     this.currentAccount,
     this.onShiftStatusChanged,
+    this.onLogout,
     this.now,
+    this.permissions = const {},
+    this.isSuperAdmin = false,
   });
 
   final CashierShiftRepository repository;
@@ -27,7 +32,10 @@ class CashierShiftPage extends StatefulWidget {
   final int? shopId;
   final String? currentAccount;
   final ValueChanged<bool>? onShiftStatusChanged;
+  final VoidCallback? onLogout;
   final DateTime Function()? now;
+  final Set<String> permissions;
+  final bool isSuperAdmin;
 
   @override
   State<CashierShiftPage> createState() => _CashierShiftPageState();
@@ -376,6 +384,7 @@ class _CashierShiftPageState extends State<CashierShiftPage>
       ),
     );
     if (confirmedPassword == null || !mounted) return;
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       operationInFlight = true;
       dailyError = null;
@@ -395,16 +404,71 @@ class _CashierShiftPageState extends State<CashierShiftPage>
       await _loadDaily();
       if (!mounted) return;
       setState(() => operationInFlight = false);
-      if (effectiveContext.mounted) {
-        ScaffoldMessenger.of(effectiveContext).showSnackBar(
-          SnackBar(
-            content: Text('营业日 ${res.statDate} 日结成功！'),
-            backgroundColor: Colors.green.shade700,
-          ),
+
+      CommercialZReport? zReport;
+      try {
+        zReport = await widget.repository.loadZReport(
+          statDate: res.statDate,
+          shopId: widget.shopId,
         );
+      } catch (_) {
+        // Fallback silently if Z report load fails
       }
-      // 日结成功后自动弹出商用 Z 报表
-      await _viewZReport(statDate: res.statDate, hostContext: effectiveContext);
+
+      final shiftId = shift?.id ?? handoverResult?.sessionId ?? 0;
+      final printableText = (zReport != null && zReport.printableText.isNotEmpty)
+          ? zReport.printableText
+          : null;
+
+      try {
+        await widget.repository.printDailyReport(
+          statDate: res.statDate,
+          shiftId: shiftId > 0 ? shiftId : null,
+          printableText: printableText,
+        );
+        if (effectiveContext.mounted) {
+          ScaffoldMessenger.of(effectiveContext).showSnackBar(
+            SnackBar(
+              content: Text('营业日 ${res.statDate} 日结成功，已自动发送日结单打印任务！'),
+              backgroundColor: Colors.green.shade700,
+            ),
+          );
+        }
+      } catch (err) {
+        if (effectiveContext.mounted) {
+          ScaffoldMessenger.of(effectiveContext).showSnackBar(
+            SnackBar(
+              content: Text('营业日 ${res.statDate} 日结成功，但日结单打印失败: $err'),
+              backgroundColor: Colors.orange.shade800,
+            ),
+          );
+        }
+      }
+
+      final onLogout = widget.onLogout;
+      if (onLogout != null) {
+        if (effectiveContext.mounted) {
+          await showDialog<void>(
+            context: effectiveContext,
+            barrierDismissible: false,
+            builder: (dialogCtx) => _DailySettleLogoutCountdownDialog(
+              statDate: res.statDate,
+            ),
+          );
+        }
+        // 关闭由 _openDailyClose 推入的独立日结页面路由，防止登录页在其下层被遮挡。
+        if (hostContext != null &&
+            hostContext != context &&
+            hostContext.mounted) {
+          Navigator.of(hostContext).maybePop();
+        }
+        if (mounted) {
+          onLogout();
+        }
+      } else {
+        // 无登出回调时（如独立测试或未提供登出回调的容器）自动弹出商用 Z 报表
+        await _viewZReport(statDate: res.statDate, hostContext: effectiveContext);
+      }
     } catch (exception) {
       if (!mounted) return;
       final isSeqError =
@@ -455,25 +519,25 @@ class _CashierShiftPageState extends State<CashierShiftPage>
             report: report,
             onPrint: () async {
               final shiftId = shift?.id ?? handoverResult?.sessionId ?? 0;
-              if (shiftId > 0) {
-                try {
-                  await widget.repository.reprintShiftTicket(shiftId);
-                  if (routeContext.mounted) {
-                    ScaffoldMessenger.of(routeContext).showSnackBar(
-                      const SnackBar(content: Text('已重新发送 Z 报表打印任务至收银打印机')),
-                    );
-                  }
-                } catch (err) {
-                  if (routeContext.mounted) {
-                    ScaffoldMessenger.of(
-                      routeContext,
-                    ).showSnackBar(SnackBar(content: Text('Z 报表打印失败: $err')));
-                  }
-                }
-              } else {
-                ScaffoldMessenger.of(routeContext).showSnackBar(
-                  const SnackBar(content: Text('已重新发送 Z 报表打印任务至收银打印机')),
+              try {
+                await widget.repository.printDailyReport(
+                  statDate: targetDate,
+                  shiftId: shiftId > 0 ? shiftId : null,
+                  printableText: report.printableText.isNotEmpty
+                      ? report.printableText
+                      : null,
                 );
+                if (routeContext.mounted) {
+                  ScaffoldMessenger.of(routeContext).showSnackBar(
+                    const SnackBar(content: Text('已重新发送 Z 报表打印任务至收银打印机')),
+                  );
+                }
+              } catch (err) {
+                if (routeContext.mounted) {
+                  ScaffoldMessenger.of(
+                    routeContext,
+                  ).showSnackBar(SnackBar(content: Text('Z 报表打印失败: $err')));
+                }
               }
             },
           ),
@@ -488,11 +552,16 @@ class _CashierShiftPageState extends State<CashierShiftPage>
     }
   }
 
-  Future<void> _openCashDialog({required bool starting}) async {
+  Future<void> _openCashDialog({
+    required bool starting,
+    bool isTakeover = false,
+  }) async {
     if (operationInFlight) return;
     final activeShift = starting ? null : shift;
     final idempotencyKey = _financialOperationKey(
-      starting ? 'shift-open' : 'shift-close',
+      starting
+          ? (isTakeover ? 'shift-takeover' : 'shift-open')
+          : 'shift-close',
     );
     final handoverEndTime = starting ? null : (widget.now ?? DateTime.now)();
     final account = await _resolveAccount();
@@ -502,6 +571,7 @@ class _CashierShiftPageState extends State<CashierShiftPage>
       barrierDismissible: false,
       builder: (dialogContext) => _ShiftCashDialog(
         starting: starting,
+        isTakeover: isTakeover,
         shift: activeShift,
         handoverEndTime: handoverEndTime,
         account: account,
@@ -580,12 +650,17 @@ class _CashierShiftPageState extends State<CashierShiftPage>
     );
   }
 
-  Future<void> _viewShiftHistory() async {
+  Future<void> _viewShiftHistory({CashierHistoryTab initialTab = CashierHistoryTab.shiftHistory}) async {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(
-        builder: (routeContext) => CashierShiftHistoryPage(
+        builder: (routeContext) => CashierHistoryManagementPage(
           repository: widget.repository,
           shopId: widget.shopId,
+          initialTab: initialTab,
+          onOpenReport: (businessDay) =>
+              _viewZReport(statDate: businessDay, hostContext: routeContext),
+          onOpenDailyClose: (businessDay) =>
+              _openDailyClose(targetBusinessDay: businessDay),
         ),
       ),
     );
@@ -604,18 +679,7 @@ class _CashierShiftPageState extends State<CashierShiftPage>
   }
 
   Future<void> _viewZReportHistory() async {
-    await Navigator.of(context).push<void>(
-      MaterialPageRoute(
-        builder: (routeContext) => CashierZReportHistoryListPage(
-          repository: widget.repository,
-          shopId: widget.shopId,
-          onOpenReport: (businessDay) =>
-              _viewZReport(statDate: businessDay, hostContext: routeContext),
-          onOpenDailyClose: (businessDay) =>
-              _openDailyClose(targetBusinessDay: businessDay),
-        ),
-      ),
-    );
+    await _viewShiftHistory(initialTab: CashierHistoryTab.zReportHistory);
   }
 
   Future<void> _openDailyClose({String? targetBusinessDay}) async {
@@ -637,6 +701,8 @@ class _CashierShiftPageState extends State<CashierShiftPage>
           summary: effectiveSummary,
           shopId: widget.shopId,
           targetBusinessDay: targetBusinessDay,
+          permissions: widget.permissions,
+          isSuperAdmin: widget.isSuperAdmin,
           onSettle: ({targetBusinessDay, precheck, context}) => _settleDaily(
             targetBusinessDay: targetBusinessDay,
             hostContext: context ?? routeContext,
@@ -710,7 +776,11 @@ class _CashierShiftPageState extends State<CashierShiftPage>
       canSettleDaily: widget.canSettleDaily,
       busy: operationInFlight || dailyLoading,
       onRefresh: _load,
-      onStart: () => _openCashDialog(starting: true),
+      onStart: () => _openCashDialog(starting: true, isTakeover: false),
+      onTakeover: () => _openCashDialog(starting: true, isTakeover: true),
+      onOpenHistoryDailyClose: (widget.canSettleDaily || widget.canViewReport)
+          ? _viewZReportHistory
+          : null,
       onHandover: () => _openCashDialog(starting: false),
       onCashMovement: shift == null ? null : _openCashMovementDialog,
       onOpenShiftDetail:
@@ -748,6 +818,7 @@ typedef ShiftCashSubmitCallback =
 class _ShiftCashDialog extends StatefulWidget {
   const _ShiftCashDialog({
     required this.starting,
+    this.isTakeover = false,
     required this.shift,
     required this.handoverEndTime,
     required this.onSubmit,
@@ -756,6 +827,7 @@ class _ShiftCashDialog extends StatefulWidget {
   });
 
   final bool starting;
+  final bool isTakeover;
   final CashierShift? shift;
   final DateTime? handoverEndTime;
   final ShiftCashSubmitCallback onSubmit;
@@ -885,9 +957,13 @@ class _ShiftCashDialogState extends State<_ShiftCashDialog> {
   Widget build(BuildContext context) {
     final activeShift = widget.shift;
     return CashierDialogFrame(
-      title: widget.starting ? '确认开班' : '盲盘交班',
+      title: widget.starting
+          ? (widget.isTakeover ? '确认接班' : '确认开班')
+          : '盲盘交班',
       subtitle: widget.starting
-          ? '核对责任终端与钱箱后，录入本班备用金。'
+          ? (widget.isTakeover
+              ? '核对责任终端与上一班交接备用金，录入本班初始备用金。'
+              : '核对责任终端与钱箱后，录入本班备用金。')
           : '系统不会显示应有现金。请按钱箱内实物独立清点。',
       compact: true,
       width: widget.starting ? 620 : 780,
@@ -904,7 +980,9 @@ class _ShiftCashDialogState extends State<_ShiftCashDialog> {
             ],
             Text(
               widget.starting
-                  ? '请核对备用金，开班后将开始记录本班次。'
+                  ? (widget.isTakeover
+                      ? '请核对上一班交接备用金，接班后将开始记录新班次。'
+                      : '请核对备用金，开班后将开始记录本班次。')
                   : '请清点钱箱内所有现金并输入盘点总额。根据财务风控规范，交班采用盲盘机制，系统不显示系统应有现金。',
               style: const TextStyle(fontSize: 16),
             ),
@@ -1119,7 +1197,7 @@ class _ShiftCashDialogState extends State<_ShiftCashDialog> {
         CashierActionButton(
           key: const Key('shift-cash-submit-button'),
           label: widget.starting
-              ? '确认开班'
+              ? (widget.isTakeover ? '确认接班' : '确认开班')
               : handoverStep == 1
               ? '下一步：复核金额'
               : '确认提交交班',
@@ -1787,7 +1865,7 @@ class _SettleAuthConfirmDialogState extends State<_SettleAuthConfirmDialog> {
     const dialogHeight = 450.0;
 
     return CashierDialogFrame(
-      width: 520,
+      width: 580,
       height: dialogHeight,
       title: '营业日日结关账执行确认',
       subtitle: '营业日 ${_dateLabel(widget.summary.statDate)} · 预检通过后需管理员二次认证。',
@@ -2022,6 +2100,110 @@ class _SettleAuthConfirmDialogState extends State<_SettleAuthConfirmDialog> {
 }
 
 /// 日结预检阻断明细对话框 (POS-SDC-301, v1.2.289 / WI-014)
+class _DailySettleLogoutCountdownDialog extends StatefulWidget {
+  const _DailySettleLogoutCountdownDialog({
+    required this.statDate,
+  });
+
+  final String statDate;
+  static const int countdownSeconds = 3;
+
+  @override
+  State<_DailySettleLogoutCountdownDialog> createState() =>
+      _DailySettleLogoutCountdownDialogState();
+}
+
+class _DailySettleLogoutCountdownDialogState
+    extends State<_DailySettleLogoutCountdownDialog> {
+  int _secondsLeft = _DailySettleLogoutCountdownDialog.countdownSeconds;
+  Timer? _timer;
+  bool _dismissed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _startCountdown();
+  }
+
+  void _startCountdown() {
+    _timer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted || _dismissed) {
+        timer.cancel();
+        return;
+      }
+      if (_secondsLeft <= 1) {
+        _dismiss();
+      } else {
+        setState(() {
+          _secondsLeft--;
+        });
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  void _dismiss() {
+    if (_dismissed || !mounted) return;
+    _dismissed = true;
+    _timer?.cancel();
+    Navigator.of(context).pop();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dayLabel = widget.statDate.trim();
+    return CashierDialogFrame(
+      title: '日结成功',
+      subtitle: dayLabel.isEmpty ? '关账完成' : '营业日 $dayLabel 关账完成',
+      compact: true,
+      width: 460,
+      height: 350,
+      onClose: null,
+      body: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 144),
+        child: Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Icon(
+                Icons.check_circle_rounded,
+                color: context.cashier.success,
+                size: 48,
+              ),
+              const SizedBox(height: 16),
+              Text(
+                '营业日已完成日结封账，系统将在 $_secondsLeft 秒后自动退出登录。',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                  color: context.cashier.ink,
+                  height: 1.5,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        CashierActionButton(
+          key: const Key('daily-settle-logout-confirm-button'),
+          label: '确认 (${_secondsLeft}s)',
+          minimumWidth: 140,
+          height: 48,
+          onPressed: _dismiss,
+        ),
+      ],
+    );
+  }
+}
+
 class _DailyPrecheckBlockersDialog extends StatefulWidget {
   const _DailyPrecheckBlockersDialog({
     required this.precheck,

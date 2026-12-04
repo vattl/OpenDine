@@ -1,51 +1,47 @@
 <template>
-  <view class="carousel-root">
-    <view class="carousel-scroll-wrapper">
-      <scroll-view
-        v-if="topCarouselList && topCarouselList.length > 0"
-        class="carousel-container top-carousel"
-        scroll-x
-        :show-scrollbar="false"
-        scroll-with-animation
-        scroll-animation-duration="500"
-        :scroll-left="topScrollLeft"
-        @scroll="onTopScroll"
-        :style="{ height: '420rpx' }"
-      >
-        <view class="carousel-wrapper" :style="{ width: topCarouselInnerWidth }">
-          <view
-            class="img-wrapper"
-            v-for="(item, index) in topCarouselList"
-            :key="index"
-            @click="handleCarouselClick(item)"
-          >
-            <image
-              :src="carouselImageUrl(item, 750)"
-              class="carousel-img"
-              mode="cover"
-              lazy-load
-              @error="(e) => onImageError(e, index, 'top')"
-            />
-          </view>
+  <view class="carousel-root" v-if="(topCarouselList && topCarouselList.length > 0) || (bottomCarouselList && bottomCarouselList.length > 0)">
+    <swiper
+      v-if="topCarouselList && topCarouselList.length > 0"
+      class="top-swiper"
+      :indicator-dots="topCarouselList.length > 1"
+      indicator-color="rgba(255, 255, 255, 0.45)"
+      indicator-active-color="#ffffff"
+      :autoplay="topCarouselList.length > 1"
+      interval="4000"
+      :circular="topCarouselList.length > 1"
+      duration="450"
+    >
+      <swiper-item v-for="(item, index) in topCarouselList" :key="index">
+        <view class="top-banner-item" @click="handleCarouselClick(item)">
+          <image
+            :src="carouselImageUrl(item, 750)"
+            class="top-banner-img"
+            mode="aspectFill"
+            lazy-load
+            @error="(e) => onImageError(e, index, 'top')"
+          />
         </view>
-      </scroll-view>
-    </view>
+      </swiper-item>
+    </swiper>
+
     <swiper
       v-if="bottomCarouselList && bottomCarouselList.length > 0"
       class="bottom-swiper"
-      indicator-dots
-      autoplay
-      interval="3000"
-      circular
-      duration="500"
-      :style="{ height: '150rpx', marginTop: '20rpx' }"
+      :class="{ 'bottom-swiper--spaced': topCarouselList && topCarouselList.length > 0 }"
+      :indicator-dots="bottomCarouselList.length > 1"
+      indicator-color="rgba(255, 255, 255, 0.45)"
+      indicator-active-color="#ffffff"
+      :autoplay="bottomCarouselList.length > 1"
+      interval="3500"
+      :circular="bottomCarouselList.length > 1"
+      duration="450"
     >
       <swiper-item v-for="(item, index) in bottomCarouselList" :key="index">
         <view class="bottom-img-wrapper" @click="handleCarouselClick(item)">
           <image
-            :src="getUrl(item.popup_image, 300)"
+            :src="carouselImageUrl(item, 750)"
             class="bottom-carousel-img"
-            mode="cover"
+            mode="aspectFill"
             lazy-load
             @error="(e) => onImageError(e, index, 'bottom')"
           />
@@ -58,6 +54,7 @@
 <script>
 import { requestUtil } from '../../../utils/requestUtil.js';
 import { activityCarouselStorageKey } from '../../../utils/activityCarouselCache.js';
+import { navigateActivityTarget } from '../../../utils/activityLinkNavigator.js';
 import {
   activityPopupImageUrl,
   IMAGE_Q_DETAIL,
@@ -101,22 +98,10 @@ export default {
     carouselImageUrl(item, q = IMAGE_Q_DETAIL) {
       return activityPopupImageUrl(item, q);
     },
-    // 轮播图点击跳转：支持 link_url / url / image_url（外链用 webview，小程序路径用 navigateTo）
+    // 轮播图点击跳转：支持外部小程序（appId / miniprogram:// / #小程序://）、本小程序页内路径与 http/https
     handleCarouselClick(item) {
-      const link = item && (item.link_url || item.url || item.image_url);
-      if (!link || !String(link).trim()) return;
-      const url = link.trim();
-      if (url.startsWith('http://') || url.startsWith('https://')) {
-        wx.setClipboardData({
-          data: url,
-          success: () => {
-            wx.showToast({ title: '链接已复制，请在浏览器中打开', icon: 'none', duration: 2500 });
-          }
-        });
-      } else {
-        wx.navigateTo({ url });
-      }
-    },  
+      navigateActivityTarget(item);
+    },
     async reloadCarouselData(force = false) {
       this.stopTopAutoScroll();
       this.topCarouselList = [];
@@ -214,85 +199,52 @@ export default {
 
 <style scoped>
 .carousel-root {
-  width: 100vw;
-  padding-bottom: 20rpx;
-}
-.carousel-scroll-wrapper {
-  width: 100vw;
-  overflow: visible;
-  position: relative;
-}
-.carousel-container {
-  width: 100vw;
-  padding: 0;
-  position: relative;
-}
-.carousel-wrapper {
-  display: flex;
-  height: 100%;
-  align-items: center;
-  padding: 0 10rpx;
-  margin: 0;
-  flex-shrink: 0;
+  width: 100%;
   box-sizing: border-box;
 }
-.top-carousel {
-  height: 420rpx;
-  margin-top: 10rpx;
+/* 顶部横向主轮播：702rpx × 126rpx（约 50:9 横幅比例） */
+.top-swiper {
+  width: 100%;
+  height: 126rpx;
+  border-radius: 20rpx;
+  overflow: hidden;
+  background-color: #f5f5f5;
 }
-.top-carousel .img-wrapper {
-  width: 300rpx;
-  height: 400rpx;
-  margin: 0 10rpx;
-  position: relative;
-  aspect-ratio: 3/4;
-}
-.top-carousel .carousel-img {
-  position: absolute;
-  top: 0;
-  left: 0;
+.top-banner-item {
   width: 100%;
   height: 100%;
-  border-radius: 25rpx;
-  object-fit: cover;
+  position: relative;
+  overflow: hidden;
+  border-radius: 20rpx;
 }
+.top-banner-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+  border-radius: 20rpx;
+}
+/* 底部横向补充轮播：同宽 702rpx × 126rpx */
 .bottom-swiper {
-  width: 100vw;
-  padding: 0 20rpx;
-  box-sizing: border-box;
-}
-.bottom-swiper .wx-swiper-item {
   width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
+  height: 126rpx;
+  border-radius: 20rpx;
+  overflow: hidden;
+  background-color: #f5f5f5;
+}
+.bottom-swiper--spaced {
+  margin-top: 16rpx;
 }
 .bottom-img-wrapper {
   width: 100%;
-  height: 130rpx;
+  height: 100%;
   position: relative;
+  overflow: hidden;
+  border-radius: 20rpx;
 }
 .bottom-carousel-img {
-  position: absolute;
-  top: 0;
-  left: 0;
   width: 100%;
   height: 100%;
-  border-radius: 25rpx;
-  object-fit: cover;
-}
-.bottom-swiper .swiper-pagination {
-  bottom: 5rpx;
-}
-.bottom-swiper .swiper-pagination-bullet {
-  width: 6rpx;
-  height: 6rpx;
-  background: #fff;
-  opacity: 0.6;
-}
-.bottom-swiper .swiper-pagination-bullet-active {
-  background: #ff6700;
-  opacity: 1;
+  display: block;
+  border-radius: 20rpx;
 }
 </style>

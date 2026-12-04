@@ -1,7 +1,7 @@
 import 'dart:io';
-import 'package:admin_panel_flutter/src/features/kds_local/presentation/cashier_startup_fatal_page.dart';
-import 'package:admin_panel_flutter/src/features/kds_local/runtime/cashier_database_repair_service.dart';
-import 'package:admin_panel_flutter/src/features/kds_local/runtime/cashier_kds_storage.dart';
+import 'package:pos_app/src/features/kds_local/presentation/cashier_startup_fatal_page.dart';
+import 'package:pos_app/src/features/kds_local/runtime/cashier_database_repair_service.dart';
+import 'package:pos_app/src/features/kds_local/runtime/cashier_kds_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;

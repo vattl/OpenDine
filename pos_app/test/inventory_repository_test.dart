@@ -1,8 +1,8 @@
 import 'dart:convert';
 
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/data/real_inventory_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/domain/inventory_models.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/features/cashier_settings/data/real_inventory_repository.dart';
+import 'package:pos_app/src/features/cashier_settings/domain/inventory_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_http_transport.dart';
@@ -126,6 +126,7 @@ void main() {
       );
 
       final result = await repository.createPurchase(
+        commandKey: 'purchase-attempt-21',
         supplierId: 2,
         warehouseId: 3,
         items: const [
@@ -136,6 +137,7 @@ void main() {
       expect(result.id, 21);
       expect(result.status, 'PENDING_REVIEW');
       expect(jsonDecode(transport.requests.last.body!), {
+        'commandKey': 'purchase-attempt-21',
         'supplierId': 2,
         'warehouseId': 3,
         'items': [

@@ -1,5 +1,5 @@
-import 'package:admin_panel_flutter/src/features/kds_local/data/cashier_kds_database.dart';
-import 'package:admin_panel_flutter/src/features/kds_local/domain/cashier_kds_interaction_log.dart';
+import 'package:pos_app/src/features/kds_local/data/cashier_kds_database.dart';
+import 'package:pos_app/src/features/kds_local/domain/cashier_kds_interaction_log.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

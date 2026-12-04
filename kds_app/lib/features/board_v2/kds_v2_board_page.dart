@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 import 'package:kds_app/core/api/api_exception.dart';
 import 'package:kds_app/core/board/kds_line_wait_time.dart';
 import 'package:kds_app/core/config/kds_connection_mode.dart';
+import 'package:kds_app/core/diagnostics/kds_probe_service.dart';
 import 'package:kds_app/core/lan_v2/kds_dual_mode_transport.dart';
 import 'package:kds_app/core/lan_v2/kds_v2_models.dart';
 import 'package:kds_app/core/lan_v2/kds_v2_overlay.dart';
@@ -60,67 +61,26 @@ class _KdsV2BoardPageState extends ConsumerState<KdsV2BoardPage> {
   }
 
   Future<void> _showManualChannelDialog(KdsActiveChannel activeChannel) async {
+    if (!mounted || _channelDialogOpen) return;
+    _channelDialogOpen = true;
     final target = activeChannel == KdsActiveChannel.cloud
         ? KdsActiveChannel.lan
         : KdsActiveChannel.cloud;
-    await _showChannelSwitchDialog(
-      KdsChannelSwitchSuggestion(
-        targetChannel: target,
-        reason: '手动选择连接通道',
-        detectedAt: DateTime.now(),
-      ),
-      automaticSuggestion: false,
-    );
-  }
-
-  Future<void> _showChannelSwitchDialog(
-    KdsChannelSwitchSuggestion suggestion, {
-    required bool automaticSuggestion,
-  }) async {
-    if (!mounted || _channelDialogOpen) return;
-    _channelDialogOpen = true;
-    final target = suggestion.targetChannel;
     final targetLabel = target == KdsActiveChannel.lan ? '局域网代理' : '云端';
-    final title = automaticSuggestion
-        ? target == KdsActiveChannel.lan
-            ? '云端响应异常，切换到局域网代理？'
-            : '云端连接已恢复，切换回云端？'
-        : '切换到$targetLabel？';
+    final session = ref.read(sessionProvider);
     try {
       final confirmed = await showDialog<bool>(
         context: context,
-        barrierDismissible: false,
-        builder: (dialogContext) => AlertDialog(
-          title: Text(title),
-          content: Text(
-            '${suggestion.reason}。\n\n'
-            '确认后会先校验门店、权威游标和数据版本，再切换 HTTP 与实时连接；'
-            '取消则保持当前通道，待确认操作不会被清空。',
-          ),
-          actions: [
-            TextButton(
-              key: const ValueKey('channel-switch-stay'),
-              onPressed: () => Navigator.of(dialogContext).pop(false),
-              child: const Text('保持当前通道'),
-            ),
-            FilledButton.icon(
-              key: ValueKey('channel-switch-confirm-${target.value}'),
-              onPressed: () => Navigator.of(dialogContext).pop(true),
-              icon: Icon(target == KdsActiveChannel.lan
-                  ? Icons.lan_outlined
-                  : Icons.cloud_outlined),
-              label: Text('切换到$targetLabel'),
-            ),
-          ],
+        builder: (dialogContext) => _KdsDualChannelStatusDialog(
+          activeChannel: activeChannel,
+          targetChannel: target,
+          lanBase: session.apiBase,
+          cloudBase: session.cloudApiBase,
+          token: session.token ?? '',
+          shopId: session.device?.shopId ?? 1,
         ),
       );
-      if (!mounted) return;
-      if (confirmed != true) {
-        if (automaticSuggestion) {
-          _boardNotifier.dismissChannelSwitchSuggestion(target);
-        }
-        return;
-      }
+      if (!mounted || confirmed != true) return;
       try {
         await _boardNotifier.switchActiveChannel(target);
         if (!mounted) return;
@@ -133,6 +93,61 @@ class _KdsV2BoardPageState extends ConsumerState<KdsV2BoardPage> {
           SnackBar(content: Text('未能切换到$targetLabel：$error')),
         );
       }
+    } finally {
+      _channelDialogOpen = false;
+    }
+  }
+
+  Future<void> _showChannelSwitchDialog(
+    KdsChannelSwitchSuggestion suggestion, {
+    required bool automaticSuggestion,
+  }) async {
+    if (!mounted || _channelDialogOpen) return;
+    _channelDialogOpen = true;
+    final target = suggestion.targetChannel;
+    final isToLan = target == KdsActiveChannel.lan;
+    final targetLabel = isToLan ? '局域网模式' : '云端模式';
+    try {
+      // KDS-CA-2.0: 与收银端保持一致，断网自动切局域网、云端恢复自动切回云端，弹窗仅提示「我知道了」无需手动操作。
+      await _boardNotifier.switchActiveChannel(target);
+      if (!mounted) return;
+      final title = isToLan
+          ? '云端暂不可达，已自动切换至局域网模式'
+          : '云端已恢复，已自动切回云端模式';
+      final content = isToLan
+          ? '${suggestion.reason}。\n\n已自动切换为局域网通道继续接收收银端推送与离线划菜，等云端恢复后将自动切回云端并同步对齐。'
+          : '${suggestion.reason}。\n\n已自动切回云端通道，离线期间的划菜记录正在自动重放同步并与云端全量对齐。';
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: true,
+        builder: (dialogContext) => AlertDialog(
+          title: Row(
+            children: [
+              Icon(
+                isToLan ? Icons.lan_outlined : Icons.cloud_done_outlined,
+                color: isToLan
+                    ? const Color(0xFFD97706)
+                    : const Color(0xFF16A34A),
+              ),
+              const SizedBox(width: 8),
+              Expanded(child: Text(title)),
+            ],
+          ),
+          content: Text(content),
+          actions: [
+            FilledButton(
+              key: ValueKey('channel-switch-confirm-${target.value}'),
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('我知道了'),
+            ),
+          ],
+        ),
+      );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('自动切换$targetLabel暂未就绪：$error')),
+      );
     } finally {
       _channelDialogOpen = false;
     }
@@ -797,7 +812,7 @@ class _KdsV2ThreeFlowBoardState extends ConsumerState<KdsV2ThreeFlowBoard> {
                       const SizedBox(width: 8),
                       Flexible(
                         child: Text(
-                          '云端暂不可达：正在展示 ${state.cacheAgeSeconds ?? 0} 秒前的缓存数据，操作将进入待确认队列',
+                          '云端暂不可达：正在展示 ${state.cacheAgeSeconds ?? 0} 秒前的缓存数据（离线只读，恢复连接后可继续操作）',
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                             color: Colors.black87,
@@ -1445,6 +1460,15 @@ class _OrderGroupCard extends ConsumerWidget {
                                   .copyWith(color: Colors.white)),
                         ),
                       ),
+                      _DishChannelSourceIcon(
+                        channel: ref
+                                .read(kdsV2BoardProvider.notifier)
+                                .sourceChannelForDetail(first.detailId) ??
+                            ref.read(sessionProvider).activeChannel,
+                        isDegraded: first.raw['degraded_mode'] == true,
+                        isSyncedOffline: first.raw['degraded_mode'] != true &&
+                            '${first.raw['order_no'] ?? ''}'.startsWith('OFF'),
+                      ),
                       if (!isDoneQueue && anyHeld && enabled) ...[
                         _OrderAdvancePill(
                           label: '起菜',
@@ -1996,6 +2020,15 @@ class _DishGroupCard extends ConsumerWidget {
                           ),
                         ),
                       ),
+                      _DishChannelSourceIcon(
+                        channel: ref
+                                .read(kdsV2BoardProvider.notifier)
+                                .sourceChannelForDetail(first.detailId) ??
+                            ref.read(sessionProvider).activeChannel,
+                        isDegraded: first.raw['degraded_mode'] == true,
+                        isSyncedOffline: first.raw['degraded_mode'] != true &&
+                            '${first.raw['order_no'] ?? ''}'.startsWith('OFF'),
+                      ),
                       if (overlayStatus != null)
                         Padding(
                           padding: const EdgeInsets.only(right: 6),
@@ -2301,14 +2334,21 @@ class _DishGroupCard extends ConsumerWidget {
         return byWait != 0 ? byWait : a.detailId.compareTo(b.detailId);
       });
 
-    // 按 FIFO 挑选需要推进的明细行
+    // 按 FIFO 挑选需要推进的明细行，并按队列分批且去重 detailId，避免同明细跨队列合并触发 HTTP 400
+    final targetQueue = ordered.first.queue;
     var remaining = advanceCount;
     final targetLines = <KdsV2LineSlice>[];
+    final seenDetailIds = <int>{};
     for (final line in ordered) {
       if (remaining <= 0) break;
+      if (line.queue != targetQueue) continue;
+      if (!seenDetailIds.add(line.detailId)) continue;
       targetLines.add(line);
       remaining -= line.quantity;
     }
+    if (targetLines.isEmpty) return;
+    final effectiveCount =
+        advanceCount.clamp(1, targetLines.fold<int>(0, (s, l) => s + l.quantity));
 
     final single = targetLines.length == 1 ? targetLines.single : null;
     try {
@@ -2322,9 +2362,9 @@ class _DishGroupCard extends ConsumerWidget {
               detailIds: single == null
                   ? targetLines.map((line) => line.detailId).toList()
                   : const [],
-              fromQueue: ordered.first.queue,
+              fromQueue: targetQueue,
             ),
-            quantity: advanceCount,
+            quantity: effectiveCount,
             expectedRevision: single?.revision,
             expectedRevisions: single == null
                 ? {
@@ -3296,6 +3336,15 @@ class _DetailCardState extends ConsumerState<_DetailCard> {
                                   .copyWith(color: Colors.white)),
                         ),
                       ),
+                      _DishChannelSourceIcon(
+                        channel: ref
+                                .read(kdsV2BoardProvider.notifier)
+                                .sourceChannelForDetail(line.detailId) ??
+                            ref.read(sessionProvider).activeChannel,
+                        isDegraded: line.raw['degraded_mode'] == true,
+                        isSyncedOffline: line.raw['degraded_mode'] != true &&
+                            '${line.raw['order_no'] ?? ''}'.startsWith('OFF'),
+                      ),
                       if (line.overlayStatus != null)
                         Padding(
                           padding: const EdgeInsets.only(right: 6),
@@ -3506,19 +3555,26 @@ class _DetailCardState extends ConsumerState<_DetailCard> {
         raw['item_status'] == 2 ||
         raw['status'] == 'DONE';
 
+    final canLackOrRefund = !isCompleted &&
+        (widget.line.queue == 'pending_prep' ||
+            widget.line.queue == 'pending_cook');
+    final canRevoke = widget.line.queue == 'pending_cook' ||
+        widget.line.queue == 'ready_serve' ||
+        widget.line.queue == 'done';
+
     return [
-      (KdsV2CommandType.advanceItem, '推进明细'),
-      (KdsV2CommandType.revokeItem, '撤销明细'),
-      (KdsV2CommandType.lackItem, '缺货'),
-      (KdsV2CommandType.refundItem, '退菜'),
-      (KdsV2CommandType.rushItem, '催菜'),
+      if (!isCompleted) (KdsV2CommandType.advanceItem, '推进明细'),
+      if (canRevoke) (KdsV2CommandType.revokeItem, '撤销明细'),
+      if (canLackOrRefund) (KdsV2CommandType.lackItem, '缺货（沽清）'),
+      if (canLackOrRefund) (KdsV2CommandType.refundItem, '退菜'),
+      if (!isCompleted) (KdsV2CommandType.rushItem, '催菜'),
       if (!isCompleted && raw['held'] != true)
         (KdsV2CommandType.holdItem, '等叫'),
       if (!isCompleted && raw['held'] == true)
         (KdsV2CommandType.releaseItem, '起菜'),
-      (KdsV2CommandType.advanceOrder, '推进整单'),
-      (KdsV2CommandType.rushOrder, '催整单'),
-      (KdsV2CommandType.completeOrder, '完成整单'),
+      if (!isCompleted) (KdsV2CommandType.advanceOrder, '推进整单'),
+      if (!isCompleted) (KdsV2CommandType.rushOrder, '催整单'),
+      if (!isCompleted) (KdsV2CommandType.completeOrder, '完成整单'),
       if (widget.line.queue == 'done')
         (KdsV2CommandType.archiveOrder, '归档整单'),
     ];
@@ -3575,6 +3631,36 @@ class _DetailCardState extends ConsumerState<_DetailCard> {
         if (confirmed != true || !context.mounted) return;
         quantity = count;
       }
+      if (type == KdsV2CommandType.lackItem && quantity == null) {
+        // 缺货（沽清）会退菜并按门店配置联动售罄，操作不可撤销，需二次确认
+        final line0 = widget.line;
+        final unit0 = '${line0.raw['unit'] ?? '份'}';
+        var count = line0.quantity;
+        if (line0.quantity > 1) {
+          final selected = await showDialog<int>(
+            context: context,
+            barrierColor: Colors.black54,
+            builder: (dialogContext) => _QuantitySelectDialog(
+              dishName: line0.dishName,
+              unit: unit0,
+              totalCount: line0.quantity,
+              action: '缺货退',
+            ),
+          );
+          if (selected == null || !context.mounted) return;
+          count = selected;
+        }
+        if (!context.mounted) return;
+        final table0 = lineTableOrPickupCode(line0);
+        final confirmed = await _confirmAction(
+          context,
+          title: '确认缺货（沽清）？',
+          message: '$table0 · ${line0.dishName}\n将退掉 $count $unit0 并标记当前门店该菜品沽清，操作不可撤销。',
+          confirmLabel: '确认缺货沽清',
+        );
+        if (confirmed != true || !context.mounted) return;
+        quantity = count;
+      }
       if (type == KdsV2CommandType.revokeItem && quantity == null) {
         final line0 = widget.line;
         final unit0 = '${line0.raw['unit'] ?? '份'}';
@@ -3613,13 +3699,13 @@ class _DetailCardState extends ConsumerState<_DetailCard> {
       unawaited(SystemSound.play(SystemSoundType.click).catchError((_) {}));
       HapticFeedback.lightImpact();
 
-      // 按接口文档限定 from_queue：仅 advance/revoke/refund/advance_order
-      // 的 target 含该字段；rush/lack/hold/release/complete/archive 不下发，
-      // 避免严格校验的收银端拒收。
+      // 按接口文档限定 from_queue：advance/revoke/refund/lack/advance_order
+      // 必须携带当前队列，避免待配菜队列的缺货请求被服务端默认回落到待制作而失败。
       final needsFromQueue = const {
         KdsV2CommandType.advanceItem,
         KdsV2CommandType.revokeItem,
         KdsV2CommandType.refundItem,
+        KdsV2CommandType.lackItem,
         KdsV2CommandType.advanceOrder,
       }.contains(type);
       if (type == KdsV2CommandType.advanceOrder) {
@@ -3978,6 +4064,8 @@ class _RefundAlertBannerList extends StatelessWidget {
       builder: (context, alerts, _) {
         if (alerts.isEmpty) return const SizedBox.shrink();
 
+        final latest = alerts.first;
+        final totalCount = alerts.length;
         return Container(
           width: double.infinity,
           decoration: const BoxDecoration(
@@ -3991,72 +4079,517 @@ class _RefundAlertBannerList extends StatelessWidget {
             ],
           ),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+          child: Row(
             children: [
-              for (final alert in alerts)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 4),
-                  child: Row(
-                    children: [
-                      const Icon(Icons.warning_amber_rounded,
-                          color: Colors.white, size: 22),
-                      const SizedBox(width: 8),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 6, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: const Text(
-                          '退菜提醒',
-                          style: TextStyle(
-                            color: Color(0xFFC62828),
-                            fontWeight: FontWeight.w900,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          '${alert.tableOrPickupCode.isEmpty ? '' : '${alert.tableOrPickupCode} · '}${alert.dishName} x${alert.quantity}${alert.unit} 已退菜，请立即停止烹饪！',
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 14,
-                            fontWeight: FontWeight.bold,
-                          ),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      FilledButton(
-                        onPressed: onDismiss != null
-                            ? () => onDismiss!(alert.id)
-                            : null,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: Colors.white,
-                          foregroundColor: const Color(0xFFC62828),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 4),
-                          minimumSize: const Size(0, 30),
-                        ),
-                        child: const Text(
-                          '我知道了',
-                          style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 12,
-                          ),
-                        ),
-                      ),
-                    ],
+              const Icon(Icons.warning_amber_rounded,
+                  color: Colors.white, size: 22),
+              const SizedBox(width: 8),
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: Text(
+                  totalCount > 1 ? '退菜提醒 ($totalCount)' : '退菜提醒',
+                  style: const TextStyle(
+                    color: Color(0xFFC62828),
+                    fontWeight: FontWeight.w900,
+                    fontSize: 12,
                   ),
                 ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  totalCount > 1
+                      ? '${latest.tableOrPickupCode.isEmpty ? '' : '${latest.tableOrPickupCode} · '}${latest.dishName} x${latest.quantity}${latest.unit} 等共 $totalCount 项已退菜，请立即停止烹饪！'
+                      : '${latest.tableOrPickupCode.isEmpty ? '' : '${latest.tableOrPickupCode} · '}${latest.dishName} x${latest.quantity}${latest.unit} 已退菜，请立即停止烹饪！',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    fontWeight: FontWeight.bold,
+                  ),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              if (totalCount > 1) ...[
+                const SizedBox(width: 8),
+                OutlinedButton(
+                  onPressed: () => _showAllRefundAlertsDialog(context, alerts),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: Colors.white,
+                    side: const BorderSide(color: Colors.white70),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    minimumSize: const Size(0, 30),
+                  ),
+                  child: const Text(
+                    '查看全部',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                ),
+              ],
+              const SizedBox(width: 8),
+              FilledButton(
+                onPressed: () {
+                  if (totalCount == 1) {
+                    onDismiss?.call(latest.id);
+                  } else {
+                    for (final item in List.of(alerts)) {
+                      onDismiss?.call(item.id);
+                    }
+                  }
+                },
+                style: FilledButton.styleFrom(
+                  backgroundColor: Colors.white,
+                  foregroundColor: const Color(0xFFC62828),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  minimumSize: const Size(0, 30),
+                ),
+                child: Text(
+                  totalCount > 1 ? '全部知道了' : '我知道了',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 12,
+                  ),
+                ),
+              ),
             ],
           ),
         );
       },
+    );
+  }
+
+  void _showAllRefundAlertsDialog(
+    BuildContext context,
+    List<KdsRefundAlertItem> alerts,
+  ) {
+    showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Row(
+          children: [
+            const Icon(Icons.warning_amber_rounded, color: Color(0xFFC62828)),
+            const SizedBox(width: 8),
+            Text('退菜提醒清单（共 ${alerts.length} 项）'),
+          ],
+        ),
+        content: SizedBox(
+          width: 460,
+          height: (alerts.length * 48.0).clamp(120.0, 360.0),
+          child: ListView.separated(
+            itemCount: alerts.length,
+            separatorBuilder: (_, __) => const Divider(height: 1),
+            itemBuilder: (_, index) {
+              final alert = alerts[index];
+              return ListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  '${alert.tableOrPickupCode.isEmpty ? '' : '${alert.tableOrPickupCode} · '}${alert.dishName} x${alert.quantity}${alert.unit}',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: const Text('已退菜，请立即停止烹饪'),
+                trailing: TextButton(
+                  onPressed: () {
+                    onDismiss?.call(alert.id);
+                    if (alerts.length <= 1) {
+                      Navigator.of(dialogContext).pop();
+                    }
+                  },
+                  child: const Text('知道了'),
+                ),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(),
+            child: const Text('关闭'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFC62828),
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () {
+              for (final item in List.of(alerts)) {
+                onDismiss?.call(item.id);
+              }
+              Navigator.of(dialogContext).pop();
+            },
+            child: const Text('全部知道了'),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 菜品卡片头部微缩来源通道图标（局域网 / 云端），离线容灾单附带「离线单」或「已同步」标记。
+class _DishChannelSourceIcon extends StatelessWidget {
+  const _DishChannelSourceIcon({
+    required this.channel,
+    this.isDegraded = false,
+    this.isSyncedOffline = false,
+  });
+
+  final KdsActiveChannel channel;
+  final bool isDegraded;
+  final bool isSyncedOffline;
+
+  @override
+  Widget build(BuildContext context) {
+    final isLan = channel == KdsActiveChannel.lan;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (isDegraded)
+          Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: Tooltip(
+              message: '云端离线容灾单：恢复联网后自动同步对齐',
+              child: Container(
+                key: const ValueKey('dish-degraded-offline-badge'),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 4.5, vertical: 1.5),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFA000).withValues(alpha: 0.25),
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(
+                    color: const Color(0xFFFFCA28),
+                    width: 0.8,
+                  ),
+                ),
+                child: const Text(
+                  '离线单',
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFFFFE082),
+                    height: 1.1,
+                  ),
+                ),
+              ),
+            ),
+          )
+        else if (isSyncedOffline)
+          Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: Tooltip(
+              message: '离线容灾单已完成云端补录对齐',
+              child: Container(
+                key: const ValueKey('dish-synced-offline-badge'),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 4.5, vertical: 1.5),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF16A34A).withValues(alpha: 0.25),
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(
+                    color: const Color(0xFF4ADE80),
+                    width: 0.8,
+                  ),
+                ),
+                child: const Text(
+                  '已同步',
+                  style: TextStyle(
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF86EFAC),
+                    height: 1.1,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        Padding(
+          padding: const EdgeInsets.only(right: 5),
+          child: Tooltip(
+            message: isLan ? '局域网通道送达' : '云端通道送达',
+            child: Container(
+              key: ValueKey('dish-source-${channel.value}'),
+              width: 18,
+              height: 18,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: Colors.black26,
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(
+                  color: isLan
+                      ? const Color(0xFF81C784).withValues(alpha: 0.7)
+                      : const Color(0xFF90CAF9).withValues(alpha: 0.7),
+                  width: 0.7,
+                ),
+              ),
+              child: Icon(
+                isLan ? Icons.lan_outlined : Icons.cloud_outlined,
+                size: 11.5,
+                color:
+                    isLan ? const Color(0xFFA5D6A7) : const Color(0xFFBBDEFB),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 双通道连接状态查看与手动切换弹窗。
+class _KdsDualChannelStatusDialog extends StatefulWidget {
+  const _KdsDualChannelStatusDialog({
+    required this.activeChannel,
+    required this.targetChannel,
+    required this.lanBase,
+    required this.cloudBase,
+    required this.token,
+    required this.shopId,
+  });
+
+  final KdsActiveChannel activeChannel;
+  final KdsActiveChannel targetChannel;
+  final String lanBase;
+  final String cloudBase;
+  final String token;
+  final int shopId;
+
+  @override
+  State<_KdsDualChannelStatusDialog> createState() =>
+      _KdsDualChannelStatusDialogState();
+}
+
+class _KdsDualChannelStatusDialogState
+    extends State<_KdsDualChannelStatusDialog> {
+  bool _probing = true;
+  KdsProbeReport? _report;
+
+  @override
+  void initState() {
+    super.initState();
+    _runProbe();
+  }
+
+  Future<void> _runProbe() async {
+    setState(() => _probing = true);
+    try {
+      final report = await KdsProbeService.runFullProbe(
+        lanBase: widget.lanBase,
+        cloudBase: widget.cloudBase,
+        token: widget.token,
+        shopId: widget.shopId,
+      );
+      if (!mounted) return;
+      setState(() {
+        _report = report;
+        _probing = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _probing = false);
+    }
+  }
+
+  Widget _channelCard({
+    required String title,
+    required IconData icon,
+    required String baseUrl,
+    required bool isActive,
+    KdsProbeItemResult? httpResult,
+    KdsProbeItemResult? wsResult,
+  }) {
+    final activeColor =
+        isActive ? const Color(0xFF22C55E) : const Color(0xFF94A3B8);
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: const Color(0xFF1F242B),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: isActive
+              ? const Color(0xFF22C55E).withValues(alpha: 0.65)
+              : Colors.white12,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 17, color: activeColor),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: activeColor.withValues(alpha: 0.16),
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  isActive ? '当前活跃' : '备用通道',
+                  style: TextStyle(
+                    color: activeColor,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            baseUrl.trim().isEmpty ? '地址：未配置' : '地址：$baseUrl',
+            style: const TextStyle(color: Colors.white60, fontSize: 12),
+          ),
+          const SizedBox(height: 8),
+          if (_probing && httpResult == null)
+            const Row(
+              children: [
+                SizedBox(
+                  width: 12,
+                  height: 12,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+                SizedBox(width: 8),
+                Text(
+                  '正在探测 HTTP 与 WebSocket 连通性…',
+                  style: TextStyle(color: Colors.white54, fontSize: 12),
+                ),
+              ],
+            )
+          else ...[
+            _probeRow('HTTP', httpResult),
+            const SizedBox(height: 4),
+            _probeRow('WS', wsResult),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _probeRow(String label, KdsProbeItemResult? item) {
+    final ok = item?.isSuccess ?? false;
+    final color = item == null
+        ? Colors.white38
+        : (ok ? const Color(0xFF22C55E) : const Color(0xFFEF4444));
+    final text = item == null
+        ? '未探测'
+        : '${item.message}${item.durationMs > 0 ? ' (${item.durationMs}ms)' : ''}';
+    return Row(
+      children: [
+        Container(
+          width: 8,
+          height: 8,
+          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        ),
+        const SizedBox(width: 6),
+        SizedBox(
+          width: 40,
+          child: Text(
+            label,
+            style: const TextStyle(
+              color: Colors.white70,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        Expanded(
+          child: Text(
+            text,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(color: color, fontSize: 12),
+          ),
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final targetLabel =
+        widget.targetChannel == KdsActiveChannel.lan ? '局域网代理' : '云端';
+    return AlertDialog(
+      backgroundColor: const Color(0xFF161A20),
+      title: Row(
+        children: [
+          const Expanded(
+            child: Text(
+              '双通道连接状态',
+              style: TextStyle(color: Colors.white, fontSize: 17),
+            ),
+          ),
+          IconButton(
+            tooltip: '重新探测双通道',
+            onPressed: _probing ? null : _runProbe,
+            icon: _probing
+                ? const SizedBox(
+                    width: 16,
+                    height: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.refresh, color: Colors.white70, size: 20),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 480,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            _channelCard(
+              title: '局域网收银端代理',
+              icon: Icons.lan_outlined,
+              baseUrl: widget.lanBase,
+              isActive: widget.activeChannel == KdsActiveChannel.lan,
+              httpResult: _report?.lanHttp,
+              wsResult: _report?.lanWs,
+            ),
+            const SizedBox(height: 10),
+            _channelCard(
+              title: '云端主服务',
+              icon: Icons.cloud_outlined,
+              baseUrl: widget.cloudBase,
+              isActive: widget.activeChannel == KdsActiveChannel.cloud,
+              httpResult: _report?.cloudHttp,
+              wsResult: _report?.cloudWs,
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          key: const ValueKey('channel-switch-stay'),
+          onPressed: () => Navigator.of(context).pop(false),
+          child: const Text('保持当前通道'),
+        ),
+        FilledButton.icon(
+          key: ValueKey('channel-switch-confirm-${widget.targetChannel.value}'),
+          onPressed: () => Navigator.of(context).pop(true),
+          icon: Icon(
+            widget.targetChannel == KdsActiveChannel.lan
+                ? Icons.lan_outlined
+                : Icons.cloud_outlined,
+            size: 17,
+          ),
+          label: Text('切换到$targetLabel'),
+        ),
+      ],
     );
   }
 }

@@ -1,15 +1,16 @@
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/features/auth/data/access_approval_repository.dart';
-import 'package:admin_panel_flutter/src/features/auth/domain/access_approval_models.dart';
-import 'package:admin_panel_flutter/src/features/cashier_bills/data/cashier_bill_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_bills/domain/cashier_bill.dart';
-import 'package:admin_panel_flutter/src/features/cashier_bills/presentation/cashier_bill_page.dart';
-import 'package:admin_panel_flutter/src/features/cashier_member/data/cashier_member_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_member/domain/cashier_member.dart';
-import 'package:admin_panel_flutter/src/features/cashier_member/presentation/cashier_member_page.dart';
-import 'package:admin_panel_flutter/src/features/cashier_member/presentation/member_consumption_dialog.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/domain/cashier_settings.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/domain/receipt_preview_models.dart';
+import 'package:pos_app/src/features/cashier_bills/domain/bill_void_models.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/features/auth/data/access_approval_repository.dart';
+import 'package:pos_app/src/features/auth/domain/access_approval_models.dart';
+import 'package:pos_app/src/features/cashier_bills/data/cashier_bill_repository.dart';
+import 'package:pos_app/src/features/cashier_bills/domain/cashier_bill.dart';
+import 'package:pos_app/src/features/cashier_bills/presentation/cashier_bill_page.dart';
+import 'package:pos_app/src/features/cashier_member/data/cashier_member_repository.dart';
+import 'package:pos_app/src/features/cashier_member/domain/cashier_member.dart';
+import 'package:pos_app/src/features/cashier_member/presentation/cashier_member_page.dart';
+import 'package:pos_app/src/features/cashier_member/presentation/member_consumption_dialog.dart';
+import 'package:pos_app/src/features/cashier_settings/domain/cashier_settings.dart';
+import 'package:pos_app/src/features/cashier_settings/domain/receipt_preview_models.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +18,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'fake_http_transport.dart';
 
 class _FakeMemberRepository implements CashierMemberRepository {
+
+  @override
+  Future<List<DuplicateMemberGroup>> loadDuplicates() async => const [];
+
+  @override
+  Future<MemberMergeResult> mergeMembers({
+    required int primaryUserId,
+    required int secondaryUserId,
+    String reason = '管理员手动合并',
+  }) async => throw UnsupportedError('Member merge is outside this fixture');
+
+  @override
+  Future<int> mergeAllDuplicates() async =>
+      throw UnsupportedError('Batch member merge is outside this fixture');
+
   _FakeMemberRepository();
 
   final CashierMemberProfile profile = const CashierMemberProfile(
@@ -68,6 +84,10 @@ class _FakeMemberRepository implements CashierMemberRepository {
     required String phone,
     required double amount,
     required double giftAmount,
+    String paymentMethod = 'CASH',
+    String? idempotencyKey,
+    String? remark,
+    String? approvalToken,
   }) async =>
       const MemberRechargeResult(newBalance: 888.0);
 
@@ -115,11 +135,26 @@ class _FakeMemberRepository implements CashierMemberRepository {
   Future<int> batchSendCoupon({required int couponId}) async => 0;
 
   @override
+  Future<void> grantCouponToMember({
+    required int couponId,
+    required String phone,
+    String? openid,
+  }) async {}
+
+  @override
+  Future<List<CashierUserCoupon>> loadMemberCoupons({
+    required String openid,
+  }) async =>
+      const [];
+
+  @override
   Future<List<CashierPersonaTag>> loadPersonaTags({
     String? phone,
     int? memberId,
   }) async =>
       const [];
+
+
 }
 
 class _MockApprovalRepo implements AccessApprovalRepository {
@@ -223,6 +258,15 @@ class _MockApprovalRepo implements AccessApprovalRepository {
 }
 
 class _FakeBillRepository implements CashierBillRepository {
+
+  @override
+  Future<void> toggleTestMark({
+    required int orderId,
+    required bool targetIsTest,
+    bool rollbackMemberAssets = true,
+    String? remark,
+  }) async => throw UnsupportedError('Test marking is outside this fixture');
+
   _FakeBillRepository(this.bills);
 
   final List<CashierBill> bills;
@@ -283,6 +327,7 @@ class _FakeBillRepository implements CashierBillRepository {
   Future<void> unCheckout({
     required String orderNo,
     required String reason,
+    bool offlineRefundConfirmed = false,
     String? approvalToken,
   }) async {}
 
@@ -340,7 +385,30 @@ class _FakeBillRepository implements CashierBillRepository {
   @override
   Future<CashierAuditTimeline> loadAuditTimeline(String orderNo) async =>
       CashierAuditTimeline(orderNo: orderNo, events: const []);
+
+  @override
+  Future<Map<String, dynamic>> syncWechatPayment(String orderNo) async =>
+      const {'code': 0, 'msg': '微信对账成功'};
+
+  @override
+  Future<BillVoidPreviewResult> previewVoidOrder({required String orderNo}) async =>
+      BillVoidPreviewResult(orderNo: orderNo);
+
+  @override
+  Future<BillVoidSubmitResult> submitVoidOrder({
+    required String orderNo,
+    required String reason,
+    String? stockAction,
+    bool offlineRefundConfirmed = false,
+    String? approvalToken,
+  }) async =>
+      BillVoidSubmitResult(voidNo: 'VOID-TEST', orderNo: orderNo, status: 'COMPLETED', message: '作废成功');
+
+  @override
+  Future<BillVoidDetailResult> getVoidDetail({required String voidNo}) async =>
+      BillVoidDetailResult(voidNo: voidNo, orderNo: '', status: 'COMPLETED');
 }
+
 
 void main() {
   String? mockClipboardText;
@@ -413,10 +481,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // 点击列表中会员进入详情
-      final memberCard = find.text('王小二');
-      expect(memberCard, findsWidgets);
-      await tester.tap(memberCard.first);
+      // 通过查询入口搜索会员后进入详情工作台
+      await tester.enterText(
+        find.byKey(const Key('member-lookup-input')),
+        '王小二',
+      );
+      await tester.tap(find.byKey(const Key('member-lookup-submit-btn')));
       await tester.pumpAndSettle();
 
       // 验证会员详情顶部手机号脱敏
@@ -470,7 +540,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('王小二').first);
+      await tester.enterText(
+        find.byKey(const Key('member-lookup-input')),
+        '王小二',
+      );
+      await tester.tap(find.byKey(const Key('member-lookup-submit-btn')));
       await tester.pumpAndSettle();
 
       expect(find.text('138****8888'), findsOneWidget);
@@ -528,7 +602,11 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('王小二').first);
+      await tester.enterText(
+        find.byKey(const Key('member-lookup-input')),
+        '王小二',
+      );
+      await tester.tap(find.byKey(const Key('member-lookup-submit-btn')));
       await tester.pumpAndSettle();
 
       final copyBtn = find.byKey(const Key('member-detail-copy-phone-btn'));

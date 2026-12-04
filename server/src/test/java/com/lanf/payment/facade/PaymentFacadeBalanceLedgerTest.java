@@ -33,6 +33,23 @@ import static org.mockito.Mockito.when;
 class PaymentFacadeBalanceLedgerTest {
 
     @Test
+    void payByBalance_rejectsOriginalPriceAcknowledgementWhenFeatureIsOff() {
+        PaymentFacadeService service = new PaymentFacadeService();
+        IOrderService orderService = mock(IOrderService.class);
+        ReflectionTestUtils.setField(service, "orderService", orderService);
+        ReflectionTestUtils.setField(service, "paymentNotifyState", new PaymentNotifyState());
+        Map<String, String> params = new HashMap<>();
+        params.put("orderNo", "ORD-BAL-PRICE");
+        params.put("openid", "payer");
+        params.put("expectedBalanceFen", "5050");
+
+        R result = service.payByBalance(params);
+
+        org.junit.jupiter.api.Assertions.assertEquals(40937, result.get("code"));
+        verify(orderService, never()).getOne(any(Wrapper.class));
+    }
+
+    @Test
     void payByBalance_whenAuthoritativeLedgerFails_doesNotPersistPaidOrderOrFulfill() {
         PaymentFacadeService service = new PaymentFacadeService();
         IOrderService orderService = mock(IOrderService.class);
@@ -53,6 +70,10 @@ class PaymentFacadeBalanceLedgerTest {
         ReflectionTestUtils.setField(service, "paymentNinefoldService", ninefold);
         ReflectionTestUtils.setField(service, "paymentNotifyState", new PaymentNotifyState());
         ReflectionTestUtils.setField(service, "paymentSettlementLedgerHelper", ledgerHelper);
+        com.lanf.service.IShopMemberWalletService wallets = mock(com.lanf.service.IShopMemberWalletService.class);
+        ReflectionTestUtils.setField(service, "shopMemberWalletService", wallets);
+        when(wallets.isCrossShopBalanceEnabled(7)).thenReturn(true);
+        when(wallets.deductAndClearBalance(anyInt(), anyInt(), any(), any(), anyString())).thenReturn(true);
 
         Order order = new Order();
         order.setId(21);
@@ -71,7 +92,10 @@ class PaymentFacadeBalanceLedgerTest {
         payer.setId(9);
         payer.setPrincipal_balance(new BigDecimal("50.00"));
         payer.setGift_balance(BigDecimal.ZERO);
-        when(userService.getUserByOpenid("payer")).thenReturn(payer);
+        com.lanf.security.MemberAssetAccess memberAssets = mock(com.lanf.security.MemberAssetAccess.class);
+        ReflectionTestUtils.setField(service, "memberAssets", memberAssets);
+        when(memberAssets.requireOwner("payer")).thenReturn(9);
+        when(userService.getById(9)).thenReturn(payer);
         when(userService.subtractBalanceSplitIfEnough(9, new BigDecimal("50.00"), new BigDecimal("0.00")))
                 .thenReturn(true);
         when(ledgerHelper.recordAuthoritativePayment(any(Order.class), any(), any(), anyString()))

@@ -45,7 +45,11 @@
      - 前端在关键业务交互节点（如点餐、下单前、结账完成）调用 `GET /api/v1/subscribe/prompt-decision?scene=MEAL_PICKUP_READY&openid=xxx`。
      - 若台账表明该场景已有剩余配额 (`remain_quota > 0`) 或用户已被拉黑 (`is_blocked = 1`)，后端返回 `need_prompt: false`，前端完全跳过弹窗，达成极致静默体验；
      - 仅当配额耗尽 (`remain_quota <= 0`) 且场景有效时返回 `need_prompt: true` 与对应 `template_ids`，指导前端按需精准唤起微信授权。
-  4. **授权结果上报与配额流转 (`POST /api/v1/subscribe/report`)**：
+   3.1 **同场景多模板支持（零前端代码改动动态扩充模板）**：
+      - 后端配置表 	_subscribe_scene_template 联合唯一约束升级为 (scene_code, template_id)，支持同一场景编码下配置任意多个不同微信模板；
+      - 小程序前端入参保持不变（仍按 scene=ORDER_PICKUP 请求），后端自动聚合该场景下全部激活模板并评估额度，将缺失额度的模板一同返回供用户一次性弹窗勾选；
+      - 下发消息时支持智能选板（优先选用用户已持有额度的模板），支持新老模板无缝轮转与扩充。
+   4. **授权结果上报与配额流转 (`POST /api/v1/subscribe/report`)**：
      - 前端执行 `wx.requestSubscribeMessage` 后，将各模板的状态（`accept`/`reject`/`ban`）回传服务端。
      - 服务端根据上报结果原子递增剩余额度（`accept`）或标记拒收/拉黑（`reject`/`ban`）。
   5. **业务消息下发核销与 43101 自愈补偿**：
@@ -377,12 +381,18 @@ otice: 顾客扫码开票提示文案
 ### 2. 标准远程 MCP 工具协议 (`/mcp/v1/*`)
 > **试点门店与开放说明**：菜品查询相关 MCP 工具（`get_store_menu` 与 `get_dish_profile`）已全面**解除门店限制**，支持传入任意合法 `shop_id`（缺省默认为 3）查询对应门店的真实在售菜单与菜品画像；点餐会话/桌台/下单履约类写操作工具（`get_store_tables`, `create_dining_session`, `submit_order` 等）当前试点仍限定为 **`shop_id=3`**（深圳宝安试点门店），非 3 号门店一律阻断并返回 HTTP 403 `SHOP_NOT_SUPPORTED_FOR_MCP`。
 
-- **`GET /mcp/v1/tools`**：查询智能点餐支持的标准 MCP 工具声明（`get_store_menu`, `get_dish_profile`, `get_store_tables`, `create_dining_session`, `solve_meal_plan`, `adjust_meal_plan`, `validate_order_draft`, `submit_order`, `chat_with_llm`）。返回各工具的标准 JSON Schema 格式 `inputSchema`。
+- **`GET /mcp/v1/tools`**：查询支持的标准 MCP 工具声明（包含 T1~T7 C端智能配餐与 T8~T12 B端经营参谋与供应链工具：`get_store_menu`, `get_dish_profile`, `get_store_tables`, `create_dining_session`, `solve_meal_plan`, `adjust_meal_plan`, `validate_order_draft`, `submit_order`, `chat_with_llm`, `get_store_operation_metrics`, `analyze_menu_profit_matrix`, `get_kds_load_and_bottleneck`, `apply_profit_boost_strategy`, `calc_factory_supply_plan`）。返回各工具的标准 JSON Schema 格式 `inputSchema`。
 - **`POST /mcp/v1/tools/{toolName}`**：路径参数风格执行 MCP 工具调用，请求体 `{"arguments": {...}}`，返回 MCP Tool Execution 协议结构 `{"content": [{"type": "text", "text": "..."}], "isError": false}`。
 - **`POST /mcp/v1/tools/execute`**：网关/Dify 格式通用执行入口，请求体 `{"name": "tool_name", "arguments": {...}}`。
 - **`GET /mcp/v1/tables`**：MCP 门店桌台查询 HTTP 端点。入参 `shop_id`（固定为3）、可选 `status`（0: 空闲可入座/下桌, 1: 就餐中, 2: 待清台）、可选 `area_code`（hall 大厅/box 包厢/patio 外摆）。返回桌台列表、各状态计数及空闲可用桌号列表 `available_tables`。
 - **新增桌台 MCP 工具 (`get_store_tables`)**：在 `GET /mcp/v1/tools` 中注册，外部 Agent 可通过此工具查询门店桌台实时占用、各区域分类及空闲桌号列表，支持 Agent 精确下桌与开台推荐。
-- **`POST /mcp/v1/chat`**：MCP 大模型自然语言调用接口。请求体 `{"prompt": "...", "shop_id": 3, "messages": [...]}`，服务端内部自动注入试点门店真实在售菜单与 System Prompt，请求配置的大模型（OpenAI/DeepSeek/火山方舟等）并返回推理回复。
+- **`POST /mcp/v1/chat`**：MCP 大模型自然语言调用接口。请求体 `{"prompt": "...", "shop_id": 3, "mode": "customer|merchant", "messages": [...]}`。支持 C端点餐助手与 B端经营助手双核模式；在 `mode: "merchant"` 下自动注入无幻觉真实经营数据快照（50万分日均拆解、55:25:20结构、KDS烤台积压与ROP安全库存），请求配置的大模型生成专业建议。
+- **B端经营参谋与供应链调度 MCP 工具集 (T8~T12)**：
+  - `get_store_operation_metrics`：查询门店真实流水、日均 50 万分（5000元）差距拆解与 55:25:20 黄金品类结构比（烤串:酒水:凉菜/副菜）。
+  - `analyze_menu_profit_matrix`：基于 Kasavana-Smith 菜品四象限（Star/Plowhorse/Puzzle/Dog）分类与 Apriori 强关联规则换购（+1200分精酿/拉皮）。
+  - `get_kds_load_and_bottleneck`：KDS 实时各档口积压串数、利特尔法则出餐时延评估与炭火烤台溢出诊断（>300串警戒红线触发泄洪）。
+  - `apply_profit_boost_strategy`：【高风险写操作】下发调价/配餐权重与泄洪策略（支持 `BALANCED`, `PROFIT_MAX`, `RELIEVE_GRILL`, `LATE_NIGHT_PUB`），必须店长二次确认（`manager_confirmed=true`）与幂等键防线。
+  - `calc_factory_supply_plan`：中央工厂穿透式穿串 BOM 成本分摊（固定成本摊薄 50分/串）与 ROP 安全库存自动补货计算。
 - **`GET /mcp/v1/config`**：大模型环境变量配置探测接口。返回当前生效的模型、API 地址、超时时长、代理及脱敏后的密钥状态。
 - **大模型 MCP 工具 (`chat_with_llm`)**：在 `GET /mcp/v1/tools` 中暴露，支持外部 MCP 智能体直接调用大模型推理。
 - **环境变量配置优先级与网络调优**：
@@ -642,6 +652,7 @@ otice: 顾客扫码开票提示文案
          "channel": "wechat",
          "paidYuan": 88.00,
          "diningType": "打包",
+         "platform": "cashier",
          "goodsItems": [
            { "goodsId": 1001, "goodsName": "挪威三文鱼刺身", "categoryId": 10, "price": 88.00, "quantity": 1 }
          ]
@@ -650,6 +661,7 @@ otice: 顾客扫码开票提示文案
      - **权限**：`payment:config:read`。
      - **功能**：规则试算模拟器。根据输入上下文完整模拟路由链决策，返回命中规则 ID、规则名称、目标商户 Key、商户就绪状态、最终生效商户 Key 及若商户凭据未就绪时的自动回退降级说明。
 - **多条件匹配引擎维度（PaymentRoutingRuleMatcher）**：
+  - **支付平台/终端维度（`platforms`）**：支持字符串数组（如 `["cashier"]` 收银端、`["mini_program"]` 小程序），支持语义归一化（`cashier`/`pos`/`收银端`/`收银台` 映射至 `cashier`；`mini_program`/`mp`/`小程序` 映射至 `mini_program`）。收银端扫码支付与付款码支付自动注入 `cashier`，小程序 JSAPI 支付自动注入 `mini_program`。
   - **就餐方式（`diningTypes`）**：支持字符串数组（如 `["堂食", "打包", "自提"]`），大小写/空格自愈比对。
   - **实付金额区间（`minPaidYuan` / `maxPaidYuan`）**：闭区间判断。
   - **菜品商品明细（`goodsMatch`）**：
@@ -948,6 +960,41 @@ otice: 顾客扫码开票提示文案
      - 单店账号跨店查询受 `AdminShopScopeGuard` 强制校验，非本店 ID 返回 `code=4003`。
      - 总部超级管理员可显式传入 `allShops=true` 进行全连锁全量查询。
 
+## 门店会员列表查询极速优化与数据库性能根治（D024 / v1.2.302）
+
+- **端点**：`POST /admin/order/getUserInfo`、`POST /admin/order/getAllUser`、`GET /admin/member/stats` 及 `AdminReportController` 报表接口
+- **变更背景与痛点**：
+  - 客户端（收银端）调用 `POST /admin/order/getUserInfo` 与 `GET /admin/member/stats` 时由于包含对 `t_order` 几十万历史订单的子查询扫描，导致数据库 CPU 飙升、查询阻塞甚至 12s 超时。
+  - 1号店（系统默认总店）所有有效会员本就拥有总店钱包与总店资格，原本却执行全量订单扫描；收银员输入手机号搜索时，原派生表会先全量扫描几十万行订单再去过滤手机号，体验极差。
+- **重构机制与优化收益**：
+  1. **总店（shopId = 1）短路极速直查**：
+     - 在 Mapper（`userShopMemberFilter`）、服务层（`applyShopMemberFilter`）及控制器统计层明确总店全量会员归属规则：总店直接查询 `t_user` 有效会员，跳过对数十万 `t_order` 订单的全部扫描，响应时间从 12000ms 降至 2~5ms。
+  2. **精确搜索短路优化（query / phone）**：
+     - 当收银员输入手机号或关键词搜索时，外层匹配命中记录极少（通常 1~2 条），分店判断自动采用轻量级 `EXISTS` 索引探测，消除大表派生表物化排序，即搜即显（1~3ms）。
+  3. **分店（shopId > 1）列表分页独立小结果集**：
+     - 分店列表分页仅查该分店自己的订单（`shop_id = #{shopId}`），彻底剥离历史未标记总店订单的庞大包袱，严格利用覆盖索引。
+  4. **全套索引深度加固（V066 + V067 迁移）**：
+     - `t_user` 新增 `idx_user_phone (phone)`、`idx_user_time (time)`、`idx_user_phone_time (phone, time)` 复合索引。
+     - `t_shop_member_wallet` 新增 `idx_wallet_shop_user (shop_id, user_id)` 覆盖索引。
+     - `t_order` 与 `t_member_recharge` 增加 `(shop_id, openid)` / `(shop_id, pay_openid)` / `(shop_id, user_id)` 覆盖索引。
+
+- **端点**：`POST /admin/order/getUserInfo`、`POST /admin/order/getAllUser` 及 `AdminUserController` 时段统计接口
+- **变更背景与痛点**：
+  - 客户端（收银端）调用 `POST /admin/order/getUserInfo`（即使传 `includeStats: false`）因携带 `X-Shop-Id: 1` 触发 `userShopMemberFilter`。
+  - 原实现使用 5 个由 `OR` 串联的独立 `IN (SELECT ...)` 子查询，MySQL 优化器无法应用 Semi-Join（半连接）物化，退化为对 `t_user` 逐行执行相关子查询（Correlated Subquery），并在 `t_order` 等大表上发生循环全表扫描，耗时超过 12 秒导致客户端超时。
+- **重构机制与优化收益**：
+  1. **SQL 结构升维（派生表 UNION + 单列 Semi-Join）**：
+     - 将原 5 个独立的 `OR` 子查询归一收敛为单一派生表（`SELECT openid FROM (...) _shop_members`）。
+     - 派生表内使用 `UNION` 聚合去重所有在当前门店产生过交易订单（下单人/付款人）、充值记录、或持有分店钱包的会员 `openid`。
+     - 外层统一采用 `AND u.openid IN (SELECT openid FROM (...) _shop_members)`，促使 MySQL 优化器单次物化去重临时表，主表通过 O(1) 索引半连接快速匹配。
+  2. **覆盖索引加固（V066 迁移）**：
+     - 新增覆盖索引 `t_order(shop_id, openid)` 与 `t_order(shop_id, pay_openid)`。
+     - 新增覆盖索引 `t_member_recharge(shop_id, openid)` 与 `t_member_recharge(shop_id, user_id)`。
+     - 子查询分支全部走覆盖索引范围扫描（Covering Index Scan），彻底消除大表回表与全表扫。
+  3. **服务层与 Mapper 全面对齐**：
+     - 同步重构 `UserMapper.xml` 中的 `userShopMemberFilter`。
+     - 同步重构 `IUserServiceImpl.applyShopMemberFilter`，保持逻辑一致并杜绝所有相关统计接口的潜在卡死风险。
+
 ## 会员接口仅返回绑定手机号的有效会员（v1.2.301）
 
 - **端点**：
@@ -1010,7 +1057,7 @@ otice: 顾客扫码开票提示文案
    - 门店上下文约束：必须明确归属门店（通过请求头 `X-Shop-Id` 或请求体 `shop_id` / `shopId`），缺失返回 `code=4001, msg="必须在指定门店上下文下执行加积分操作"`。
    - 安全审计日志：记录包含 `adminId`、`shopId`、`openid`、`points` 的安全日志。
 4. **用户列表与统计隔离（`POST /admin/order/getUserInfo`）**：
-   - 支持 `storeOnly=true` 参数；门店角色管理员访问时自动生效 `storeOnly=true` 与 `includeStats=true`。
+   - 支持 `storeOnly=true` 与 `includeStats` 参数；门店角色管理员访问时自动限定当前门店范围。若显式传 `includeStats=false`，将跳过昂贵的 `t_order` 聚合走轻量分页（专为收银端分批快速拉取设计，响应时间从数秒降至毫秒级）；未显式传时为兼容旧逻辑保持 `includeStats=true`。
    - 数据边界：仅展示在当前门店产生消费记录的会员及当前门店维度的累计消费金额。
 5. **会员统计数据隔离（`GET /admin/member/stats`）**：
    - 支持参数 `shopId` 与 `allShops`。
@@ -1447,7 +1494,9 @@ otice: 顾客扫码开票提示文案
 ## 运营后台门店菜单拖拽排序契约（多门店确定性修复）
 
 - **接口**：`POST /admin/category/sort`
-- **请求体**：`{"id": 被拖拽类目ID, "targetIndex": 拖拽后的目标位置（1-based 显示位置）}`
+- **请求体**：
+  - **批量全量排序（推荐，WI-083）**：支持 `{"categoryIds": [id1, id2, ...]}`、`[id1, id2, ...]`、`{"ids": [...]}` 或 `{"categoryList": [{"id": ...}, ...]}`，一次性将全部分类按指定顺序原子生效并同步更新 `t_category.sorting` 及门店覆盖。
+  - **单项拖拽兼容**：`{"id": 被拖拽类目ID, "targetIndex": 拖拽后的目标位置（1-based 显示位置）}`
   - 传 `0` 等价于移到首位；越界自动收敛到首/末位；`targetIndex` 与当前位置一致时直接成功不落库。
 - **门店上下文**：必须携带 `X-Shop-Id` 或 `X-Shop-Code`；服务端只信任拦截器解析且鉴权后的当前门店。
 - **分类排序语义**：
@@ -2008,6 +2057,7 @@ otice: 顾客扫码开票提示文案
 ### WI-069 日结页面统一上下文聚合接口与参数别名兼容（2026-10-25）
 
 - **统一上下文接口 `GET /admin/daily/context`（权限 `daily:settle|report:view`）**：
+  - 新增参数 `merchant_key`（可选，默认 `ALL`）：默认查看全量门店数据，支持传商户标识切片日结（如 `default`、`small_amount`），响应返回 `available_merchants` 与 `current_merchant_key`。
   - 单次调用返回日结工作台所需全部数据，彻底消除以往前端分散并发调用 `pre-check`、`summary`、`byChannel` 导致的参数不一致、多重网络延迟与数据不对称问题。
   - 请求参数：`stat_date`（目标结算日，可选）、`date`（别名，可选）、`minutes`（超时未支付外卖阈值分钟数，默认 30）。
   - 若目标营业日已结（已归档快照）：
@@ -2806,7 +2856,7 @@ POST /admin/reports/exports 与 POST /admin/logs/archive-search 的成功响应�
 2. `PUT /admin/shop/notification-config`：修改门店出餐超时动态阈值配置（`prep_timeout_minutes` 合法范围 `5~120` 分钟）。
 3. `GET /cashier/notifications/sync`（别名 `GET /api/v1/notifications/sync`）：断线重连后按 `last_seq_id` 增量拉取未读且未过期的通知列表及 `server_head_seq_id`。
 4. `POST /cashier/notifications/ack`（别名 `POST /api/v1/notifications/ack`）：批量确认消息已读并向同门店所有收银终端广播 `ALERT_DISMISSED`。
-5. `GET /config/subscribe-templates`：新增返回 `templates.couponGranted`、`templates.couponExpiring` 供小程序端订阅优惠券到账与临期通知。
+5. `GET /config/subscribe-templates`：返回系统与已启用场景的微信订阅模板，包括 `orderStatus`、`pickupNotice`、`couponGranted`、`couponReceived`、`couponExpiring`、`orderDelivery`（订单配送）、`takeoutOrder`（外卖接单）、`pointsChange`（积分变动）、`lotteryResult`（中奖通知）、`refundResult`（订单退款）。
 6. `GET /user/notifications/sync` 与 `POST /user/notifications/ack`（Phase 2 / WI-079）：C端小程序专用增量同步与已读确认入口，支持 `X-User-Token` 自动绑定 `openid` 并拦截跨用户越权请求（返回 `403`）。
 7. 新增 Phase 2 实时事件：
    - `COUPON_EXPIRING_SOON` (`P2`, `BOTTOM_SNACKBAR`)：优惠券临期提醒（默认过期前 120 分钟扫描触发，在线推送底部悬浮条，离线降级微信订阅消息）。
@@ -2866,7 +2916,7 @@ POST /admin/reports/exports 与 POST /admin/logs/archive-search 的成功响应�
 
 ### 1. 业务背景与协作模型
 为实现「飞书群/机器人接收素材 → 自动下载沉淀收件箱 → 本地主控轮询拉取 → 识别平台并落地百度同步盘 → 触发本地 AI Worker 处理 → 结果发回飞书」的业务闭环：
-- **飞书事件订阅推送**：配置回调地址为 `POST https://laofei.com.cn/feishu/callback`，订阅 `im.message.receive_v1` 事件；
+- **飞书事件订阅推送**：配置回调地址为 `POST https://opendine.example.com/feishu/callback`，订阅 `im.message.receive_v1` 事件；
 - **收件箱持久化（/data/bbq_inbox/）**：每条收到消息独立创建 `{yyyyMMdd_HHmmss}_{message_id}` 子目录，写入标准 `meta.json`，并由服务端后台自动获取 `tenant_access_token` 下载图片与视频原文件至 `media/` 目录下；
 - **本地主控拉取与确认**：本地主控轮询 `GET /bbq/inbox` 获取 `downloaded=true` 的就绪素材列表，通过暴露的静态 URL 下载素材，处理完毕调用 `POST /bbq/inbox/ack` 进行归档防重。
 
@@ -2893,9 +2943,9 @@ POST /admin/reports/exports 与 POST /admin/logs/archive-search 的成功响应�
     "items": [
       {
         "inbox_id": "20261031_100001_om_xxx",
-        "meta_url": "https://laofei.com.cn/bbq/inbox/20261031_100001_om_xxx/meta.json",
+        "meta_url": "https://opendine.example.com/bbq/inbox/20261031_100001_om_xxx/meta.json",
         "media_urls": [
-          "https://laofei.com.cn/bbq/inbox/20261031_100001_om_xxx/media/1.jpg"
+          "https://opendine.example.com/bbq/inbox/20261031_100001_om_xxx/media/1.jpg"
         ],
         "downloaded": true
       }
@@ -2919,3 +2969,43 @@ POST /admin/reports/exports 与 POST /admin/logs/archive-search 的成功响应�
 #### 2.4 静态素材下载与查看（GET /bbq/inbox/{inboxId}/**）
 - **用途**：供本地主控或浏览器直接流式下载 `meta.json` 及 `media/` 原文件；
 - **安全**：严密防范 `..` 路径穿越攻击，确保仅能在子目录授权范围内读取。
+
+
+- **收银端主动核验并同步微信支付状态（`POST /cashier/order/sync-wechat`）**：
+  - 支持参数 `order_no` / `orderNo`。
+  - 功能：当顾客手机端已扣款成功但回调因网络抖动、服务器重启或异常未能及时入账导致前端仍显示未结账时，收银端可直接触发本接口（或由普通结账自动检测触发对账），服务端主动向微信支付网关发起查单核验。
+  - 自动入账：若微信端已处于 `SUCCESS`，服务端自动补录入账流水、更新订单为已结账并清台；结账接口与强制结账同时支持检测到已支付时直接幂等结账成功，杜绝 `UnexpectedRollbackException` 与重复扣款。
+
+### WI-091：账单作废与关联数据一致性方案（Bill Void & Ledger Consistency）
+
+1. **业务边界明确（作废终止 vs 反结账重开）**：
+   - **反结账（`unCheckout`）**：仅回退至待结账（`unsettled`），重新占用桌台，允许继续加菜或重新支付，开启新的支付周期。
+   - **账单作废（`void`）**：终止清算该账单，状态变更为 `cancel`，终态不可再次结账；桌台根据该桌是否存在其他有效订单动态重算金额或释放，杜绝粗暴清空整桌。
+
+2. **资金守恒与逆操作闭环**：
+   - 资金计算严格满足公式：`剩余应退金额 = 原成功实收 - 已成功退款 - 已成功资金冲正`。
+   - 修复部分退款重复冲正缺陷：严禁先退部分款后再全额冲正造成超额退款。
+   - 会员余额支付退款按原消费本金与赠送金比例拆解精准返还至会员钱包。
+   - 挂账已回款退款与未结应收撤销拆解，释放授信占用。
+   - 现金退款强制执行线下已确认门禁（`offlineConfirmed`），并实时绑定当前活跃钱箱流水。
+   - 优惠券核销关系自动解除并恢复可用；KDS通知作废；外卖未送达配送自动取消；在途收款意向自动清理。
+   - 已封账历史营业日账单作废，严格保留历史日结快照，在当前处理营业日生成跨期账务调整记录（`t_financial_adjustment`），杜绝静默覆写历史。
+
+3. **接口规范**：
+   - **作废预检查与预览**：
+     - `GET /admin/orders/{orderNo}/void/preview`（或 `POST /admin/orders/{orderNo}/void/preview`、`/cashier/orders/{orderNo}/void/preview`、`/api/pos/orders/{orderNo}/void/preview`）
+     - 权限：`order:operate|cashier:operate`
+     - 响应：返回是否可作废（`canVoid`）、阻断原因（`blockers`）、各渠道应退明细（`channelRefunds`）、挂账明细、钱箱状态、所属营业日及是否已封账跨期。
+   - **提交账单作废**：
+     - `POST /admin/orders/{orderNo}/void`（或 `POST /cashier/orders/{orderNo}/void`、`/api/pos/orders/{orderNo}/void`）
+     - 权限：`order:operate|cashier:operate`
+     - 请求体：
+       - `reason`（String，必填）：作废原因；
+       - `orderVersion`（Integer，可选）：订单乐观锁版本号（防并发冲突）；
+       - `offlineConfirmed`（Boolean，可选）：线下现金退款已确认标记（涉及现金退款时必填 true）；
+       - `idempotencyKey`（String，可选）：幂等防重键。
+     - 响应：返回作废工单号（`voidNo`）、终态（`status=COMPLETED/PROCESSING/MANUAL_INTERVENTION`）、已完成步骤与失败步骤明细。
+   - **查询作废工单详情与执行时间线**：
+     - `GET /admin/orders/void/{voidNo}`（或 `GET /cashier/orders/void/{voidNo}`、`/api/pos/orders/void/{voidNo}`）
+     - 权限：`order:view|cashier:operate`
+     - 响应：返回工单主表与步骤明细表（`t_order_void_step`）全链路时间线。

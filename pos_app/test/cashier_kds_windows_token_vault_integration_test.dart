@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
-import 'package:admin_panel_flutter/src/features/kds_local/runtime/cashier_kds_token_vault.dart';
+import 'package:pos_app/src/features/kds_local/runtime/cashier_kds_token_vault.dart';
 // These registrations intentionally exercise the real Windows FFI plugins.
 // ignore: depend_on_referenced_packages
 import 'package:flutter_secure_storage_windows/flutter_secure_storage_windows.dart';

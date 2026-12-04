@@ -1075,7 +1075,8 @@ public class KdsReplicationService {
         dto.setNumber_of_diners(text(payload, "number_of_diners"));
         dto.setRemark(text(payload, "remark"));
         dto.setDineInOrTakeOut(fulfillment(text(payload, "fulfillment_type")));
-        dto.setMerchantId("1");
+        String repMerchantId = cloudText(payload, "merchant_id", "merchantId");
+        dto.setMerchantId(StringUtils.hasText(repMerchantId) ? repMerchantId : "1");
         dto.setOpenid(cloudText(payload, "openid", "cashier-replication-shop-" + shopId));
         Long createdAt = nullableLong(payload, "created_at_ms");
         if (createdAt != null) {

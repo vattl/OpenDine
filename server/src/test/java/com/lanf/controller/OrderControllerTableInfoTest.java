@@ -51,6 +51,7 @@ class OrderControllerTableInfoTest {
 
         Order orderA = new Order();
         orderA.setId(101);
+        orderA.setDineInOrTakeOut("堂食");
         orderA.setOrder_no("ORD-A");
         orderA.setTable_number("A02");
         orderA.setOpenid("user_A");
@@ -60,6 +61,7 @@ class OrderControllerTableInfoTest {
 
         Order orderB = new Order();
         orderB.setId(102);
+        orderB.setDineInOrTakeOut("堂食");
         orderB.setOrder_no("ORD-B");
         orderB.setTable_number("A02");
         orderB.setOpenid("user_B");
@@ -83,6 +85,10 @@ class OrderControllerTableInfoTest {
             return null;
         });
 
+        com.lanf.service.DiningAdmission dining = mock(com.lanf.service.DiningAdmission.class);
+        when(dining.admitted(101,"user_A")).thenReturn(true);
+        when(dining.admitted(102,"user_B")).thenReturn(true);
+        ReflectionTestUtils.setField(controller,"diningAdmission",dining);
         // Customer A requests table info for A02
         MockHttpServletRequest requestA = new MockHttpServletRequest();
         requestA.setAttribute(UserIdentityInterceptor.ATTR_USER_OPENID, "user_A");

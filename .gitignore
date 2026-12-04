@@ -37,6 +37,7 @@ miniprogram/.wx/
 # 环境 / 密钥
 .env
 .env.*
+!.env.example
 *.pem
 *.pfx
 *.p12
@@ -55,3 +56,6 @@ miniprogram/.wx/
 .DS_Store
 Thumbs.db
 *.log
+
+__pycache__/
+*.pyc

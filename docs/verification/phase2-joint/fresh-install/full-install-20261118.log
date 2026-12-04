@@ -1,0 +1,100 @@
+Stage: verify empty MySQL 8 database and acquire bootstrap lock
+Stage: import fresh-install baseline
+Stage: seed role catalog
+Stage: seed API permission catalog
+Stage: apply V007__audit.sql
+Stage: apply V008__kds_cloud_authority.sql
+Stage: apply V009__kds_device_token_lifecycle.sql
+Stage: apply V010__kds_cloud_authority_fail_closed.sql
+Stage: apply V011__kds_device_pairing_ticket.sql
+Stage: apply V012__kds_v2_retention_archive.sql
+Stage: apply V013__kds_shop_pin.sql
+Stage: apply V014__payment_ledger.sql
+Stage: apply V015__drawer_session_and_cash_movement.sql
+Stage: apply V016__daily_close_snapshot_and_precheck.sql
+Stage: apply V017__reconciliation_and_channel_statement.sql
+Stage: apply V018__backfill_and_cutover.sql
+Stage: apply V019__ui013_daily_close_idempotency.sql
+Stage: apply V020__pos_access_control_v2.sql
+Stage: apply V021__member_recharge_shift_and_daily_close.sql
+Stage: apply V022__wechat_native_payment_attempt.sql
+Stage: apply V023__wechat_micropay.sql
+Stage: apply V024__clean_terminal_active_keys.sql
+Stage: apply V025__shop_member_wallet_and_clearing.sql
+Stage: apply V026__app_version_cross_platform_upgrade.sql
+Stage: apply V027__payment_merchant_commercialization.sql
+Stage: apply V028__receivables_system.sql
+Stage: apply V029__wechat_jsapi_payment_attempt.sql
+Stage: apply V030__admin_app_version_permissions.sql
+Stage: apply V031__daily_close_receivable_reversal.sql
+Stage: apply V032__cashier_order_hang.sql
+Stage: apply V033__payment_merchant_binding_hardening.sql
+Stage: apply V034__combo_commercialization.sql
+Stage: apply V035__payment_routing_rules.sql
+Stage: apply V036__unified_certificate_upload_permissions.sql
+Stage: apply V037__approval_binding_version.sql
+Stage: apply V038__approval_token_envelope.sql
+Stage: apply V039__table_area_partitioning.sql
+Stage: apply V040__approval_permission_and_rate_limit.sql
+Stage: apply V041__authorization_mapping_authority.sql
+Stage: apply V042__high_risk_action_role_migration.sql
+Stage: apply V043__approval_schema_convergence.sql
+Stage: apply V044__ai_smart_dining_and_food_profile.sql
+Stage: apply V045__order_detail_client_line_non_unique.sql
+Stage: apply V046__daily_context_permission_mapping.sql
+Stage: apply V047__order_add_cashier_id.sql
+Stage: apply V048__combo_store_isolation.sql
+Stage: apply V049__api_permission_granularity_and_audit.sql
+Stage: apply V050__invoice_token_auth_and_audit.sql
+Stage: apply V051__invoice_finance_workbench_api_permissions.sql
+Stage: apply V052__invoice_card_package_delivery.sql
+Stage: apply V053__unified_realtime_notification_channel.sql
+Stage: apply V054__wechat_subscribe_controllable_quota.sql
+Stage: apply V055__api_permission_audit_and_pos_feieyun_sync.sql
+Stage: apply V056__add_restaurant_ops_and_factory_bom.sql
+Stage: apply V057__update_subscribe_template_business_mappings.sql
+Stage: apply V058__update_pickup_and_coupon_subscribe_templates.sql
+Stage: apply V059__allow_multiple_templates_per_scene.sql
+Stage: apply V060__clean_legacy_payment_merchant_routing_rules.sql
+Stage: apply V061__kds_delivery_line_version.sql
+Stage: apply V062__payment_ledger_merchant_key.sql
+Stage: apply V063__payment_merchant_fee_rate.sql
+Stage: apply V064__cashier_sync_wechat_permission.sql
+Stage: apply V065__daily_close_snapshot_merchant_key.sql
+Stage: apply V066__optimize_shop_member_indexes.sql
+Stage: apply V067__optimize_user_and_member_lookup_indexes.sql
+Stage: apply V068__optimize_order_and_recharge_core_indexes.sql
+Stage: apply V069__bill_void_and_ledger_consistency.sql
+Stage: apply V070__bill_void_api_permissions.sql
+Stage: apply V071__member_uniqueness_and_merge_audit.sql
+Stage: apply V072__test_data_isolation_and_audit.sql
+Stage: apply V073__test_data_api_permissions.sql
+Stage: apply V074__member_merge_owner.sql
+Stage: apply V075__mcp_strategy_commands.sql
+Stage: apply V078__daily_close_financial_bridge.sql
+Stage: apply V079__wallet_refund_source_authority.sql
+Stage: apply V080__durable_provider_refund_authority.sql
+Stage: apply V081__member_phone_serialization.sql
+Stage: apply V082__coupon_issuance_original_provenance.sql
+Stage: apply V083__invite_coupon_event_role_authority.sql
+Stage: apply V084__authenticated_provider_refund_terminal.sql
+Stage: apply V085__customer_identity_anchors.sql
+Stage: apply V086__member_asset_grants.sql
+Stage: apply V087__original_personal_record_provenance.sql
+Stage: apply V088__current_dining_admission.sql
+Stage: apply V089__invitation_registration_idempotency.sql
+Stage: apply V090__ai_order_origin.sql
+Stage: apply V091__inventory_purchase_commands.sql
+Stage: apply V092__purchase_write_permissions.sql
+Stage: apply V093__courier_cancellation_recovery.sql
+Stage: apply V094__courier_pending_dispatch_cancellation.sql
+Stage: apply V095__courier_dispatch_source.sql
+Stage: apply explicit prerequisite db_migration_kds_projection_intent.sql
+Stage: apply explicit prerequisite db_migration_kds_shared_revision.sql
+Stage: apply explicit prerequisite db_migration_report_job_recovery.sql
+Stage: apply explicit prerequisite db_migration_shop_settle_flow.sql
+Stage: create administrator and first shop transactionally
+Stage: verify payment and KDS readiness
+00:34:58.983 [main] INFO com.lanf.kds.service.KdsV2SchemaReadiness - [kds-v2-schema-readiness] command ledger, event log, token lifecycle, fail-closed authority, one-time pairing, and retention archive verified
+00:34:59.176 [main] INFO com.lanf.kds.replication.KdsReplicationSchemaReadinessValidator - [kds-schema-readiness] authority/replication schema verified
+Fresh installation complete. Administrator created; first shop is closed for ordering.

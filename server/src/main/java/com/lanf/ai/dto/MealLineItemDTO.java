@@ -8,6 +8,7 @@ import java.util.List;
 public class MealLineItemDTO {
     private Integer dish_id;
     private String name;
+    private String image;
     private String unit;
     private Integer quantity;
     private Integer unit_price_fen;

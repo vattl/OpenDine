@@ -8,19 +8,23 @@ import java.util.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ReportOrderAggregateTest {
+    private static final String INSERT_ORDER = "INSERT INTO t_order (shop_id,merchantId,transac_status,"
+            + "order_receiving,order_time,pay_time,sett_amount,service_fee,discount_amount,refund_amount,pay_amount_gift)"
+            + " VALUES(?,?,?,?,?,?,?,?,?,?,?)";
+
     JdbcTemplate jdbc;
     ReportOrderAggregate aggregate;
     final String start = "2025-01-01 16:00:00", end = "2025-01-02 04:00:00";
     @BeforeEach void setup() {
         DriverManagerDataSource ds = new DriverManagerDataSource("jdbc:h2:mem:aggregate-"+System.nanoTime()+";MODE=MySQL;DB_CLOSE_DELAY=-1","sa","");
         jdbc = new JdbcTemplate(ds); aggregate = new ReportOrderAggregate(ds);
-        jdbc.execute("CREATE TABLE t_order(shop_id INT,merchantId VARCHAR(20),transac_status VARCHAR(20),order_receiving VARCHAR(20),order_time TIMESTAMP,pay_time TIMESTAMP,sett_amount DECIMAL(12,2),service_fee DECIMAL(12,2),discount_amount DECIMAL(12,2),refund_amount DECIMAL(12,2),pay_amount_gift DECIMAL(12,2))");
+        jdbc.execute("CREATE TABLE t_order(shop_id INT,merchantId VARCHAR(20),transac_status VARCHAR(20),order_receiving VARCHAR(20),order_time TIMESTAMP,pay_time TIMESTAMP,sett_amount DECIMAL(12,2),service_fee DECIMAL(12,2),discount_amount DECIMAL(12,2),refund_amount DECIMAL(12,2),pay_amount_gift DECIMAL(12,2),is_test INT DEFAULT 0)");
         jdbc.execute("CREATE TABLE t_receivable_ledger(shop_id INT,merchant_id VARCHAR(20),entry_type VARCHAR(20),amount_fen BIGINT,occurred_at TIMESTAMP)");
     }
     @AfterEach void cleanup() { jdbc.execute("SET DB_CLOSE_DELAY 0"); }
     void insert(int shop, String merchantId, String status, String receiving, String orderTime, String payTime,
                 Double sett, Double fee, Double discount, Double refund, Double gift) {
-        jdbc.update("INSERT INTO t_order VALUES(?,?,?,?,?,?,?,?,?,?,?)", shop, merchantId, status, receiving,
+        jdbc.update(INSERT_ORDER, shop, merchantId, status, receiving,
                 orderTime, payTime, sett, fee, discount, refund, gift);
     }
 
@@ -49,6 +53,19 @@ class ReportOrderAggregateTest {
                 "0.00", "0.00", "0.00", "0.00"),aggregate.row(3,"day",start,end));
         assertEquals("995.00",aggregate.row(null,"all",start,end).get(2));
     }
+    @Test void shopOverviewIncludesAllPaymentMerchantsWithinTheStore() {
+        insert(1, "1", "success", "rec_order", start, start, 100d, 5d, 10d, 3d, 1d);
+        insert(1, "2", "success", "off_order", start, start, 40d, 0d, 0d, 0d, 0d);
+        insert(1, "2", "success", "rec_order", start, end, 600d, 0d, 0d, 0d, 0d);
+        insert(2, "2", "success", "rec_order", start, start, 900d, 0d, 0d, 0d, 0d);
+        insert(1, "test", "success", "rec_order", start, start, 800d, 0d, 0d, 0d, 0d);
+        jdbc.update("UPDATE t_order SET is_test=1 WHERE merchantId='test'");
+
+        assertEquals(Arrays.asList("day", "2", "135.00", "131.00", "10.00", "5.00", "3.00"),
+                aggregate.rowForShop(1, "day", start, end));
+        assertEquals("91.00", aggregate.row(1, "legacy export", start, end).get(3));
+    }
+
     @Test void decimalAggregateMatchesLegacyFinancialOutputAcrossManyOrders() {
         Random random = new Random(41);
         double total=0,netTotal=0,feeTotal=0,discountTotal=0,refundTotal=0;
@@ -60,7 +77,7 @@ class ReportOrderAggregateTest {
             batch.add(new Object[]{1,"1","success","rec_order",start,start,sett,fee,discount,refund,gift});
             total+=sett+fee-discount; netTotal+=sett+fee-discount-refund-gift; feeTotal+=fee; discountTotal+=discount; refundTotal+=refund;
         }
-        jdbc.batchUpdate("INSERT INTO t_order VALUES(?,?,?,?,?,?,?,?,?,?,?)",batch);
+        jdbc.batchUpdate(INSERT_ORDER,batch);
         assertEquals(Arrays.asList("day","10000",legacy(total),legacy(netTotal),legacy(discountTotal),legacy(feeTotal),legacy(refundTotal),
                 "0.00", "0.00", "0.00", "0.00"),aggregate.row(1,"day",start,end));
     }

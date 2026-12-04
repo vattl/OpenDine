@@ -118,6 +118,106 @@ class AuthRepository {
     }
   }
 
+  Future<({String captchaId, String question})> fetchOnboardingCaptcha() async {
+    final raw = await client.get(onboardingCaptchaEndpoint);
+    Map<String, Object?> payload = const {};
+    if (raw is Map) {
+      final map = raw.cast<String, Object?>();
+      if (map['data'] is Map) {
+        payload = (map['data'] as Map).cast<String, Object?>();
+      } else {
+        payload = map;
+      }
+    }
+    final captchaId = '${payload['captchaId'] ?? ''}'.trim();
+    final question = '${payload['question'] ?? ''}'.trim();
+    if (captchaId.isEmpty || question.isEmpty) {
+      throw const ApiException('获取人机验证码失败，请重试');
+    }
+    return (captchaId: captchaId, question: question);
+  }
+
+  /// 公开自助注册 14 天 SaaS 试用租户并直接拉取完整会话上下文。
+  Future<LoginSession> registerTrialAccount({
+    required String username,
+    required String password,
+    required String shopName,
+    required String realName,
+    required String contactPhone,
+    required String captchaId,
+    required String captchaAnswer,
+  }) async {
+    final cleanAccount = username.trim();
+    final regData = await client.post(
+      onboardingRegisterEndpoint,
+      body: {
+        'username': cleanAccount,
+        'password': password,
+        'shopName': shopName.trim(),
+        'realName': realName.trim(),
+        'contactPhone': contactPhone.trim(),
+        'captchaId': captchaId.trim(),
+        'captchaAnswer': captchaAnswer.trim(),
+      },
+    );
+    var session = LoginSession.fromLoginData(regData);
+    if (session.token.isEmpty) {
+      throw const ApiException('注册成功但未返回登录凭证，请切换至账号登录');
+    }
+    final authed = client.copyWith(token: session.token);
+    final permissionData = await authed.get(adminPermissionsEndpoint);
+    final shopData = await _loadAllAuthorizedShops(authed);
+    session = session.merge(
+      permissionData: permissionData,
+      shopData: shopData,
+    );
+    if (permissionData is Map) {
+      final map = permissionData.cast<String, Object?>();
+      if (map['data'] is Map) {
+        session = session.merge(permissionData: map['data']);
+      }
+    }
+    return session;
+  }
+
+  /// 公开提交企业入驻/定制演示申请，返回申请单号与提示文案。
+  Future<({String applicationNo, String message})> submitOnboardingApplication({
+    required String brandName,
+    required String contactName,
+    required String contactPhone,
+    required String storeCountRange,
+    required String businessType,
+    required String remark,
+    required String captchaId,
+    required String captchaAnswer,
+  }) async {
+    final raw = await client.post(
+      onboardingApplyEndpoint,
+      body: {
+        'brandName': brandName.trim(),
+        'contactName': contactName.trim(),
+        'contactPhone': contactPhone.trim(),
+        'storeCountRange': storeCountRange.trim(),
+        'businessType': businessType.trim(),
+        'remark': remark.trim(),
+        'captchaId': captchaId.trim(),
+        'captchaAnswer': captchaAnswer.trim(),
+      },
+    );
+    Map<String, Object?> payload = const {};
+    if (raw is Map) {
+      final map = raw.cast<String, Object?>();
+      if (map['data'] is Map) {
+        payload = (map['data'] as Map).cast<String, Object?>();
+      } else {
+        payload = map;
+      }
+    }
+    final appNo = '${payload['applicationNo'] ?? ''}'.trim();
+    final msg = '${payload['message'] ?? '入驻申请已提交，平台顾问将在 1 个工作日内审核'}'.trim();
+    return (applicationNo: appNo, message: msg);
+  }
+
   Future<Object?> _loadAllAuthorizedShops(AdminApiClient authed) async {
     const pageSize = 200;
     final first = await authed.get(

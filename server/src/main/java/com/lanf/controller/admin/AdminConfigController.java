@@ -3,10 +3,12 @@ package com.lanf.controller.admin;
 import com.lanf.audit.annotation.AuditLog;
 import com.lanf.config.InvitePosterSettings;
 import com.lanf.config.InviteFirstOrderRewardSettings;
+import com.lanf.config.RechargeTierSettings;
 import com.lanf.payment.config.PaymentConfigSync;
 import com.lanf.payment.service.PaymentNinefoldService;
 import com.lanf.config.ZsqSystemSettings;
 import com.lanf.constant.InviteFirstOrderRewardConfigKeys;
+import com.lanf.constant.RechargeTierConfigKeys;
 import com.lanf.constant.ZsqSystemConfigKeys;
 import com.lanf.entity.R;
 import com.lanf.entity.SystemConfig;
@@ -41,6 +43,8 @@ public class AdminConfigController {
     private PaymentConfigSync paymentConfigSync;
     @Autowired
     private InviteFirstOrderRewardSettings inviteFirstOrderRewardSettings;
+    @Autowired
+    private RechargeTierSettings rechargeTierSettings;
     @Autowired
     private ZsqSystemSettings zsqSystemSettings;
     @Autowired
@@ -127,6 +131,73 @@ public class AdminConfigController {
             }
         }
         return R.ok(inviteFirstOrderRewardSettings.toPublicMap());
+    }
+
+    /**
+     * 小程序会员充值档位与充送规则查询。
+     */
+    @GetMapping("/recharge-tiers")
+    public R getRechargeTiers() {
+        return R.ok(rechargeTierSettings.toPublicMap());
+    }
+
+    /**
+     * 更新小程序会员充值档位与充送规则：写入 t_system_config 并实时同步至内存与 C 端校验器。
+     */
+    @PutMapping("/recharge-tiers")
+    @AuditLog(module = "config", action = "admin_config_recharge_tiers")
+    public R putRechargeTiers(@RequestBody Map<String, Object> body) {
+        if (body == null) {
+            return R.error("请求体不能为空");
+        }
+        try {
+            double nextMin = rechargeTierSettings.getMinYuan();
+            double nextMax = rechargeTierSettings.getMaxYuan();
+            if (body.containsKey("minYuan")) {
+                Double d = parseDoubleFlexible(body.get("minYuan"));
+                if (d == null || d <= 0d) {
+                    return R.error("minYuan 必须大于 0");
+                }
+                nextMin = d;
+            }
+            if (body.containsKey("maxYuan")) {
+                Double d = parseDoubleFlexible(body.get("maxYuan"));
+                if (d == null || d <= 0d) {
+                    return R.error("maxYuan 必须大于 0");
+                }
+                nextMax = d;
+            }
+            if (nextMax < nextMin) {
+                return R.error("最高充值金额不能小于最低充值金额");
+            }
+            java.util.List<RechargeTierSettings.Tier> nextTiers = null;
+            if (body.containsKey("tiers")) {
+                nextTiers = RechargeTierSettings.parseTiersFromObject(body.get("tiers"));
+                for (RechargeTierSettings.Tier t : nextTiers) {
+                    double amt = t.getAmount().doubleValue();
+                    if (amt < nextMin || amt > nextMax) {
+                        return R.error("档位金额 " + t.getAmount().stripTrailingZeros().toPlainString()
+                                + " 元超出上下限（" + nextMin + "～" + nextMax + " 元）");
+                    }
+                }
+            }
+            rechargeTierSettings.setMinYuan(nextMin);
+            rechargeTierSettings.setMaxYuan(nextMax);
+            upsertConfig(RechargeTierConfigKeys.MIN_YUAN, String.valueOf(rechargeTierSettings.getMinYuan()), "小程序充值单笔最低金额(元)");
+            upsertConfig(RechargeTierConfigKeys.MAX_YUAN, String.valueOf(rechargeTierSettings.getMaxYuan()), "小程序充值单笔最高金额(元)");
+            if (body.containsKey("customEnabled")) {
+                boolean custom = parseBoolFlexible(body.get("customEnabled"), rechargeTierSettings.isCustomEnabled());
+                rechargeTierSettings.setCustomEnabled(custom);
+                upsertConfig(RechargeTierConfigKeys.CUSTOM_ENABLED, custom ? "true" : "false", "小程序充值是否允许自定义金额");
+            }
+            if (nextTiers != null) {
+                rechargeTierSettings.setTiers(nextTiers);
+                upsertConfig(RechargeTierConfigKeys.TIERS, rechargeTierSettings.serializeTiersJson(), "小程序充值预设档位与赠送JSON");
+            }
+            return R.ok(rechargeTierSettings.toPublicMap());
+        } catch (IllegalArgumentException e) {
+            return R.error(e.getMessage());
+        }
     }
 
     /**

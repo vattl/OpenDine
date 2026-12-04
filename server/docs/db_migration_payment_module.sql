@@ -126,6 +126,6 @@ INSERT IGNORE INTO `t_payment_merchant_config` (
   NULL,
   NULL,
   NULL,
-  '{"type":"amount_and_dining","enabledFlag":"wxzf","diningTypes":["打包","外卖"],"maxPaidYuan":159,"targetMerchantKey":"small_amount","defaultMerchantKey":"default"}',
+  NULL,
   20, '空白模板：配置凭据后再启用'
 );

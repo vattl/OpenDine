@@ -1,6 +1,6 @@
-import 'package:admin_panel_flutter/src/features/cashier_shell/presentation/cashier_components.dart';
-import 'package:admin_panel_flutter/src/features/cashier_shell/presentation/cashier_shell.dart';
-import 'package:admin_panel_flutter/src/features/cashier_shell/presentation/cashier_tokens.dart';
+import 'package:pos_app/src/features/cashier_shell/presentation/cashier_components.dart';
+import 'package:pos_app/src/features/cashier_shell/presentation/cashier_shell.dart';
+import 'package:pos_app/src/features/cashier_shell/presentation/cashier_tokens.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

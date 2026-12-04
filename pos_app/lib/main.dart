@@ -17,12 +17,14 @@ import 'src/features/auth/data/cashier_account_storage.dart';
 import 'src/features/auth/data/cashier_session_storage.dart';
 import 'src/features/auth/domain/auth_models.dart';
 import 'src/features/auth/presentation/cashier_login_page.dart';
+import 'src/features/auth/presentation/unassigned_shop_view.dart';
 import 'src/features/cashier_member/data/real_cashier_member_repository.dart';
 import 'src/features/cashier_shell/presentation/cashier_account_password_dialog.dart';
 import 'src/features/cashier_shell/presentation/cashier_app_theme.dart';
 import 'src/features/cashier_shell/presentation/cashier_shell.dart';
 import 'src/features/cashier_shell/presentation/cashier_workspace.dart';
 import 'src/features/kds_local/runtime/cashier_kds_runtime.dart';
+import 'src/features/kds_local/runtime/cashier_offline_failover_manager.dart';
 import 'src/features/kds_local/presentation/cashier_kds_diagnostics_page.dart';
 import 'src/features/kds_local/sync/admin_api_cashier_kds_proxy_client.dart';
 import 'src/features/mobile/app/mobile_app.dart';
@@ -145,6 +147,8 @@ class _RestaurantTableAppState extends State<RestaurantTableApp> {
           : const NoopTakeoutDispatchAlertSource());
   ThemeMode _themeMode = ThemeMode.light;
   bool _restoringSession = true;
+  bool _lastKnownOnline = true;
+  bool _modeAlertVisible = false;
 
   /// 用于在收银台界面之上弹「切换账号密码验证」等对话框。
   final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
@@ -155,9 +159,122 @@ class _RestaurantTableAppState extends State<RestaurantTableApp> {
   void initState() {
     super.initState();
     appState.addListener(_configureCloudSync);
+    _networkMonitor.addListener(_handleNetworkStatusChanged);
     _networkMonitor.start();
     _takeoutDispatchAlertSource.start();
     unawaited(_restoreSession());
+  }
+
+  void _handleNetworkStatusChanged() {
+    final online = _networkMonitor.online;
+    if (online == _lastKnownOnline) return;
+    _lastKnownOnline = online;
+    if (mounted) setState(() {});
+    if (!appState.isAuthenticated) return;
+    final shopId = appState.currentShopId ?? 1;
+    if (online) {
+      unawaited(
+        CashierOfflineFailoverManager.instance.syncPendingToCloud(
+          _client(),
+          shopId,
+        ),
+      );
+      _showCloudModeDialog(
+        isOffline: false,
+        title: '云端已恢复，已切回在线模式',
+        message:
+            '云端服务已恢复正常，所有功能已恢复在线运行。\n离线期间暂存的订单与后厨划菜记录正在自动同步对齐。',
+      );
+    } else {
+      CashierOfflineFailoverManager.instance.startAutoRecovery(
+        getClient: _client,
+        getShopId: () => appState.currentShopId ?? shopId,
+      );
+      _showCloudModeDialog(
+        isOffline: true,
+        title: '已自动切换至离线应急模式',
+        message:
+            '检测到云端服务暂不可达，收银端已自动切换为离线应急模式：\n\n'
+            '• 桌台开台、点菜下单将自动降级为本地暂存，并实时推送至局域网后厨 KDS；\n'
+            '• 等云端恢复后将自动切回在线模式并全量同步数据。',
+      );
+    }
+  }
+
+  void _showCloudModeDialog({
+    required bool isOffline,
+    required String title,
+    required String message,
+  }) {
+    final navContext = _navigatorKey.currentContext;
+    if (navContext == null || _modeAlertVisible) return;
+    _modeAlertVisible = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final ctx = _navigatorKey.currentContext;
+      if (ctx == null || !mounted) {
+        _modeAlertVisible = false;
+        return;
+      }
+      try {
+        await showDialog<void>(
+          context: ctx,
+          barrierDismissible: true,
+          builder: (dialogContext) => AlertDialog(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+            ),
+            title: Row(
+              children: [
+                Icon(
+                  isOffline
+                      ? Icons.cloud_off_rounded
+                      : Icons.cloud_done_rounded,
+                  color: isOffline
+                      ? const Color(0xFFD97706)
+                      : const Color(0xFF16A34A),
+                  size: 26,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            content: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 420),
+              child: Text(
+                message,
+                style: const TextStyle(fontSize: 14, height: 1.55),
+              ),
+            ),
+            actions: [
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: isOffline
+                      ? const Color(0xFFD97706)
+                      : const Color(0xFF16A34A),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 12,
+                  ),
+                ),
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('我知道了'),
+              ),
+            ],
+          ),
+        );
+      } finally {
+        _modeAlertVisible = false;
+      }
+    });
   }
 
   Future<void> _restoreSession() async {
@@ -206,12 +323,14 @@ class _RestaurantTableAppState extends State<RestaurantTableApp> {
   }
 
   Future<void> _logout() async {
+    // 退出登录前先弹出所有已压栈的二级页面（如日结中心、点餐页等），确保底层登录页不会被遮挡。
+    _navigatorKey.currentState?.popUntil((route) => route.isFirst);
     try {
       await _sessionStorage.clear();
     } catch (error, stackTrace) {
       CrashLog.instance.write('ERROR', '安全凭据清除失败: $error', stackTrace);
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
+        _scaffoldMessengerKey.currentState?.showSnackBar(
           const SnackBar(
             content: Text('退出登录警告：本地安全凭据未能完全清除，请手动关闭应用'),
             backgroundColor: Colors.red,
@@ -219,7 +338,10 @@ class _RestaurantTableAppState extends State<RestaurantTableApp> {
         );
       }
     } finally {
-      if (mounted) appState.logout();
+      if (mounted) {
+        _navigatorKey.currentState?.popUntil((route) => route.isFirst);
+        appState.logout();
+      }
     }
   }
 
@@ -353,6 +475,23 @@ class _RestaurantTableAppState extends State<RestaurantTableApp> {
   }
 
   void _configureCloudSync() {
+    if (appState.isAuthenticated) {
+      final shopId = appState.currentShopId ?? 1;
+      CashierOfflineFailoverManager.instance.ensureLoaded();
+      CashierOfflineFailoverManager.instance.startAutoRecovery(
+        getClient: _client,
+        getShopId: () => appState.currentShopId ?? shopId,
+      );
+      if (_networkMonitor.online &&
+          CashierOfflineFailoverManager.instance.pendingCount.value > 0) {
+        unawaited(
+          CashierOfflineFailoverManager.instance.syncPendingToCloud(
+            _client(),
+            shopId,
+          ),
+        );
+      }
+    }
     final runtime = widget.kdsRuntime;
     if (runtime == null) return;
     runtime.setActiveShop(appState.currentShopId);
@@ -436,6 +575,7 @@ class _RestaurantTableAppState extends State<RestaurantTableApp> {
   @override
   void dispose() {
     appState.removeListener(_configureCloudSync);
+    _networkMonitor.removeListener(_handleNetworkStatusChanged);
     _networkMonitor.dispose();
     unawaited(_takeoutDispatchAlertSource.close());
     final runtime = widget.kdsRuntime;
@@ -446,7 +586,7 @@ class _RestaurantTableAppState extends State<RestaurantTableApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: '老肥家收银系统',
+      title: 'OpenDine收银系统',
       debugShowCheckedModeBanner: false,
       navigatorKey: _navigatorKey,
       scaffoldMessengerKey: _scaffoldMessengerKey,
@@ -454,8 +594,77 @@ class _RestaurantTableAppState extends State<RestaurantTableApp> {
       darkTheme: CashierAppTheme.dark(),
       themeMode: _themeMode,
       themeAnimationDuration: const Duration(milliseconds: 220),
-      builder: (context, child) =>
-          CashierResponsiveViewport(child: child ?? const SizedBox.shrink()),
+      builder: (context, child) {
+        final content =
+            CashierResponsiveViewport(child: child ?? const SizedBox.shrink());
+        return AnimatedBuilder(
+          animation: Listenable.merge([
+            _networkMonitor,
+            appState,
+            CashierOfflineFailoverManager.instance.pendingCount,
+          ]),
+          builder: (context, _) {
+            final pending =
+                CashierOfflineFailoverManager.instance.pendingCount.value;
+            final showOfflineBar =
+                !_networkMonitor.online && appState.isAuthenticated;
+            final showSyncingBar =
+                _networkMonitor.online &&
+                appState.isAuthenticated &&
+                pending > 0;
+            if (!showOfflineBar && !showSyncingBar) return content;
+            return Column(
+              children: [
+                Material(
+                  color: showOfflineBar
+                      ? const Color(0xFFD97706)
+                      : const Color(0xFF0284C7),
+                  elevation: 2,
+                  child: SafeArea(
+                    bottom: false,
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 7,
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            showOfflineBar
+                                ? Icons.warning_amber_rounded
+                                : Icons.cloud_upload_rounded,
+                            color: Colors.white,
+                            size: 18,
+                          ),
+                          const SizedBox(width: 8),
+                          Flexible(
+                            child: Text(
+                              showOfflineBar
+                                  ? (pending > 0
+                                        ? '当前处于【离线应急模式】· 云端暂不可达，开台/点菜下单已自动降级并推送后厨 KDS · 待同步离线单：$pending 笔'
+                                        : '当前处于【离线应急模式】· 云端暂不可达，开台/点菜下单已自动降级并推送后厨 KDS（恢复后自动同步）')
+                                  : '云端已恢复 · 正在自动补录同步离线单至云端（待同步：$pending 笔）...',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                Expanded(child: content),
+              ],
+            );
+          },
+        );
+      },
       home: AnimatedBuilder(
         animation: appState,
         builder: (context, _) {
@@ -477,6 +686,15 @@ class _RestaurantTableAppState extends State<RestaurantTableApp> {
               onThemeModeChanged: _setThemeMode,
             );
           }
+          if (appState.shops.isEmpty) {
+            return UnassignedShopView(
+              actorName: appState.currentDisplayName,
+              onLogout: _logout,
+              onRefresh: () {
+                unawaited(_restoreSession());
+              },
+            );
+          }
           return CashierWorkspace(
             client: _client(),
             permissions: appState.permissions,
@@ -491,7 +709,10 @@ class _RestaurantTableAppState extends State<RestaurantTableApp> {
             storeName: appState.currentShop?.name ?? '当前门店',
             networkMonitor: _networkMonitor,
             onShopChanged: _selectShop,
-            onLogout: () => unawaited(_logout()),
+            onLogout: () {
+              _navigatorKey.currentState?.popUntil((route) => route.isFirst);
+              unawaited(_logout());
+            },
             onSwitchAccount: (workNo) => unawaited(_switchAccount(workNo)),
             themeMode: _themeMode,
             onThemeModeChanged: _setThemeMode,

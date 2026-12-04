@@ -66,6 +66,8 @@ public class AccessDecisionService {
     private RolePolicyMapper rolePolicyMapper;
     @Autowired
     private ApprovalService approvalService;
+    @Autowired(required = false)
+    private SensitiveApprovalConfigService sensitiveApprovalConfigService;
     @Autowired
     private List<AccessPolicyHandler> policyHandlers;
 
@@ -175,10 +177,29 @@ public class AccessDecisionService {
                 return approved;
             }
 
+            if (sensitiveApprovalConfigService != null) {
+                int windowSec = sensitiveApprovalConfigService.getWindowSeconds(ctx.getShopId());
+                if (windowSec > 0) {
+                    com.lanf.entity.AccessApproval activeWindow = approvalService.findActiveWindowApproval(
+                            ctx.getAdminId(), ctx.getShopId(), ctx.getPermissionCode(), ctx.getTerminalId(), windowSec);
+                    if (activeWindow != null) {
+                        AccessDecision windowAllowed = AccessDecision.allow("二次授权有效期内自动放行");
+                        windowAllowed.setReasonCode("SENSITIVE_APPROVAL_WINDOW_ACTIVE");
+                        windowAllowed.setMatchedRoles(loadMatchedRoles(ctx.getAdminId(), action.getEntryPermission()));
+                        windowAllowed.setMatchedPolicies(Collections.emptyList());
+                        return windowAllowed;
+                    }
+                }
+            }
+
+            int hintWindowSec = sensitiveApprovalConfigService != null
+                    ? sensitiveApprovalConfigService.getWindowSeconds(ctx.getShopId()) : 0;
             ApprovalRequirement requirement = ApprovalRequirement.builder()
                     .required(true)
                     .permission(action.getApprovalPermission())
-                    .reason("当前操作需要具备精确动作权限的员工审批")
+                    .reason(hintWindowSec > 0
+                            ? "当前操作需要具备精确动作权限的员工审批（授权后 " + hintWindowSec + " 秒内同类操作免重复授权）"
+                            : "当前操作需要具备精确动作权限的员工审批")
                     .currentAmount(ctx.getAmount())
                     .build();
             AccessDecision required = AccessDecision.approvalRequired(
@@ -190,6 +211,52 @@ public class AccessDecisionService {
 
         // 收集匹配的角色列表
         List<Map<String, Object>> matchedRoleViews = loadMatchedRoles(ctx.getAdminId(), ctx.getPermissionCode());
+
+        // 4.5 后台「敏感功能二次授权」开关判定 (WI-157)
+        // 默认全部关闭（有权限直接放行）；开启后即使操作员已具备基础权限，也须通过二次授权或在有效时效窗口内放行。
+        if (sensitiveApprovalConfigService != null
+                && sensitiveApprovalConfigService.isSensitiveApprovalRequired(
+                        ctx.getShopId(), ctx.getPermissionCode(), superAdmin)) {
+            if (org.springframework.util.StringUtils.hasText(ctx.getApprovalToken())) {
+                boolean consumed = approvalService.validateAndConsume(ctx.getApprovalToken(), ctx);
+                if (!consumed) {
+                    return AccessDecision.deny("ACCESS_APPROVAL_INVALID", "授权令牌无效、已过期或已被使用");
+                }
+                AccessDecision approved = AccessDecision.allow("敏感功能二次授权验证通过，允许执行");
+                approved.setReasonCode("APPROVED_OVERRIDE");
+                approved.setMatchedRoles(matchedRoleViews);
+                approved.setMatchedPolicies(Collections.emptyList());
+                return approved;
+            }
+            int windowSec = sensitiveApprovalConfigService.getWindowSeconds(ctx.getShopId());
+            if (windowSec > 0) {
+                com.lanf.entity.AccessApproval activeWindow = approvalService.findActiveWindowApproval(
+                        ctx.getAdminId(), ctx.getShopId(), ctx.getPermissionCode(), ctx.getTerminalId(), windowSec);
+                if (activeWindow != null) {
+                    AccessDecision windowAllowed = AccessDecision.allow("敏感功能二次授权有效期内自动放行");
+                    windowAllowed.setReasonCode("SENSITIVE_APPROVAL_WINDOW_ACTIVE");
+                    windowAllowed.setMatchedRoles(matchedRoleViews);
+                    windowAllowed.setMatchedPolicies(Collections.emptyList());
+                    return windowAllowed;
+                }
+            }
+            ActionPermissionVocabulary.ActionPermission actionDef =
+                    ActionPermissionVocabulary.findByExecutePermission(ctx.getPermissionCode());
+            String approvalPerm = actionDef != null ? actionDef.getApprovalPermission() : ctx.getPermissionCode();
+            ApprovalRequirement requirement = ApprovalRequirement.builder()
+                    .required(true)
+                    .permission(approvalPerm)
+                    .reason(windowSec > 0
+                            ? "后台已将该功能设为敏感操作，请完成二次授权（授权后 " + windowSec + " 秒内免重复授权）"
+                            : "后台已将该功能设为敏感操作，请完成二次授权")
+                    .currentAmount(ctx.getAmount())
+                    .build();
+            AccessDecision required = AccessDecision.approvalRequired(
+                    requirement, requirement.getReason());
+            required.setMatchedRoles(matchedRoleViews);
+            required.setMatchedPolicies(Collections.emptyList());
+            return required;
+        }
 
         // 5. 策略规则引擎匹配与判定
         List<AccessPolicy> policies = loadEffectivePolicies(ctx.getAdminId(), ctx.getShopId(), ctx.getPermissionCode());

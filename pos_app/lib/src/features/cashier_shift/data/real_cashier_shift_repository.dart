@@ -1,6 +1,7 @@
 import '../../../core/admin_api_client.dart';
 import '../../../core/api_contract.dart';
 import '../../../core/cashier_operation_audit.dart';
+import '../../reports/data/report_repository.dart';
 import '../../reports/domain/daily_report.dart';
 import '../domain/cashier_shift.dart';
 import 'cashier_shift_repository.dart';
@@ -29,9 +30,10 @@ class RealCashierShiftRepository implements CashierShiftRepository {
 
   @override
   Future<CashierTodayReport> loadTodayReport({int? shopId}) async {
-    final response = await (shopId != null ? client.copyWith(shopId: shopId) : client)
-        .get(reportDashboardEndpoint);
-    return CashierTodayReport.fromJson(_map(response));
+    final scopedClient = shopId != null
+        ? client.copyWith(shopId: shopId)
+        : client;
+    return CashierTodayReport.fromJson(await loadShopOperationalDashboard(scopedClient));
   }
 
   @override
@@ -40,7 +42,8 @@ class RealCashierShiftRepository implements CashierShiftRepository {
     int? shopId,
     String? idempotencyKey,
   }) async {
-    await client.post(
+    final scopedClient = shopId != null ? client.copyWith(shopId: shopId) : client;
+    await scopedClient.post(
       cashierShiftStartEndpoint,
       body: {
         'start_cash': startCash,
@@ -78,7 +81,8 @@ class RealCashierShiftRepository implements CashierShiftRepository {
     int? shopId,
     String? idempotencyKey,
   }) async {
-    final response = await client.post(
+    final scopedClient = shopId != null ? client.copyWith(shopId: shopId) : client;
+    final response = await scopedClient.post(
       cashierShiftHandoverEndpoint,
       body: {
         'end_cash': endCash,
@@ -116,7 +120,8 @@ class RealCashierShiftRepository implements CashierShiftRepository {
     int? shopId,
     String? idempotencyKey,
   }) async {
-    await client.post(
+    final scopedClient = shopId != null ? client.copyWith(shopId: shopId) : client;
+    await scopedClient.post(
       cashierShiftCashMovementEndpoint,
       body: {
         'movement_type': movementType,
@@ -302,7 +307,8 @@ class RealCashierShiftRepository implements CashierShiftRepository {
     String? idempotencyKey,
   }) async {
     final cleanDate = _cleanDate(statDate);
-    final response = await client.post(
+    final scopedClient = shopId != null ? client.copyWith(shopId: shopId) : client;
+    final response = await scopedClient.post(
       dailySettleEndpoint,
       body: {
         if (cleanDate != null && cleanDate.isNotEmpty) 'stat_date': cleanDate,
@@ -373,9 +379,10 @@ class RealCashierShiftRepository implements CashierShiftRepository {
     String? statDate,
     int? shopId,
     int? minutes,
+    String? merchantKey,
   }) {
     final cleanDate = _cleanDate(statDate);
-    final key = '$shopId:$cleanDate:$minutes';
+    final key = '$shopId:$cleanDate:$minutes:$merchantKey';
     final existing = _dailyContextInFlight[key];
     if (existing != null) {
       return existing;
@@ -389,6 +396,8 @@ class RealCashierShiftRepository implements CashierShiftRepository {
                 if (cleanDate != null && cleanDate.isNotEmpty)
                   'stat_date': cleanDate,
                 if (minutes != null && minutes > 0) 'minutes': minutes,
+                if (merchantKey != null && merchantKey.isNotEmpty)
+                  'merchant_key': merchantKey,
               },
             );
         return DailyPrecheckResult.fromJson(_map(response));
@@ -569,6 +578,25 @@ class RealCashierShiftRepository implements CashierShiftRepository {
         'scenario': 'shift',
         'shift_id': shiftId,
         'is_reprint': true,
+      },
+    );
+  }
+
+  @override
+  Future<void> printDailyReport({
+    String? statDate,
+    int? shiftId,
+    String? printableText,
+  }) async {
+    final effectiveShiftId = (shiftId != null && shiftId > 0) ? shiftId : null;
+    await client.post(
+      cashierPrintDispatchEndpoint,
+      body: {
+        'scenario': 'shift',
+        if (effectiveShiftId != null) 'shift_id': effectiveShiftId,
+        if (printableText != null && printableText.isNotEmpty)
+          'custom_content': printableText,
+        'is_reprint': false,
       },
     );
   }

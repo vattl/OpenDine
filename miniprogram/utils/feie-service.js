@@ -3,13 +3,15 @@ import wxRequestAdapter from '../utils/wx-request-adapter'; // 导入小程序�
 
 class FeieService {
   constructor() {
+    // 安全基线：禁止在小程序客户端硬编码飞鹅云账号、UKEY 或打印机 SN。
+    // 所有云打印请求必须经由 OpenDine 服务端统一鉴权与下发。
     this.config = {
-      user: "870992729@qq.com", // 飞鹅云账号
-      ukey: "pc7KMwRFBEZtkm3f", // 飞鹅云UKEY
-      host: "https://api.feieyun.cn",
-      path: "/Api/Open/",
-      port: 443, // 使用HTTPS默认端口443
-      sn: "521635737"
+      user: "",
+      ukey: "",
+      host: "",
+      path: "",
+      port: 443,
+      sn: ""
     };
   }
 
@@ -36,8 +38,9 @@ class FeieService {
     return Math.floor(new Date().getTime() / 1000);
   }
 
-  // 发送请求到飞鹅云API
+  // 发送请求到飞鹅云API（已禁止客户端直连，请改用服务端打印接口）
   async request(apiName, data) {
+    throw new Error("客户端直连飞鹅云打印已禁用，请通过服务端打印接口下发");
     const timestamp = this.getUnixTimestamp();
     
     // 验证时间戳是否在合理范围内

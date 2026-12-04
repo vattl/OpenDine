@@ -42,7 +42,7 @@ class _ShopSettingsPageState extends ConsumerState<ShopSettingsPage> {
                 _NavRow(
                   icon: Icons.store_outlined,
                   label: '门店名称',
-                  value: '老肥家烧烤·建设路店',
+                  value: '未配置门店',
                   onTap: () => _todo(context),
                 ),
                 _NavRow(

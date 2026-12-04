@@ -137,3 +137,9 @@ INSERT IGNORE INTO t_role_permission (role_id, permission_id)
 SELECT r.id, p.id FROM t_role r
 JOIN t_permission p ON p.permission_code IN ('inventory:view','inventory:manage')
 WHERE r.role_code IN ('shop_manager','shop_admin','store_manager');
+
+INSERT INTO t_api_permission (method, path_pattern, permission_code) VALUES
+('*', '/admin/inventory/purchases', 'inventory:manage'),
+('GET', '/admin/inventory/purchases$', 'inventory:view|inventory:manage'),
+('*', '/admin/inventory/purchases/', 'inventory:manage')
+ON DUPLICATE KEY UPDATE method=VALUES(method), permission_code=VALUES(permission_code);

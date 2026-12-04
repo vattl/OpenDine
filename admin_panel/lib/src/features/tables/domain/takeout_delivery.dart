@@ -1,14 +1,114 @@
 class TakeoutDeliverySnapshot {
-  const TakeoutDeliverySnapshot({required this.delivery, this.tracking});
+  const TakeoutDeliverySnapshot({
+    required this.delivery,
+    this.tracking,
+    this.orderFacts,
+    this.clientCancellationReadRequired = false,
+    this.retainedCancellation,
+  });
 
   final TakeoutDeliveryInfo delivery;
   final RiderTracking? tracking;
+  final TakeoutOrderFacts? orderFacts;
+  // Transport uncertainty is client-only and never claims a persisted operation.
+  final bool clientCancellationReadRequired;
+  final DeliveryCancellation? retainedCancellation;
+  DeliveryCancellation? get cancellation =>
+      retainedCancellation ??
+      delivery.cancellation ??
+      (clientCancellationReadRequired
+          ? const DeliveryCancellation(
+              state: '',
+              redispatchAllowed: false,
+              transportUncertain: true,
+            )
+          : null);
+  TakeoutDeliverySnapshot requireCancellationRead() => TakeoutDeliverySnapshot(
+    delivery: delivery,
+    tracking: tracking,
+    orderFacts: orderFacts,
+    clientCancellationReadRequired: true,
+    retainedCancellation: cancellation,
+  );
+  // Attempts are monotonic server-side and identify delivery generations.
+  // Within one operation CONFIRMED cannot regress to an older pending response.
+  TakeoutDeliverySnapshot preserveCancellationRead(
+    TakeoutDeliverySnapshot? previous,
+  ) {
+    if (previous == null) return this;
+    final nextAttempt = delivery.dispatchAttempts;
+    final oldAttempt = previous.delivery.dispatchAttempts;
+    if (nextAttempt > oldAttempt) return this;
+    if (nextAttempt < oldAttempt)
+      return TakeoutDeliverySnapshot(
+        delivery: previous.delivery,
+        tracking: previous.tracking,
+        orderFacts: orderFacts ?? previous.orderFacts,
+        retainedCancellation: previous.cancellation,
+        clientCancellationReadRequired: previous.clientCancellationReadRequired,
+      );
+    final old = previous.cancellation;
+    final next = cancellation;
+    DeliveryCancellation? keep;
+    if (old != null &&
+        next == null &&
+        (old.isPending || nextAttempt > 0 || delivery.zsqOpenOrderId > 0))
+      keep = old;
+    if (old != null && next != null) {
+      if (old.operationId == next.operationId &&
+          old.isConfirmed &&
+          next.isPending) {
+        keep = old;
+      } else if (old.isPending &&
+          next.isConfirmed &&
+          old.operationId.isNotEmpty &&
+          next.operationId != old.operationId) {
+        keep = old;
+      } else {
+        keep = DeliveryCancellation(
+          state: next.state,
+          redispatchAllowed: next.redispatchAllowed,
+          operationId: next.operationId,
+          lastQueryAt: next.lastQueryAt.isEmpty
+              ? old.lastQueryAt
+              : next.lastQueryAt,
+          liabilityFeeYuan: next.liabilityFeeYuan ?? old.liabilityFeeYuan,
+          reconciliationNote: next.reconciliationNote.isEmpty
+              ? old.reconciliationNote
+              : next.reconciliationNote,
+          transportUncertain: next.transportUncertain,
+        );
+      }
+    }
+    return TakeoutDeliverySnapshot(
+      delivery: delivery,
+      tracking: tracking,
+      orderFacts: orderFacts ?? previous.orderFacts,
+      retainedCancellation: keep,
+      clientCancellationReadRequired:
+          clientCancellationReadRequired || (keep?.transportUncertain == true),
+    );
+  }
+
+  bool get canInitialDispatch =>
+      cancellation == null &&
+      (canRetryDispatch ||
+          (delivery.zsqOpenOrderId <= 0 &&
+              !canRedispatch &&
+              !const {
+                'WAITING_RIDER',
+                'TO_SHOP',
+                'TO_USER',
+                'UNKNOWN',
+              }.contains(effectivePhase) &&
+              !const {'pending', 'dispatched'}.contains(_zsqDispatchStatus)));
 
   factory TakeoutDeliverySnapshot.fromJson(Map<String, Object?> json) {
     final delivery = _map(json['delivery']) ?? json;
     final tracking = _map(json['tracking']);
     return TakeoutDeliverySnapshot(
       delivery: TakeoutDeliveryInfo.fromJson(delivery),
+      orderFacts: TakeoutOrderFacts.tryParse(json['order']),
       tracking: tracking == null ? null : RiderTracking.fromJson(tracking),
     );
   }
@@ -23,7 +123,10 @@ class TakeoutDeliverySnapshot {
     return compatible.isNotEmpty ? compatible : delivery.zsqPhase;
   }
 
+  bool get cancellationPending => cancellation?.isPending == true;
+
   String get receivingStatusLabel {
+    if (cancellation != null) return cancellation!.statusLabel;
     final phase = effectivePhase;
     if (canRetryDispatch) return '叫骑手失败';
     if (hasAuthoritativeTrackingState) {
@@ -68,6 +171,7 @@ class TakeoutDeliverySnapshot {
   }
 
   bool get isOrderMissing {
+    if (cancellationPending) return false;
     if (hasAuthoritativeTrackingState) return effectivePhase == 'ORDER_MISSING';
     return _zsqDispatchStatus == 'order_missing' ||
         delivery.zsqPhase == 'ORDER_MISSING' ||
@@ -75,6 +179,7 @@ class TakeoutDeliverySnapshot {
   }
 
   bool get isCompleted {
+    if (cancellationPending) return false;
     if (hasAuthoritativeTrackingState) return effectivePhase == 'DELIVERED';
     return _zsqDispatchStatus == 'completed' ||
         _dispatchStatus == 'completed' ||
@@ -84,6 +189,8 @@ class TakeoutDeliverySnapshot {
   }
 
   bool get canRedispatch {
+    if (canRetryDispatch) return false;
+    if (cancellation != null) return cancellation!.canRedispatch;
     if (hasAuthoritativeTrackingState) {
       return const {
         'DELIVERED',
@@ -106,6 +213,7 @@ class TakeoutDeliverySnapshot {
   }
 
   bool get canCancel {
+    if (cancellation != null) return false;
     if (delivery.zsqOpenOrderId <= 0 || canRetryDispatch || !isActive) {
       return false;
     }
@@ -119,6 +227,7 @@ class TakeoutDeliverySnapshot {
   }
 
   bool get canRetryDispatch {
+    if (cancellation != null) return false;
     if (_zsqDispatchStatus == 'failed') return true;
     if (_dispatchStatus != 'dispatch_failed') return false;
     return !const {
@@ -135,6 +244,7 @@ class TakeoutDeliverySnapshot {
   }
 
   bool get isActive {
+    if (cancellation != null) return cancellationPending;
     if (canRetryDispatch) return false;
     final phase = effectivePhase;
     if (hasAuthoritativeTrackingState) {
@@ -159,13 +269,15 @@ class TakeoutDeliverySnapshot {
   }
 
   Duration? get trackingRefreshInterval {
+    if (cancellationPending) return const Duration(seconds: 60);
     if (!isActive || delivery.zsqOpenOrderId <= 0) return null;
     return effectivePhase == 'UNKNOWN'
         ? const Duration(seconds: 60)
         : const Duration(seconds: 15);
   }
 
-  String get currentCancelReason => effectivePhase == 'CANCELLED'
+  String get currentCancelReason =>
+      !cancellationPending && effectivePhase == 'CANCELLED'
       ? tracking?.trajectoryState.cancelReason ?? ''
       : '';
 
@@ -181,6 +293,8 @@ class TakeoutDeliverySnapshot {
   TakeoutDeliverySnapshot asOrderMissing(String message) =>
       TakeoutDeliverySnapshot(
         delivery: delivery.asOrderMissing(message),
+        orderFacts: orderFacts,
+        clientCancellationReadRequired: clientCancellationReadRequired,
         tracking: const RiderTracking(phase: 'ORDER_MISSING'),
       );
 }
@@ -202,6 +316,7 @@ class TakeoutDeliveryInfo {
     this.riderUpdatedAt = '',
     this.lastError = '',
     this.dispatchAttempts = 0,
+    this.cancellation,
   });
 
   final String dispatchStatus;
@@ -219,9 +334,11 @@ class TakeoutDeliveryInfo {
   final String riderUpdatedAt;
   final String lastError;
   final int dispatchAttempts;
+  final DeliveryCancellation? cancellation;
 
   factory TakeoutDeliveryInfo.fromJson(Map<String, Object?> json) {
     return TakeoutDeliveryInfo(
+      cancellation: DeliveryCancellation.tryParse(json['cancellation']),
       dispatchStatus: _string(
         json['dispatch_status'] ?? json['dispatchStatus'],
       ).toLowerCase(),
@@ -252,6 +369,7 @@ class TakeoutDeliveryInfo {
   }
 
   TakeoutDeliveryInfo asOrderMissing(String message) => TakeoutDeliveryInfo(
+    cancellation: cancellation,
     dispatchStatus: 'dispatch_failed',
     zsqDispatchStatus: 'order_missing',
     zsqPhase: 'ORDER_MISSING',
@@ -262,6 +380,93 @@ class TakeoutDeliveryInfo {
     lastError: message,
     dispatchAttempts: dispatchAttempts,
   );
+}
+
+class TakeoutOrderFacts {
+  const TakeoutOrderFacts(
+    this.receivingStatus,
+    this.paymentStatus,
+    this.refundAmount,
+  );
+  final String receivingStatus;
+  final String paymentStatus;
+  final num? refundAmount;
+  static TakeoutOrderFacts? tryParse(Object? value) {
+    final json = _map(value);
+    if (json == null) return null;
+    return TakeoutOrderFacts(
+      _string(json['order_receiving']),
+      _string(json['transac_status']),
+      num.tryParse(_string(json['refund_amount'])),
+    );
+  }
+
+  String get orderLabel => switch (receivingStatus) {
+    'rec_order' => '已接单',
+    'cancelled' => '订单已取消',
+    'mis_order' || 'pending' => '待接单',
+    '' => '未返回',
+    _ => receivingStatus,
+  };
+  String get paymentLabel => switch (paymentStatus) {
+    'success' => '已支付',
+    'unsettled' => '未支付',
+    'cancelled' => '支付已取消',
+    '' => '未返回',
+    _ => paymentStatus,
+  };
+  String get refundLabel => refundAmount == null
+      ? '未返回退款结果'
+      : '累计成功退款 ¥${refundAmount!.toStringAsFixed(2)}';
+}
+
+class DeliveryCancellation {
+  const DeliveryCancellation({
+    required this.state,
+    required this.redispatchAllowed,
+    this.operationId = '',
+    this.lastQueryAt = '',
+    this.liabilityFeeYuan,
+    this.reconciliationNote = '',
+    this.transportUncertain = false,
+  });
+  final String state;
+  final bool redispatchAllowed;
+  final String operationId;
+  final String lastQueryAt;
+  final String? liabilityFeeYuan;
+  final String reconciliationNote;
+  final bool transportUncertain;
+  static DeliveryCancellation? tryParse(Object? value) {
+    final json = _map(value);
+    if (json == null) return null;
+    return DeliveryCancellation(
+      state: _string(json['cancellationState']).toUpperCase(),
+      redispatchAllowed: json['canRedispatch'] == true,
+      operationId: _string(json['operationId']),
+      lastQueryAt: _string(json['lastQueryAt']),
+      liabilityFeeYuan: json['liabilityFeeYuan']?.toString(),
+      reconciliationNote: _string(json['reconciliationNote']),
+    );
+  }
+
+  bool get isConfirmed => state == 'CONFIRMED';
+  bool get isPending => !isConfirmed;
+  bool get canRedispatch => isConfirmed && redispatchAllowed;
+  String get statusLabel => isConfirmed
+      ? '配送已取消'
+      : state == 'REQUESTED'
+      ? '取消申请已提交'
+      : '取消结果待确认';
+  String get explanation => transportUncertain
+      ? '取消请求的响应未收到，当前结果尚未核对。请刷新配送状态，请勿重复申请或重新叫骑手。'
+      : isConfirmed
+      ? '配送平台已确认取消，骑手配送已结束。订单、支付与退款状态仍需分别查看。'
+      : state == 'REQUESTED'
+      ? '已保存取消请求，正在等待配送平台确认。骑手可能继续配送，请勿重复取消或重新叫骑手。'
+      : '配送平台暂未返回明确结果，骑手可能仍在配送。系统会继续查询，请勿重复取消或重新叫骑手。';
+  String get feeLabel =>
+      liabilityFeeYuan == null ? '待平台确认' : '¥$liabilityFeeYuan';
 }
 
 class RiderTracking {

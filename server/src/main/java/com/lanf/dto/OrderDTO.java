@@ -106,6 +106,28 @@ public class OrderDTO {
 
     private Long coupon_id;
 
+    /** 是否堂食提前预定单：0否，1是（WI-147） */
+    @JsonProperty("is_reservation")
+    @JsonAlias({"isReservation"})
+    private Integer is_reservation;
 
+    /** 堂食预约到店时间字符串（如 2026-11-29 18:30:00 或 2026-11-29T18:30:00） */
+    @JsonProperty("reservation_time")
+    @JsonAlias({"reservationTime"})
+    private String reservation_time;
+
+    /** 预定联系人姓名（选填） */
+    @JsonProperty("reservation_contact_name")
+    @JsonAlias({"reservationContactName"})
+    private String reservation_contact_name;
+
+    /** 预定预留手机号（选填） */
+    @JsonProperty("reservation_contact_phone")
+    @JsonAlias({"reservationContactPhone"})
+    private String reservation_contact_phone;
+
+    public boolean isReservationOrder() {
+        return is_reservation != null && is_reservation == 1;
+    }
 
 }

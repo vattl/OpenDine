@@ -48,7 +48,10 @@
             }"
             @tap="onToggleGroupItem(g, it)"
           >
-            <text class="option-name">{{ itemName(it) }}</text>
+            <view class="option-chip-main">
+              <text class="option-name">{{ itemName(it) }}</text>
+              <text v-if="g.maxPick > 1 && pickedCount(g.groupKey, it) > 0" class="option-badge">×{{ pickedCount(g.groupKey, it) }}</text>
+            </view>
             <text v-if="itemExtraPrice(it) > 0" class="option-extra">+¥{{ itemExtraPrice(it) }}</text>
             <text v-if="!itemSelectable(it)" class="option-tag">售罄</text>
           </view>
@@ -58,18 +61,17 @@
       <view v-if="hasSpecification" class="combo-section spec-section">
         <text class="section-title">规格</text>
         <view
-          v-for="group in specificationGroups"
-          :key="group.key"
+          v-for="(options, specKey) in specification"
+          :key="specKey"
           class="spec-group"
         >
-          <text class="spec-title">{{ group.key }}</text>
+          <text class="spec-title">{{ specKey }}</text>
           <view class="spec-options">
             <view
-              v-for="(opt, oi) in group.options"
-              :key="group.key + '-' + oi"
-              class="spec-chip"
-              :class="{ 'spec-chip--on': isSpecPicked(group.key, opt) }"
-              @tap.stop="onPickSpec(group.key, opt)"
+              v-for="(opt, oi) in options"
+              :key="oi"
+              :class="['spec-chip', selectedSpicy[specKey] === opt ? 'spec-chip--on' : '']"
+              @click="onPickSpec(specKey, opt)"
             >
               <text>{{ opt }}</text>
             </view>
@@ -92,6 +94,7 @@
       <view class="footer-price">
         <text class="footer-label">合计</text>
         <text class="footer-amount">¥{{ totalPriceDisplay }}</text>
+        <text v-if="extraPriceTotal > 0" class="footer-extra-tag">含加价 ¥{{ extraPriceTotalDisplay }}</text>
         <text v-if="showOriginalTotalPrice" class="footer-original">原价 ¥{{ originalTotalPriceDisplay }}</text>
         <text v-if="priceLoading" class="footer-calc">试算中…</text>
       </view>
@@ -231,6 +234,31 @@ export default {
       const cur = Number(this.totalPrice);
       return orig > 0 && orig > cur + 0.009;
     },
+    extraPriceTotal() {
+      if (!this.detail || !this.detail.groups) return 0;
+      let total = 0;
+      const groups = this.detail.groups || [];
+      groups.forEach((g) => {
+        const key = g.groupKey;
+        const ids = (this.selections && this.selections[key]) || [];
+        const extraMap = {};
+        (g.options || []).forEach((it) => {
+          const did = componentDishId(it);
+          if (did) {
+            const extra = Number(it.extraPrice != null ? it.extraPrice : it.extra_price) || 0;
+            extraMap[did] = extra;
+          }
+        });
+        ids.forEach((id) => {
+          total += extraMap[Number(id)] || 0;
+        });
+      });
+      return Math.round(total * Math.max(1, Number(this.quantity) || 1) * 100) / 100;
+    },
+    extraPriceTotalDisplay() {
+      const p = Number(this.extraPriceTotal);
+      return Number.isFinite(p) ? p.toFixed(2) : "0.00";
+    },
   },
   onLoad(options) {
     const dishId = Number(options && options.dishId);
@@ -261,19 +289,36 @@ export default {
     initComboSpecification() {
       const raw = resolveComboHeaderSpecification(
         this.headerDish,
-        this.dishSnapshot
+        this.dishSnapshot,
+        this.dishId
       );
       this.specification = parseDishSpecification(raw);
       this.selectedSpicy = buildDefaultSelectedSpicy(this.specification);
+      console.log("[combo-select] 初始化规格:", {
+        dishId: this.dishId,
+        rawSpec: raw,
+        parsedSpec: this.specification,
+        selectedSpicy: this.selectedSpicy,
+        hasSpecification: this.hasSpecification,
+      });
     },
     isSpecPicked(specKey, val) {
-      return this.selectedSpicy && this.selectedSpicy[specKey] === val;
+      return !!(this.selectedSpicy && this.selectedSpicy[specKey] === val);
     },
     onPickSpec(specKey, val) {
-      this.selectedSpicy = {
-        ...(this.selectedSpicy || {}),
-        [specKey]: val,
-      };
+      if (!this.selectedSpicy || typeof this.selectedSpicy !== "object") {
+        this.selectedSpicy = {};
+      }
+      this.$set(this.selectedSpicy, specKey, val);
+      this.$forceUpdate();
+      console.log(
+        "[combo-select] 切换规格:",
+        specKey,
+        "->",
+        val,
+        "已选规格:",
+        JSON.stringify(this.selectedSpicy)
+      );
     },
     updateOriginalTotal(priceResult) {
       const qty = Math.max(1, Number(this.quantity) || 1);
@@ -312,6 +357,11 @@ export default {
       const arr = this.selections[groupKey] || [];
       return arr.includes(id);
     },
+        pickedCount(groupKey, it) {
+      const id = this.itemDishId(it);
+      const arr = this.selections[groupKey] || [];
+      return arr.filter((x) => Number(x) === Number(id)).length;
+    },
     onToggleGroupItem(g, it) {
       if (!this.itemSelectable(it)) {
         wx.showToast({ title: "该选项不可选", icon: "none" });
@@ -320,17 +370,18 @@ export default {
       const key = g.groupKey;
       const id = this.itemDishId(it);
       let arr = [...(this.selections[key] || [])];
-      const idx = arr.indexOf(id);
-      if (idx >= 0) {
-        arr.splice(idx, 1);
+      if (g.maxPick <= 1) {
+        arr = [id];
       } else {
-        if (g.maxPick <= 1) {
-          arr = [id];
-        } else {
-          if (arr.length >= g.maxPick) {
-            wx.showToast({ title: `最多选${g.maxPick}项`, icon: "none" });
+        if (arr.length >= g.maxPick) {
+          const idx = arr.indexOf(id);
+          if (idx >= 0) {
+            arr.splice(idx, 1);
+          } else {
+            wx.showToast({ title: "最多选" + g.maxPick + "项", icon: "none" });
             return;
           }
+        } else {
           arr.push(id);
         }
       }
@@ -361,6 +412,16 @@ export default {
           return;
         }
         this.detail = detail;
+        const groups = detail.groups || [];
+        const fusedGroup = groups.find((g) => {
+          const min = Math.max(0, Number(g.minPick) || 0);
+          const validCount = (g.options || []).filter(componentCanPick).length;
+          return min > 0 && validCount < min;
+        });
+        if (fusedGroup) {
+          this.loadError = "套餐中「" + (fusedGroup.title || fusedGroup.groupKey) + "」部分必选菜品已售罄，暂不可选";
+          return;
+        }
         this.selections = buildDefaultComboSelections(detail);
         this.initComboSpecification();
         this.loaded = true;

@@ -14,6 +14,7 @@ import com.lanf.payment.service.WechatPaymentSuccessService;
 import com.lanf.payment.service.WechatJsapiPaymentService;
 import com.lanf.payment.support.PaymentMerchantNoUtil;
 import com.lanf.payment.support.PaymentNotifyState;
+import com.lanf.service.IMemberRechargeService;
 import com.lanf.service.IOrderService;
 import com.lanf.util.SafeLogValue;
 import org.slf4j.Logger;
@@ -57,6 +58,8 @@ public class WechatPaymentNotifyHandler {
     private WechatNativePaymentAttemptMapper nativeAttemptMapper;
     @Autowired
     private WechatJsapiPaymentService jsapiPaymentService;
+    @Autowired(required = false)
+    private IMemberRechargeService memberRechargeService;
 
     public void handle(HttpServletRequest request, HttpServletResponse response) throws IOException {
         response.setContentType("application/json;charset=UTF-8");
@@ -68,11 +71,13 @@ public class WechatPaymentNotifyHandler {
 
             WechatMerchantKeyStore.NotifyContext ctx = merchantKeyStore.resolveNotifyContext(request, body);
             if (ctx == null) {
+                response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
                 out.write("{\"code\":\"FAIL\",\"message\":\"签名验证失败\"}");
                 return;
             }
             if (!ctx.signatureValid) {
                 log.error("微信支付回调签名验证失败");
+                response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
                 out.write("{\"code\":\"FAIL\",\"message\":\"签名验证失败\"}");
                 return;
             }
@@ -86,6 +91,7 @@ public class WechatPaymentNotifyHandler {
 
             if (!"encrypt-resource".equals(resourceType)) {
                 log.error("不支持的资源类型: {}", resourceType);
+                response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
                 out.write("{\"code\":\"FAIL\",\"message\":\"不支持的资源类型\"}");
                 return;
             }
@@ -105,12 +111,14 @@ public class WechatPaymentNotifyHandler {
             Map<String, Object> resource = (Map<String, Object>) notifyData.get("resource");
             if (resource == null) {
                 log.error("回调报文中resource字段不存在");
+                response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
                 out.write("{\"code\":\"FAIL\",\"message\":\"资源信息缺失\"}");
                 return;
             }
             String algorithm = (String) resource.get("algorithm");
             if (!"AEAD_AES_256_GCM".equals(algorithm)) {
                 log.error("不支持的加密算法: {}", algorithm);
+                response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
                 out.write("{\"code\":\"FAIL\",\"message\":\"不支持的加密算法\"}");
                 return;
             }
@@ -121,6 +129,7 @@ public class WechatPaymentNotifyHandler {
             String decryptData = decryptNotifyResource(ciphertext, associatedData, nonce, ctx.apiV3KeyCandidates);
             if (decryptData == null) {
                 log.error("回调报文解密失败（APIv3 密钥不匹配）");
+                response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
                 out.write("{\"code\":\"FAIL\",\"message\":\"解密失败\"}");
                 return;
             }
@@ -137,7 +146,13 @@ public class WechatPaymentNotifyHandler {
                     : PaymentMerchantNoUtil.parseOrderNoFromOutTradeNo(outTradeNo);
 
             if (PaymentMerchantNoUtil.isWxRechargeMerchantNo(orderNo)) {
-                memberRechargeNotifyHandler.handle(out, notifyId, orderNo, outTradeNo, paymentResult);
+                try {
+                    memberRechargeNotifyHandler.handle(out, notifyId, orderNo, outTradeNo, paymentResult);
+                } catch (Exception rechargeFailure) {
+                    log.warn("Wechat recharge callback could not confirm committed settlement");
+                    response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+                    out.write("{\"code\":\"FAIL\",\"message\":\"充值处理失败\"}");
+                }
                 return;
             }
 
@@ -168,6 +183,7 @@ public class WechatPaymentNotifyHandler {
                             WechatPaymentSuccessService.ApplyResult.error("TRADE_TYPE_MISMATCH", "交易类型不匹配");
                     jsapiPaymentService.markCallbackResult(jsapiAttempt, paymentResult, mismatch);
                 }
+                response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
                 out.write("{\"code\":\"FAIL\",\"message\":\"交易类型不匹配\"}");
                 return;
             }
@@ -175,6 +191,7 @@ public class WechatPaymentNotifyHandler {
                 WechatPaymentSuccessService.ApplyResult mismatch =
                         WechatPaymentSuccessService.ApplyResult.error("PAYER_MISMATCH", "支付用户不匹配");
                 jsapiPaymentService.markCallbackResult(jsapiAttempt, paymentResult, mismatch);
+                response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
                 out.write("{\"code\":\"FAIL\",\"message\":\"支付用户不匹配\"}");
                 return;
             }
@@ -185,7 +202,11 @@ public class WechatPaymentNotifyHandler {
             }
             if (!applied.success) {
                 log.error("微信支付回调入账拒绝 orderNo={} code={}", orderNo, applied.code);
-                out.write("{\"code\":\"FAIL\",\"message\":\"" + applied.message + "\"}");
+                response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
+                java.util.Map<String, String> failBody = new java.util.LinkedHashMap<>();
+                failBody.put("code", "FAIL");
+                failBody.put("message", applied.message != null ? applied.message : "入账失败");
+                out.write(objectMapper.writeValueAsString(failBody));
                 return;
             }
             if (nativeAttempt != null) {
@@ -202,6 +223,7 @@ public class WechatPaymentNotifyHandler {
             out.write("{\"code\":\"SUCCESS\",\"message\":\"OK\"}");
         } catch (Exception e) {
             log.error("处理回调通知异常", e);
+            response.setStatus(HttpServletResponse.SC_INTERNAL_SERVER_ERROR);
             out.write("{\"code\":\"FAIL\",\"message\":\"处理异常\"}");
         } finally {
             out.flush();
@@ -240,16 +262,28 @@ public class WechatPaymentNotifyHandler {
                                 outTradeNoFail, decMap.get("trade_state") == null
                                         ? "CLOSED" : String.valueOf(decMap.get("trade_state")));
                         String orderNoFail = PaymentMerchantNoUtil.parseOrderNoFromOutTradeNo(outTradeNoFail);
-                        if (!PaymentMerchantNoUtil.isWxRechargeMerchantNo(orderNoFail)) {
-                            UserCoupon uc = userCouponMapper.selectOne(
-                                    new QueryWrapper<UserCoupon>().eq("order_no", orderNoFail).last("LIMIT 1"));
-                            if (uc != null) {
-                                uc.setOrder_no(null);
-                                uc.setUse_time(null);
-                                uc.setStatus(0);
-                                userCouponMapper.updateById(uc);
-                                log.info("支付未成功，优惠券已退回未使用: order_no={}, user_coupon_id={}",
-                                        orderNoFail, uc.getId());
+                        if (PaymentMerchantNoUtil.isWxRechargeMerchantNo(orderNoFail)) {
+                            if (memberRechargeService != null) {
+                                memberRechargeService.markClosedByOrderNo(orderNoFail);
+                                log.info("微信充值支付失败/关单，待支付充值流水已关闭: order_no={}", orderNoFail);
+                            }
+                        } else {
+                            Order existingOrder = orderService != null
+                                    ? orderService.getOne(new QueryWrapper<Order>().eq("order_no", orderNoFail).last("LIMIT 1"))
+                                    : null;
+                            if (existingOrder != null && "success".equals(existingOrder.getTransac_status())) {
+                                log.info("订单已支付成功，忽略延迟关单回调的优惠券退回: order_no={}", orderNoFail);
+                            } else {
+                                UserCoupon uc = userCouponMapper.selectOne(
+                                        new QueryWrapper<UserCoupon>().eq("order_no", orderNoFail).last("LIMIT 1"));
+                                if (uc != null) {
+                                    uc.setOrder_no(null);
+                                    uc.setUse_time(null);
+                                    uc.setStatus(0);
+                                    userCouponMapper.updateById(uc);
+                                    log.info("支付未成功，优惠券已退回未使用: order_no={}, user_coupon_id={}",
+                                            orderNoFail, uc.getId());
+                                }
                             }
                         }
                     }

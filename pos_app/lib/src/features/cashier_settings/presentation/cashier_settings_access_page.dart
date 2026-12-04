@@ -8,6 +8,7 @@ import '../../auth/domain/access_approval_models.dart';
 import '../data/cashier_settings_repository.dart';
 import '../domain/cashier_settings.dart';
 import 'cashier_settings_shared.dart';
+import 'sensitive_approval_config_card.dart';
 import '../../cashier_shell/presentation/cashier_tokens.dart';
 
 /// 员工权限（设置 → 员工权限）。
@@ -21,6 +22,8 @@ class CashierSettingsAccessEvaluatePage extends StatefulWidget {
     required this.repository,
     required this.section,
     this.approvalRepository,
+    this.permissions = const {},
+    this.isSuperAdmin = false,
   });
 
   final CashierSettingsRepository repository;
@@ -29,6 +32,8 @@ class CashierSettingsAccessEvaluatePage extends StatefulWidget {
   /// 审批记录数据源（POST /cashier/access/authorize 与
   /// GET /admin/access/approvals 的统一审批中心仓库）。
   final AccessApprovalRepository? approvalRepository;
+  final Set<String> permissions;
+  final bool isSuperAdmin;
 
   @override
   State<CashierSettingsAccessEvaluatePage> createState() =>
@@ -39,6 +44,17 @@ class _CashierSettingsAccessEvaluatePageState
     extends State<CashierSettingsAccessEvaluatePage> {
   @override
   Widget build(BuildContext context) {
+    final hasSuper =
+        widget.isSuperAdmin || widget.permissions.contains('admin:super');
+    if (const {
+      'matrix',
+      'api-permissions',
+      'permission-codes',
+      'policies',
+      'shops',
+    }.contains(widget.section.id) && !hasSuper) {
+      return const _AccessUnauthorizedBarrier();
+    }
     final repository = widget.repository;
     return switch (widget.section.id) {
       'employees' => _EmployeesSection(key: const ValueKey('access-employees'), repository: repository,
@@ -67,6 +83,71 @@ class _CashierSettingsAccessEvaluatePageState
     };
   }
 }
+
+class _AccessUnauthorizedBarrier extends StatelessWidget {
+  const _AccessUnauthorizedBarrier({
+    super.key,
+    this.title = '需要超级管理员权限',
+    this.description = '权限矩阵、接口映射、权限码、策略中心与多店授权属于系统高危安全配置，仅限超级管理员 (admin:super) 访问与维护。',
+  });
+
+  final String title;
+  final String description;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 480),
+        margin: const EdgeInsets.all(24),
+        padding: const EdgeInsets.all(32),
+        decoration: BoxDecoration(
+          color: context.cashier.surface,
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: context.cashier.border),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 56,
+              height: 56,
+              decoration: BoxDecoration(
+                color: const Color(0xfffef3c7),
+                borderRadius: BorderRadius.circular(28),
+              ),
+              child: const Icon(
+                Icons.shield_outlined,
+                size: 28,
+                color: Color(0xffd97706),
+              ),
+            ),
+            const SizedBox(height: 20),
+            Text(
+              title,
+              style: TextStyle(
+                fontSize: 18,
+                fontWeight: FontWeight.w700,
+                color: context.cashier.ink,
+              ),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              description,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 13,
+                color: context.cashier.inkMuted,
+                height: 1.5,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 
 // ============================================================
 // 员工
@@ -2143,7 +2224,9 @@ class _PoliciesSectionState extends State<_PoliciesSection> {
       barrierDismissible: false,
       builder: (context) => _PolicyEditDialog(
         repository: widget.repository,
-        policy: null),
+        policy: null,
+        roles: _roles,
+      ),
     );
     if (saved == true && mounted) {
       showSettingsSaved(context, '策略已创建');
@@ -2157,7 +2240,9 @@ class _PoliciesSectionState extends State<_PoliciesSection> {
       barrierDismissible: false,
       builder: (context) => _PolicyEditDialog(
         repository: widget.repository,
-        policy: policy),
+        policy: policy,
+        roles: _roles,
+      ),
     );
     if (saved == true && mounted) {
       showSettingsSaved(context, '策略已更新');
@@ -2266,6 +2351,13 @@ class _PoliciesSectionState extends State<_PoliciesSection> {
           ],
         ),
         const SizedBox(height: 16),
+        if (widget.repository is SensitiveApprovalConfigRepository) ...[
+          SensitiveApprovalConfigCard(
+            repository: widget.repository as SensitiveApprovalConfigRepository,
+            onSaved: (msg) => showSettingsSaved(context, msg),
+          ),
+          const SizedBox(height: 16),
+        ],
         _StatsStrip(
           items: [
             _StatItem(label: '策略总数', value: '${_policies.length}'),
@@ -2459,14 +2551,17 @@ class _PolicyEffectBadge extends StatelessWidget {
   }
 }
 
-/// 策略创建/编辑表单（金额/折扣阈值等规则以 config_json 提交）。
+/// 策略创建/编辑表单（结构化可视化配置向导与底层 config_json 互通）。
 class _PolicyEditDialog extends StatefulWidget {
   const _PolicyEditDialog({
     required this.repository,
-    required this.policy});
+    required this.policy,
+    this.roles = const [],
+  });
 
   final CashierSettingsRepository repository;
   final CashierAccessPolicy? policy;
+  final List<CashierAccessRole> roles;
 
   @override
   State<_PolicyEditDialog> createState() => _PolicyEditDialogState();
@@ -2484,6 +2579,14 @@ class _PolicyEditDialogState extends State<_PolicyEditDialog> {
   var _submitting = false;
   Object? _submitError;
 
+  // 结构化/可视化策略配置字段
+  late final TextEditingController _thresholdAmountController;
+  late final TextEditingController _minDiscountRateController;
+  late final TextEditingController _dailyCapController;
+  late final TextEditingController _approvalPermController;
+  late final Set<String> _selectedRoles;
+  late bool _requireApproval;
+
   bool get _isEdit => widget.policy != null;
 
   @override
@@ -2493,15 +2596,25 @@ class _PolicyEditDialogState extends State<_PolicyEditDialog> {
     _codeController = TextEditingController(text: policy?.policyCode ?? '');
     _nameController = TextEditingController(text: policy?.policyName ?? '');
     _permissionCodeController =
-        TextEditingController(text: policy?.permissionCode ?? '',
-    );
-    _priorityController = TextEditingController(text: '${policy?.priority ?? 100}',
-    );
-    _configController =
-        TextEditingController(text: policy?.configJson ?? '');
+        TextEditingController(text: policy?.permissionCode ?? '');
+    _priorityController = TextEditingController(text: '${policy?.priority ?? 100}');
+    _configController = TextEditingController(text: policy?.configJson ?? '');
     _policyType = policy?.policyType ?? CashierAccessPolicyType.maxAmount;
     _effect = policy?.effect ?? CashierAccessPolicyEffect.allow;
     _enabled = policy?.isEnabled ?? true;
+
+    _thresholdAmountController = TextEditingController();
+    _minDiscountRateController = TextEditingController();
+    _dailyCapController = TextEditingController();
+    _approvalPermController = TextEditingController();
+    _selectedRoles = <String>{};
+    _requireApproval = true;
+
+    _parseConfigJsonToVisual(initial: true);
+
+    _configController.addListener(() {
+      _parseConfigJsonToVisual();
+    });
   }
 
   @override
@@ -2511,7 +2624,267 @@ class _PolicyEditDialogState extends State<_PolicyEditDialog> {
     _permissionCodeController.dispose();
     _priorityController.dispose();
     _configController.dispose();
+    _thresholdAmountController.dispose();
+    _minDiscountRateController.dispose();
+    _dailyCapController.dispose();
+    _approvalPermController.dispose();
     super.dispose();
+  }
+
+  void _parseConfigJsonToVisual({bool initial = false}) {
+    final raw = _configController.text.trim();
+    if (raw.isEmpty) {
+      if (initial) {
+        _thresholdAmountController.text = '50.00';
+        _minDiscountRateController.text = '0.85';
+        _approvalPermController.text = _getDefaultApprovalPerm(_policyType);
+        final defaultRoles = widget.roles
+            .where((r) => ['store_manager', 'owner', 'admin', 'boss'].contains(r.roleCode))
+            .map((r) => r.roleCode)
+            .toList();
+        if (defaultRoles.isNotEmpty) {
+          _selectedRoles.addAll(defaultRoles);
+        } else {
+          _selectedRoles.addAll(['store_manager', 'owner']);
+        }
+        _requireApproval = true;
+        _syncVisualToConfigJson(notify: false);
+      }
+      return;
+    }
+    try {
+      final map = jsonDecode(raw);
+      if (map is Map<String, dynamic>) {
+        if (map.containsKey('maxAmount') || map.containsKey('max_amount')) {
+          _thresholdAmountController.text = '${map['maxAmount'] ?? map['max_amount']}';
+        }
+        if (map.containsKey('maxDiscountAmount') || map.containsKey('max_discount_amount')) {
+          _thresholdAmountController.text = '${map['maxDiscountAmount'] ?? map['max_discount_amount']}';
+        }
+        if (map.containsKey('minDiscountRate') || map.containsKey('min_discount_rate') || map.containsKey('minRate')) {
+          _minDiscountRateController.text = '${map['minDiscountRate'] ?? map['min_discount_rate'] ?? map['minRate']}';
+        }
+        if (map.containsKey('maxDailyCount') || map.containsKey('dailyCap')) {
+          _dailyCapController.text = '${map['maxDailyCount'] ?? map['dailyCap']}';
+        }
+        if (map.containsKey('approvalPermission') || map.containsKey('approval_permission')) {
+          _approvalPermController.text = '${map['approvalPermission'] ?? map['approval_permission']}';
+        }
+        if (map['requiredRoles'] is List) {
+          _selectedRoles.clear();
+          for (final r in map['requiredRoles'] as List) {
+            _selectedRoles.add(r.toString());
+          }
+        }
+        if (map.containsKey('requireApproval')) {
+          _requireApproval = map['requireApproval'] == true;
+        } else {
+          _requireApproval = _selectedRoles.isNotEmpty || _approvalPermController.text.isNotEmpty;
+        }
+      }
+    } catch (_) {
+      // 容错处理
+    }
+  }
+
+  String _getDefaultApprovalPerm(String type) {
+    if (type == CashierAccessPolicyType.minDiscountRate || type == CashierAccessPolicyType.maxDiscountAmount) {
+      return 'discount:approve';
+    } else if (type == CashierAccessPolicyType.maxAmount) {
+      return 'access:approve';
+    }
+    return 'access:approve';
+  }
+
+  void _syncVisualToConfigJson({bool notify = true}) {
+    final map = <String, dynamic>{};
+    if (_policyType == CashierAccessPolicyType.minDiscountRate) {
+      final rate = double.tryParse(_minDiscountRateController.text.trim());
+      if (rate != null) map['minDiscountRate'] = rate;
+      final maxAmt = double.tryParse(_thresholdAmountController.text.trim());
+      if (maxAmt != null) map['maxDiscountAmount'] = maxAmt;
+    } else if (_policyType == CashierAccessPolicyType.maxDiscountAmount) {
+      final maxAmt = double.tryParse(_thresholdAmountController.text.trim());
+      if (maxAmt != null) map['maxDiscountAmount'] = maxAmt;
+    } else if (_policyType == CashierAccessPolicyType.maxAmount) {
+      final maxAmt = double.tryParse(_thresholdAmountController.text.trim());
+      if (maxAmt != null) map['maxAmount'] = maxAmt;
+    } else if (_policyType == CashierAccessPolicyType.maxDailyCount) {
+      final count = int.tryParse(_dailyCapController.text.trim());
+      if (count != null) map['maxDailyCount'] = count;
+    }
+
+    if (_requireApproval) {
+      final perm = _approvalPermController.text.trim();
+      map['approvalPermission'] = perm.isNotEmpty ? perm : _getDefaultApprovalPerm(_policyType);
+      map['requiredRoles'] = _selectedRoles.isNotEmpty
+          ? _selectedRoles.toList()
+          : (widget.roles.any((r) => r.roleCode == 'store_manager')
+              ? ['store_manager']
+              : (widget.roles.isNotEmpty ? [widget.roles.first.roleCode] : ['store_manager']));
+    }
+
+    const encoder = JsonEncoder.withIndent('  ');
+    _configController.text = encoder.convert(map);
+    if (notify && mounted) setState(() {});
+  }
+
+  void _applyPreset(String key) {
+    switch (key) {
+      case 'DISCOUNT_85_CAP_50':
+        if (!_isEdit) {
+          _codeController.text = 'MIN_DISCOUNT_85_CAP_50';
+          _nameController.text = '员工打折底线 8.5 折且减免限 50 元';
+          _permissionCodeController.text = 'order:operate:discount';
+        }
+        setState(() {
+          _policyType = CashierAccessPolicyType.minDiscountRate;
+          _effect = CashierAccessPolicyEffect.allow;
+          _minDiscountRateController.text = '0.85';
+          _thresholdAmountController.text = '50.00';
+          _approvalPermController.text = 'discount:approve';
+          _selectedRoles..clear()..addAll(['store_manager', 'owner']);
+          _requireApproval = true;
+        });
+        _syncVisualToConfigJson();
+        break;
+      case 'MAX_REFUND_50':
+        if (!_isEdit) {
+          _codeController.text = 'MAX_AMOUNT_REFUND_50';
+          _nameController.text = '退款金额上限 50 元';
+          _permissionCodeController.text = 'order:operate:refund';
+        }
+        setState(() {
+          _policyType = CashierAccessPolicyType.maxAmount;
+          _effect = CashierAccessPolicyEffect.allow;
+          _thresholdAmountController.text = '50.00';
+          _approvalPermController.text = 'order:operate:refund';
+          _selectedRoles..clear()..addAll(['store_manager', 'owner']);
+          _requireApproval = true;
+        });
+        _syncVisualToConfigJson();
+        break;
+      case 'FREE_DISH_20':
+        if (!_isEdit) {
+          _codeController.text = 'MAX_AMOUNT_FREE_DISH_20';
+          _nameController.text = '员工赠菜免单上限 20 元';
+          _permissionCodeController.text = 'order:operate:free_item';
+        }
+        setState(() {
+          _policyType = CashierAccessPolicyType.maxAmount;
+          _effect = CashierAccessPolicyEffect.allow;
+          _thresholdAmountController.text = '20.00';
+          _approvalPermController.text = 'order:operate:free_item';
+          _selectedRoles..clear()..addAll(['store_manager']);
+          _requireApproval = true;
+        });
+        _syncVisualToConfigJson();
+        break;
+      case 'ROUND_OFF_5':
+        if (!_isEdit) {
+          _codeController.text = 'MAX_AMOUNT_ROUND_OFF_5';
+          _nameController.text = '收银抹零上限 5 元';
+          _permissionCodeController.text = 'order:operate:round_off';
+        }
+        setState(() {
+          _policyType = CashierAccessPolicyType.maxAmount;
+          _effect = CashierAccessPolicyEffect.allow;
+          _thresholdAmountController.text = '5.00';
+          _approvalPermController.text = 'order:operate:round_off';
+          _selectedRoles..clear()..addAll(['store_manager']);
+          _requireApproval = true;
+        });
+        _syncVisualToConfigJson();
+        break;
+      case 'REOPEN_BILL_MANAGER':
+        if (!_isEdit) {
+          _codeController.text = 'REOPEN_BILL_MANAGER_ONLY';
+          _nameController.text = '订单反结账重开需店长授权';
+          _permissionCodeController.text = 'order:operate:reopen';
+        }
+        setState(() {
+          _policyType = CashierAccessPolicyType.maxAmount;
+          _effect = CashierAccessPolicyEffect.allow;
+          _thresholdAmountController.text = '0.01';
+          _approvalPermController.text = 'order:operate:reopen';
+          _selectedRoles..clear()..addAll(['store_manager', 'owner']);
+          _requireApproval = true;
+        });
+        _syncVisualToConfigJson();
+        break;
+    }
+  }
+
+  String _buildHumanSummary() {
+    final actName = _permissionCodeController.text.trim().isNotEmpty
+        ? '【${_permissionCodeController.text.trim()}】'
+        : '指定业务动作';
+    final rolesDesc = _selectedRoles.isEmpty
+        ? '店长 (store_manager)'
+        : _selectedRoles.map((r) {
+            for (final role in widget.roles) {
+              if (role.roleCode == r) {
+                return role.roleName.isNotEmpty ? role.roleName : r;
+              }
+            }
+            return switch (r) {
+              'store_manager' => '店长',
+              'owner' => '店长/业主',
+              'admin' => '管理员',
+              'boss' => '老板',
+              'super_admin' => '超级管理员',
+              'cashier' => '收银员',
+              _ => r,
+            };
+          }).join(' / ');
+
+    if (_policyType == CashierAccessPolicyType.minDiscountRate) {
+      final rateStr = _minDiscountRateController.text.trim();
+      final rate = double.tryParse(rateStr) ?? 0.85;
+      final discountDesc = '${(rate * 10).toStringAsFixed(1).replaceAll(RegExp(r"\\.0$"), "")}折';
+      final maxAmt = _thresholdAmountController.text.trim();
+      return '💡 规则生效效果：员工执行 $actName 时，折扣力度低于 $discountDesc ($rate)'
+          '${maxAmt.isNotEmpty ? ' 或单笔减免超过 ¥$maxAmt' : ''}，'
+          '${_requireApproval ? '需要由 $rolesDesc 现场扫码/密码审批放行。' : '直接阻断拒绝。'}';
+    } else if (_policyType == CashierAccessPolicyType.maxAmount) {
+      final amt = _thresholdAmountController.text.trim();
+      return '💡 规则生效效果：员工执行 $actName 时，操作金额超过 ¥${amt.isNotEmpty ? amt : "0.00"}，'
+          '${_requireApproval ? '需要由 $rolesDesc 现场扫码/密码审批放行。' : '直接阻断拒绝。'}';
+    } else if (_policyType == CashierAccessPolicyType.maxDiscountAmount) {
+      final amt = _thresholdAmountController.text.trim();
+      return '💡 规则生效效果：员工优惠折让金额超过 ¥${amt.isNotEmpty ? amt : "0.00"} 时，'
+          '${_requireApproval ? '需要由 $rolesDesc 审批放行。' : '直接阻断拒绝。'}';
+    } else if (_policyType == CashierAccessPolicyType.maxDailyCount) {
+      final count = _dailyCapController.text.trim();
+      return '💡 规则生效效果：员工每日操作累计超过 ${count.isNotEmpty ? count : "0"} 次/额度后，'
+          '${_requireApproval ? '需要由 $rolesDesc 审批放行。' : '直接阻断拒绝。'}';
+    }
+    return '💡 规则生效效果：当操作超出所设限制规则时，${_requireApproval ? '需要授权审批。' : '直接阻断。'}';
+  }
+
+  Widget _buildQuickChip(String label, VoidCallback onTap, {bool selected = false}) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(4),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        decoration: BoxDecoration(
+          color: selected ? const Color(0xff0284c7) : const Color(0xfff1f5f9),
+          borderRadius: BorderRadius.circular(4),
+          border: Border.all(
+            color: selected ? const Color(0xff0284c7) : const Color(0xffcbd5e1),
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            color: selected ? Colors.white : const Color(0xff334155),
+          ),
+        ),
+      ),
+    );
   }
 
   Future<void> _submit() async {
@@ -2563,14 +2936,46 @@ class _PolicyEditDialogState extends State<_PolicyEditDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Icon(Icons.rule, color: context.cashier.ink),
-          const SizedBox(width: 10),
-          Text(_isEdit ? '编辑策略' : '新建策略'),
+          Row(
+            children: [
+              Icon(Icons.rule, color: context.cashier.ink),
+              const SizedBox(width: 10),
+              Text(_isEdit ? '编辑策略' : '新建策略'),
+            ],
+          ),
+          PopupMenuButton<String>(
+            tooltip: '一键载入常用业务风控预设',
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: const Color(0xfff0f9ff),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: const Color(0xffbae6fd)),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: const [
+                  Icon(Icons.auto_fix_high, size: 14, color: Color(0xff0284c7)),
+                  SizedBox(width: 4),
+                  Text('载入常用风控预设 ▼', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: Color(0xff0284c7))),
+                ],
+              ),
+            ),
+            onSelected: _applyPreset,
+            itemBuilder: (context) => const [
+              PopupMenuItem(value: 'DISCOUNT_85_CAP_50', child: Text('1. 打折底线限制 (8.5折 / 减免上限50元)')),
+              PopupMenuItem(value: 'MAX_REFUND_50', child: Text('2. 大额退款强制店长审批 (限额50元)')),
+              PopupMenuItem(value: 'FREE_DISH_20', child: Text('3. 赠菜免单风控审批 (限额20元)')),
+              PopupMenuItem(value: 'ROUND_OFF_5', child: Text('4. 收银抹零防损限额 (上限5元)')),
+              PopupMenuItem(value: 'REOPEN_BILL_MANAGER', child: Text('5. 订单反结账重开需店长授权')),
+            ],
+          ),
         ],
       ),
       content: SizedBox(
-        width: 620,
+        width: 660,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -2603,6 +3008,34 @@ class _PolicyEditDialogState extends State<_PolicyEditDialog> {
                 label: '绑定的功能权限码 *（如 order:operate:refund）',
                 readOnly: _isEdit,
               ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 4,
+                children: [
+                  Text('常用动作快捷填入：', style: TextStyle(fontSize: 11, color: context.cashier.inkMuted)),
+                  _buildQuickChip('整单打折', () {
+                    _permissionCodeController.text = 'order:operate:discount';
+                    setState(() {});
+                  }),
+                  _buildQuickChip('订单退款', () {
+                    _permissionCodeController.text = 'order:operate:refund';
+                    setState(() {});
+                  }),
+                  _buildQuickChip('赠菜免单', () {
+                    _permissionCodeController.text = 'order:operate:free_item';
+                    setState(() {});
+                  }),
+                  _buildQuickChip('收银抹零', () {
+                    _permissionCodeController.text = 'order:operate:round_off';
+                    setState(() {});
+                  }),
+                  _buildQuickChip('反结账重开', () {
+                    _permissionCodeController.text = 'order:operate:reopen';
+                    setState(() {});
+                  }),
+                ],
+              ),
               const SizedBox(height: 12),
               Row(
                 children: [
@@ -2623,38 +3056,36 @@ class _PolicyEditDialogState extends State<_PolicyEditDialog> {
                           items: const [
                             DropdownMenuItem(
                               value: CashierAccessPolicyType.maxAmount,
-                              child: Text('金额上限（MAX_AMOUNT）', overflow: TextOverflow.ellipsis,
-                              ),
+                              child: Text('金额上限（MAX_AMOUNT）', overflow: TextOverflow.ellipsis),
                             ),
                             DropdownMenuItem(
                               value: CashierAccessPolicyType.minDiscountRate,
-                              child: Text('折扣底线（MIN_DISCOUNT_RATE）', overflow: TextOverflow.ellipsis,
-                              ),
+                              child: Text('折扣底线（MIN_DISCOUNT_RATE）', overflow: TextOverflow.ellipsis),
                             ),
                             DropdownMenuItem(
                               value: CashierAccessPolicyType.maxDiscountAmount,
-                              child: Text('折扣金额上限（MAX_DISCOUNT_AMOUNT）', overflow: TextOverflow.ellipsis,
-                              ),
+                              child: Text('折扣金额上限（MAX_DISCOUNT_AMOUNT）', overflow: TextOverflow.ellipsis),
                             ),
                             DropdownMenuItem(
                               value: CashierAccessPolicyType.maxDailyCount,
-                              child: Text('日次数上限（MAX_DAILY_COUNT）', overflow: TextOverflow.ellipsis,
-                              ),
+                              child: Text('日次数上限（MAX_DAILY_COUNT）', overflow: TextOverflow.ellipsis),
                             ),
                             DropdownMenuItem(
                               value: CashierAccessPolicyType.orderStatus,
-                              child: Text('订单状态限制（ORDER_STATUS）', overflow: TextOverflow.ellipsis,
-                              ),
+                              child: Text('订单状态限制（ORDER_STATUS）', overflow: TextOverflow.ellipsis),
                             ),
                             DropdownMenuItem(
                               value: CashierAccessPolicyType.timeWindow,
-                              child: Text('时间窗口限制（TIME_WINDOW）', overflow: TextOverflow.ellipsis,
-                              ),
+                              child: Text('时间窗口限制（TIME_WINDOW）', overflow: TextOverflow.ellipsis),
                             ),
                           ],
                           onChanged: (value) {
                             if (value != null) {
-                              setState(() => _policyType = value);
+                              setState(() {
+                                _policyType = value;
+                                _approvalPermController.text = _getDefaultApprovalPerm(value);
+                              });
+                              _syncVisualToConfigJson();
                             }
                           },
                         ),
@@ -2716,8 +3147,7 @@ class _PolicyEditDialogState extends State<_PolicyEditDialog> {
                         const SizedBox(height: 6),
                         SwitchListTile(
                           key: const Key('policy-form-enabled'),
-                          title: const Text('启用策略', style: TextStyle(fontSize: 14),
-                          ),
+                          title: const Text('启用策略', style: TextStyle(fontSize: 14)),
                           value: _enabled,
                           contentPadding: EdgeInsets.zero,
                           onChanged: (value) => setState(() => _enabled = value),
@@ -2727,22 +3157,284 @@ class _PolicyEditDialogState extends State<_PolicyEditDialog> {
                   ),
                 ],
               ),
+              const SizedBox(height: 14),
+
+              // 结构化/可视化策略配置向导卡片
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xfff8fafc),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xffe2e8f0)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: const [
+                        Icon(Icons.tune, size: 16, color: Color(0xff0284c7)),
+                        SizedBox(width: 6),
+                        Text('风控阈值与审批策略向导', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xff0f172a))),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+
+                    if (_policyType == CashierAccessPolicyType.minDiscountRate) ...[
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('最低允许折扣率 (0.1 ~ 1.0)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                                const SizedBox(height: 4),
+                                TextField(
+                                  controller: _minDiscountRateController,
+                                  decoration: const InputDecoration(hintText: '如 0.85 (85折)', border: OutlineInputBorder(), isDense: true),
+                                  onChanged: (_) => _syncVisualToConfigJson(),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text('单笔最大减免优惠额 (元，选填)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                                const SizedBox(height: 4),
+                                TextField(
+                                  controller: _thresholdAmountController,
+                                  decoration: const InputDecoration(hintText: '如 50.00', border: OutlineInputBorder(), isDense: true),
+                                  onChanged: (_) => _syncVisualToConfigJson(),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          Text('快捷折扣：', style: TextStyle(fontSize: 11, color: context.cashier.inkMuted)),
+                          _buildQuickChip('95折 (0.95)', () {
+                            _minDiscountRateController.text = '0.95';
+                            _syncVisualToConfigJson();
+                          }),
+                          _buildQuickChip('9折 (0.90)', () {
+                            _minDiscountRateController.text = '0.90';
+                            _syncVisualToConfigJson();
+                          }),
+                          _buildQuickChip('85折 (0.85)', () {
+                            _minDiscountRateController.text = '0.85';
+                            _syncVisualToConfigJson();
+                          }),
+                          _buildQuickChip('8折 (0.80)', () {
+                            _minDiscountRateController.text = '0.80';
+                            _syncVisualToConfigJson();
+                          }),
+                          _buildQuickChip('7折 (0.70)', () {
+                            _minDiscountRateController.text = '0.70';
+                            _syncVisualToConfigJson();
+                          }),
+                        ],
+                      ),
+                    ],
+
+                    if (_policyType == CashierAccessPolicyType.maxAmount ||
+                        _policyType == CashierAccessPolicyType.maxDiscountAmount) ...[
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('最大允许操作金额上限 (元)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                          const SizedBox(height: 4),
+                          TextField(
+                            controller: _thresholdAmountController,
+                            decoration: const InputDecoration(
+                              hintText: '输入免审金额上限，如 50.00',
+                              suffixText: '元',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                            onChanged: (_) => _syncVisualToConfigJson(),
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              Text('快捷金额：', style: TextStyle(fontSize: 11, color: context.cashier.inkMuted)),
+                              for (final amt in ['5.00', '10.00', '20.00', '50.00', '100.00', '200.00', '500.00'])
+                                _buildQuickChip('¥$amt', () {
+                                  _thresholdAmountController.text = amt;
+                                  _syncVisualToConfigJson();
+                                }),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ],
+
+                    if (_policyType == CashierAccessPolicyType.maxDailyCount) ...[
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('单日累计免审上限（次数或总金额）', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                          const SizedBox(height: 4),
+                          TextField(
+                            controller: _dailyCapController,
+                            decoration: const InputDecoration(
+                              hintText: '如 5 (次) 或 200 (元)',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                            onChanged: (_) => _syncVisualToConfigJson(),
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              Text('快捷上限：', style: TextStyle(fontSize: 11, color: context.cashier.inkMuted)),
+                              _buildQuickChip('3次', () {
+                                _dailyCapController.text = '3';
+                                _syncVisualToConfigJson();
+                              }),
+                              _buildQuickChip('5次', () {
+                                _dailyCapController.text = '5';
+                                _syncVisualToConfigJson();
+                              }),
+                              _buildQuickChip('10次', () {
+                                _dailyCapController.text = '10';
+                                _syncVisualToConfigJson();
+                              }),
+                              _buildQuickChip('200元', () {
+                                _dailyCapController.text = '200';
+                                _syncVisualToConfigJson();
+                              }),
+                              _buildQuickChip('500元', () {
+                                _dailyCapController.text = '500';
+                                _syncVisualToConfigJson();
+                              }),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ],
+
+                    const SizedBox(height: 12),
+                    const Divider(height: 1),
+                    const SizedBox(height: 10),
+
+                    Row(
+                      children: [
+                        Checkbox(
+                          value: _requireApproval,
+                          onChanged: (val) {
+                            setState(() => _requireApproval = val ?? true);
+                            _syncVisualToConfigJson();
+                          },
+                        ),
+                        const Text('超出上述阈值时触发【授权审批放行】', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                      ],
+                    ),
+                    if (_requireApproval) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(left: 32),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text('选择具备审批放行权限的角色（可多选）：', style: TextStyle(fontSize: 12, color: context.cashier.inkMuted)),
+                            const SizedBox(height: 6),
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 6,
+                              children: [
+                                for (final role in (widget.roles.isNotEmpty
+                                    ? widget.roles.map((r) => (r.roleCode, '${r.roleName} (${r.roleCode})')).toList()
+                                    : const [
+                                        ('store_manager', '店长 (store_manager)'),
+                                        ('owner', '店长/业主 (owner)'),
+                                        ('admin', '管理员 (admin)'),
+                                        ('boss', '老板 (boss)'),
+                                      ]))
+                                  FilterChip(
+                                    label: Text(role.$2, style: const TextStyle(fontSize: 11)),
+                                    selected: _selectedRoles.contains(role.$1),
+                                    onSelected: (selected) {
+                                      setState(() {
+                                        if (selected) {
+                                          _selectedRoles.add(role.$1);
+                                        } else {
+                                          _selectedRoles.remove(role.$1);
+                                        }
+                                      });
+                                      _syncVisualToConfigJson();
+                                    },
+                                  ),
+                              ],
+                            ),
+                            const SizedBox(height: 8),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: _approvalPermController,
+                                    decoration: const InputDecoration(
+                                      labelText: '审批动作权限码 (approvalPermission)',
+                                      hintText: '如 discount:approve / order:operate:refund',
+                                      border: OutlineInputBorder(),
+                                      isDense: true,
+                                    ),
+                                    onChanged: (_) => _syncVisualToConfigJson(),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+
+                    const SizedBox(height: 10),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: const Color(0xfff0fdf4),
+                        borderRadius: BorderRadius.circular(6),
+                        border: Border.all(color: const Color(0xffbbf7d0)),
+                      ),
+                      child: Text(
+                        _buildHumanSummary(),
+                        style: const TextStyle(fontSize: 12, color: Color(0xff166534), fontWeight: FontWeight.w600, height: 1.4),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+
               const SizedBox(height: 12),
               _DialogFieldLabel(
-                label: '策略规则 JSON（config_json）',
-                trailing: '按策略类型填写阈值',
+                label: '策略规则配置 JSON（config_json）',
+                trailing: '向导已实时同步，亦可手动微调',
               ),
               const SizedBox(height: 6),
               TextField(
                 key: const Key('policy-form-config'),
                 controller: _configController,
                 maxLines: 4,
+                style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
                 decoration: const InputDecoration(
                   hintText: '示例：{"maxAmount": 50}（金额上限）/ {"minRate": 0.8}（折扣底线）',
                   border: OutlineInputBorder(),
                   isDense: true,
                 ),
               ),
+
               if (_submitError != null) ...[
                 const SizedBox(height: 12),
                 Text(

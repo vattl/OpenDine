@@ -1,4 +1,4 @@
-import 'package:admin_panel_flutter/src/features/kds_local/runtime/cashier_kds_lan_binding.dart';
+import 'package:pos_app/src/features/kds_local/runtime/cashier_kds_lan_binding.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

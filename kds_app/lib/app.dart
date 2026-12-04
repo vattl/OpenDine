@@ -63,7 +63,7 @@ class _KdsAppState extends ConsumerState<KdsApp> {
 
     final router = ref.watch(routerProvider);
     return MaterialApp.router(
-      title: 'KDS 厨显',
+      title: '后厨智能KDS出餐系统',
       debugShowCheckedModeBanner: false,
       theme: buildKdsTheme(),
       routerConfig: router,

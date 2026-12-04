@@ -85,4 +85,16 @@ class KdsV2Client implements KdsV2Transport, KdsV2CommandResolver {
   Future<void> updateConfig(Map<String, dynamic> config) async {
     await http.post('/kds/v2/config', body: config);
   }
+
+  /// KDS-CA-2.0: 云端恢复后按 client_line_uuid 重放离线划菜指令。
+  Future<Map<String, dynamic>> replayOfflineCommands(
+    List<Map<String, dynamic>> commands,
+  ) async {
+    final response = await http.post(
+      '/kds/v2/commands/replay-offline',
+      body: {'commands': commands},
+    );
+    final rawBody = response['data'];
+    return rawBody is Map ? Map<String, dynamic>.from(rawBody) : response;
+  }
 }

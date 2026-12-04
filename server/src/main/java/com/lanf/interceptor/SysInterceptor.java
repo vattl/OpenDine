@@ -4,8 +4,13 @@ import com.lanf.config.DbApiPermissionMapping;
 import com.lanf.constant.AdminDataScope;
 import com.lanf.filter.CachedBodyHttpServletRequest;
 import com.lanf.entity.Admin;
+import com.lanf.saas.SaasEndpoint;
 import com.lanf.security.JwtTokenService;
 import com.lanf.security.SecurityAuditService;
+import com.lanf.saas.tenant.service.TenantAccessDeniedException;
+import com.lanf.saas.tenant.service.TenantContext;
+import com.lanf.saas.tenant.service.TenantContextHolder;
+import com.lanf.saas.tenant.service.TenantContextResolver;
 import com.lanf.service.IAdminService;
 import com.lanf.service.IAdminPermissionService;
 import com.lanf.service.IAdminShopAccessService;
@@ -18,6 +23,7 @@ import io.jsonwebtoken.Claims;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import org.springframework.web.method.HandlerMethod;
 import org.springframework.web.servlet.HandlerInterceptor;
@@ -54,11 +60,19 @@ public class SysInterceptor implements HandlerInterceptor {
     private static final Logger log = LoggerFactory.getLogger(SysInterceptor.class);
     private static final String SUBJECT_ADMIN = "admin";
 
+    // These catalog handlers consult TenantIsolationGuard for the selected tenant.
+    private static final List<String> V2_TENANT_CATALOG_PATHS = Arrays.asList(
+            "/cashier/menu/categories", "/admin/category/listAll", "/admin/category/add",
+            "/admin/category/update", "/admin/category/delete");
+
     /** 只要求有效管理员身份、不要求业务权限码的最小入口集合。 */
     private static final List<String> AUTHENTICATED_ONLY_PATHS = Arrays.asList(
             "/admin/me/permissions",
             "/admin/me/shops",
+            "/admin/me/saas/tenants",
+            "/admin/me/saas/stores",
             "/admin/app/version",
+            "/cashier/app/version",
             "/admin/push/device/register",
             "/admin/push/device/unregister",
             "/admin/push/preference",
@@ -79,6 +93,10 @@ public class SysInterceptor implements HandlerInterceptor {
     private JwtTokenService jwtTokenService;
     @Autowired
     private SecurityAuditService securityAuditService;
+    @Autowired(required = false)
+    private TenantContextResolver tenantContextResolver;
+    @Value("${opendine.v2.saas.tenant-isolation.enabled:false}")
+    private boolean tenantIsolationEnabled;
 
     /**
      * 连锁：以下 /admin 路径不要求「当前门店」上下文（登录后选店前、全局配置、RBAC、门店主数据维护等）。
@@ -86,9 +104,12 @@ public class SysInterceptor implements HandlerInterceptor {
      */
     private static final List<String> ADMIN_SHOP_CONTEXT_EXEMPT_PREFIXES = Arrays.asList(
             "/admin/me/",
+            "/api/saas/v1/",
+            "/admin/saas/super/",
             "/admin/modifyPassword",
             "/admin/shop/list",
             "/admin/shop/save",
+            "/admin/shop/init",
             "/admin/rbac/",
             "/admin/administrator/",
             "/admin/access/",
@@ -97,16 +118,26 @@ public class SysInterceptor implements HandlerInterceptor {
             "/admin/app/",
             "/admin/push/device/unregister",
             "/admin/unit/",
+            "/admin/member/duplicates",
+            "/admin/member/merge",
+            "/admin/member/merge-all-duplicates",
             "/admin/order/auto-accept",
             "/admin/order/invoice/",
             // 微信订阅消息全局模板与日志审计：全店通用
             "/admin/subscribe/",
+            // 租户级微信小程序配置：按当前租户上下文隔离，支持无门店时先完成开通引导
+            "/admin/miniprogram/",
             // 公告：总部可不传门店创建「全店」公告；门店账号仍须在请求头带当前店
             "/admin/announcement/"
     );
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
+        if (request.getDispatcherType() == javax.servlet.DispatcherType.ASYNC
+                && request.getAttribute(ATTR_ADMIN_ID) instanceof Number) {
+            return true;
+        }
+        TenantContextHolder.clear();
         String path = request.getRequestURI();
         String traceId = resolveTraceId(request);
         request.setAttribute(ATTR_TRACE_ID, traceId);
@@ -151,7 +182,7 @@ public class SysInterceptor implements HandlerInterceptor {
             return false;
         }
 
-        // /admin 与 /cashier 均需管理员身份并设置 adminId
+        // /admin、/cashier 与 /api/saas 均需管理员身份并设置 adminId
         boolean isAdminPath = "/admin".equals(path) || path.startsWith("/admin/")
                 || isLegacyAdminPath(request.getMethod(), path);
         boolean isCashierPath = path.startsWith("/cashier")
@@ -159,7 +190,8 @@ public class SysInterceptor implements HandlerInterceptor {
                 || path.startsWith("/api/pos/")
                 || path.startsWith("/api/feieyun/")
                 || isOfflineCollectionCashierPath(path);
-        if (!isAdminPath && !isCashierPath) {
+        boolean isSaasPath = path.startsWith("/api/saas/");
+        if (!isAdminPath && !isCashierPath && !isSaasPath) {
             return true;
         }
 
@@ -246,13 +278,23 @@ public class SysInterceptor implements HandlerInterceptor {
             return false;
         }
 
+        if (path.startsWith("/admin/me/saas/")
+                && ((HandlerMethod) handler).getBeanType().isAnnotationPresent(SaasEndpoint.class)) {
+            request.setAttribute(ATTR_ADMIN_ID, adminId);
+            return true;
+        }
+
         // ---------- 步骤 3：从 JWT 的 id 得管理员 ID，按 t_admin_role → t_role_permission → t_permission 得权限集合 ----------
         Set<String> permissions = adminPermissionService.getPermissionCodesByAdminId(adminId);
 
         // ---------- 步骤 4：根据请求路径+方法查接口-权限映射，得所需权限码 ----------
         String required = dbApiPermissionMapping.getRequiredPermission(request.getMethod(), path);
 
-        if (required == null && !isAuthenticatedOnlyPath(path)) {
+        String canonicalPath = cashierAdminAlias(path);
+        String canonicalPermission = canonicalPath == null ? null
+                : dbApiPermissionMapping.getRequiredPermission(request.getMethod(), canonicalPath);
+        if ((required == null && !isAuthenticatedOnlyPath(request.getMethod(), path))
+                || (canonicalPath != null && canonicalPermission == null)) {
             log.error("权限映射缺失，拒绝请求: traceId={}, adminId={}, path={}, method={}",
                     traceId, adminId, path, request.getMethod());
             auditDenied(request, adminId, null, 403, "permission_mapping_missing", null);
@@ -263,6 +305,9 @@ public class SysInterceptor implements HandlerInterceptor {
         // ---------- 步骤 5：拥有该权限码则放行，否则 403 ----------
         // super_admin 角色拥有全部权限（docs/权限设计.md §5 步骤5）：作为双保险，
         // 即使角色权限表漏配某新增权限码，超管也不会被误伤；非超管仍严格按表校验。
+        if (canonicalPermission != null && !hasRequiredPermission(permissions, canonicalPermission)) {
+            required = canonicalPermission;
+        }
         if (required != null && !hasRequiredPermission(permissions, required)) {
             if (adminShopAccessService.isSuperAdmin(adminId)) {
                 log.info("超级管理员权限豁免: traceId={}, adminId={}, path={}, method={}, required={}",
@@ -311,12 +356,48 @@ public class SysInterceptor implements HandlerInterceptor {
             request.setAttribute(ATTR_RESOLVED_SHOP_ID, resolvedShopId);
         }
 
+        if (tenantIsolationEnabled && tenantContextResolver != null
+                && !"/api/saas/v1/tenants/init".equals(path)
+                && (path.startsWith("/api/saas/v1/") || V2_TENANT_CATALOG_PATHS.contains(path))) {
+            Long requestedSaasStoreId = parseLongHeader(request, "X-Saas-Store-Id");
+            try {
+                TenantContext tenantCtx = tenantContextResolver.resolveForAdmin(
+                        adminId, requestedSaasStoreId, resolvedShopId);
+                TenantContextHolder.set(tenantCtx);
+            } catch (TenantAccessDeniedException ex) {
+                log.warn("SaaS 租户隔离拒绝: traceId={}, adminId={}, path={}, saasStoreId={}, shopId={}, reason={}",
+                        traceId, adminId, path, requestedSaasStoreId, resolvedShopId, ex.getMessage());
+                auditDenied(request, adminId, resolvedShopId, ex.getCode(), "tenant_scope_denied", required);
+                writeReplicationAwareJson(response, path, ex.getCode(), ex.getMessage());
+                return false;
+            }
+        }
+
         request.setAttribute(ATTR_ADMIN_ID, adminId);
+        Object merchantSession=claims.get("merchantSession");
+        if (merchantSession instanceof String) request.setAttribute("authenticatedMerchantSession",merchantSession);
         if (required != null) {
             log.info("鉴权通过: traceId={}, adminId={}, path={}, method={}, required={}",
                     traceId, adminId, path, request.getMethod(), required);
         }
         return true;
+    }
+
+    @Override
+    public void afterCompletion(HttpServletRequest request, HttpServletResponse response, Object handler, Exception ex) {
+        TenantContextHolder.clear();
+    }
+
+    private static Long parseLongHeader(HttpServletRequest request, String name) {
+        String raw = request.getHeader(name);
+        if (StringUtil.isEmpty(raw)) {
+            return null;
+        }
+        try {
+            return Long.parseLong(raw.trim());
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     private void auditDenied(HttpServletRequest request, Integer adminId, Integer shopId,
@@ -359,10 +440,13 @@ public class SysInterceptor implements HandlerInterceptor {
     }
 
     /**
-     * 需要解析出门店 ID 的请求：全部 {@code /cashier/**}；{@code /admin/**} 除 {@link #ADMIN_SHOP_CONTEXT_EXEMPT_PREFIXES} 外。
+     * 收银业务请求需要门店，恢复自身会话数据时允许尚未选择门店。
      */
     private boolean requiresShopContext(String method, String path) {
-        if (path == null) {
+        if (path == null || isCashierSessionRead(method, path)) {
+            return false;
+        }
+        if (path.startsWith("/cashier/auth/me/")) {
             return false;
         }
         if (path.startsWith("/cashier/")
@@ -427,11 +511,38 @@ public class SysInterceptor implements HandlerInterceptor {
         return false;
     }
 
-    private static boolean isAuthenticatedOnlyPath(String path) {
+    private static String cashierAdminAlias(String path) {
+        if (path == null || !path.startsWith("/cashier/")) return null;
+        if ("/cashier/takeout/delivery/list".equals(path)) return null; // dedicated GET and POST rules
+        if ("/cashier/takeout/deliveries".equals(path)) return "/admin/takeout/delivery/list";
+        if (path.startsWith("/cashier/daily/") || path.startsWith("/cashier/printing/")
+                || path.startsWith("/cashier/takeout/") || path.startsWith("/cashier/kds/replication/")) {
+            return "/admin/" + path.substring("/cashier/".length());
+        }
+        return null;
+    }
+
+    private static boolean isCashierSessionRead(String method, String path) {
+        return "GET".equalsIgnoreCase(method)
+                && ("/cashier/auth/me/permissions".equals(path) || "/cashier/auth/me/shops".equals(path));
+    }
+
+    private static boolean isAuthenticatedOnlyPath(String method, String path) {
+        if (isCashierSessionRead(method, path)) {
+            return true;
+        }
         String normalized = path != null && path.endsWith("/")
                 ? path.substring(0, path.length() - 1)
                 : path;
-        return AUTHENTICATED_ONLY_PATHS.contains(normalized);
+        if (AUTHENTICATED_ONLY_PATHS.contains(normalized)) return true;
+        if ("GET".equalsIgnoreCase(method)) {
+            return "/api/saas/v1/me/stores".equals(normalized) || "/api/saas/v1/me/context".equals(normalized)
+                    || "/api/saas/v1/plans".equals(normalized) || "/api/saas/v1/entitlements".equals(normalized)
+                    || "/api/saas/v1/notices".equals(normalized) || "/api/saas/v1/dashboard/business-day".equals(normalized);
+        }
+        return "POST".equalsIgnoreCase(method) && ("/api/saas/v1/tenants/init".equals(normalized)
+                || "/api/saas/v1/entitlements/check".equals(normalized)
+                || (normalized != null && normalized.matches("/api/saas/v1/notices/[0-9]+/read")));
     }
 
     private Map<String, Object> parseJsonBody(HttpServletRequest request) {

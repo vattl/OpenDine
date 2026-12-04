@@ -1,5 +1,5 @@
-import 'package:admin_panel_flutter/src/core/api_debug_log.dart';
-import 'package:admin_panel_flutter/src/features/api_debug/presentation/api_debug_console_page.dart';
+import 'package:pos_app/src/core/api_debug_log.dart';
+import 'package:pos_app/src/features/api_debug/presentation/api_debug_console_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

@@ -110,7 +110,7 @@ class _MobileAppState extends ConsumerState<MobileApp> {
     }
     final router = ref.watch(routerProvider);
     return MaterialApp.router(
-      title: '老肥家门店助手',
+      title: 'OpenDine 门店助手',
       debugShowCheckedModeBanner: false,
       theme: MobileTheme.light(),
       darkTheme: MobileTheme.dark(),

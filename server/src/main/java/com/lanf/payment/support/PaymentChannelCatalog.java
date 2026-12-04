@@ -14,6 +14,7 @@ public final class PaymentChannelCatalog {
     public static final String CASH = "cash";
     public static final String ONLINE_WECHAT = "online_wechat";
     public static final String ONLINE_ALIPAY = "online_alipay";
+    public static final String ONLINE_UNIONPAY = "online_unionpay";
     public static final String ONLINE_BALANCE = "online_balance";
     public static final String ONLINE_COMBINED = "online_combined";
     public static final String OFFLINE_WECHAT_QR = "offline_wechat_qr";
@@ -22,11 +23,13 @@ public final class PaymentChannelCatalog {
 
     public static final String REPORT_WECHAT = "wechat";
     public static final String REPORT_ALIPAY = "alipay";
+    public static final String REPORT_UNIONPAY = "unionpay";
     public static final String REPORT_WECHAT_QR = "wechat_qr";
     public static final String REPORT_ALIPAY_QR = "alipay_qr";
 
     public static final String NAME_WECHAT_PAY = "微信支付";
     public static final String NAME_ALIPAY_PAY = "支付宝支付";
+    public static final String NAME_UNIONPAY_PAY = "银联云闪付";
     public static final String NAME_BALANCE_PAY = "余额支付";
     public static final String NAME_COMBINED_PAY = "组合支付";
     public static final String NAME_WECHAT_QR = "微信收款码";
@@ -93,6 +96,18 @@ public final class PaymentChannelCatalog {
             case "clients.cashier.effectivechannels.alipay":
             case NAME_ALIPAY_PAY:
                 return NAME_ALIPAY_PAY;
+            case ONLINE_UNIONPAY:
+            case "unionpay":
+            case "union_pay":
+            case "cloudquickpass":
+            case "银联":
+            case "云闪付":
+            case "银联支付":
+            case "cashier_unionpay":
+            case "cashier.unionpay":
+            case "clients.cashier.channels.unionpay":
+            case NAME_UNIONPAY_PAY:
+                return NAME_UNIONPAY_PAY;
             case ONLINE_BALANCE:
             case "balance":
             case "balance_pay":
@@ -177,6 +192,9 @@ public final class PaymentChannelCatalog {
         if (NAME_ALIPAY_PAY.equals(normalized)) {
             return ONLINE_ALIPAY;
         }
+        if (NAME_UNIONPAY_PAY.equals(normalized)) {
+            return ONLINE_UNIONPAY;
+        }
         if (NAME_BALANCE_PAY.equals(normalized)) {
             return ONLINE_BALANCE;
         }
@@ -235,6 +253,9 @@ public final class PaymentChannelCatalog {
         if (raw.contains("alipay") || raw.contains("支付宝")) {
             return REPORT_ALIPAY;
         }
+        if (raw.contains("unionpay") || raw.contains("银联") || raw.contains("云闪付")) {
+            return REPORT_UNIONPAY;
+        }
         if (raw.contains("cash") || raw.contains("现金")) {
             return CASH;
         }
@@ -250,6 +271,7 @@ public final class PaymentChannelCatalog {
 
         if (ONLINE_WECHAT.equals(paymentCode)) return REPORT_WECHAT;
         if (ONLINE_ALIPAY.equals(paymentCode)) return REPORT_ALIPAY;
+        if (ONLINE_UNIONPAY.equals(paymentCode)) return REPORT_UNIONPAY;
         if (CASH.equals(paymentCode)) return CASH;
         if (ONLINE_BALANCE.equals(paymentCode)) return "balance";
         return raw.isEmpty() ? "other" : raw;
@@ -260,6 +282,7 @@ public final class PaymentChannelCatalog {
         if (REPORT_ALIPAY_QR.equals(reportingCode)) return NAME_ALIPAY_QR;
         if (REPORT_WECHAT.equals(reportingCode)) return NAME_WECHAT_PAY;
         if (REPORT_ALIPAY.equals(reportingCode)) return "支付宝";
+        if (REPORT_UNIONPAY.equals(reportingCode)) return NAME_UNIONPAY_PAY;
         if (CASH.equals(reportingCode)) return NAME_CASH;
         if ("balance".equals(reportingCode)) return "会员余额";
         if (RECEIVABLE.equals(reportingCode) || "挂账".equals(reportingCode)) return NAME_RECEIVABLE;

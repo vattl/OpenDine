@@ -1,219 +1,222 @@
 <template>
-  <view class="container">
-    
-	<!-- 底层轮播图背景 (最底层) -->
-	<view class="brand-header">
-	  <swiper 
-	    class="brand-swiper" 
-	    autoplay 
-	    circular 
-	    indicator-dots 
-	    indicator-color="rgba(255,255,255,0.5)"
-	    indicator-active-color="#ffffff"
-		interval="3000"
-	  >
-	    <swiper-item v-for="(item, index) in (adImages || [])" :key="index">
-	      <view class="brand-swiper-item" @click="handleCarouselClick(item)">
-	        <image 
-	          class="brand-illustration" 
-	          :src="getAdItemImageUrl(item)" 
-	          mode="aspectFill"
-	          :lazy-load="index > 0"
-	          alt="广告图片"
-	        ></image>
-	      </view>
-	    </swiper-item>
-	  </swiper>
-	</view>
-	<view class="main-area">
-		<view class="operation-area">
-			<image
-			  class="operation-OldFat" 
-			  src="https://www.laofei.com.cn/image/img/OldFatOilKing.png" 
-			  mode="widthFix"
-			></image>
-			<view class="brand-slogan">
-				<!-- 品牌标语 -->
-				<view>吃油边,认准老肥油边王</view>
-				<!-- 全部订单入口 -->
-				<view class="all-orders" @click="goToMyOrder" >
-				  全部订单 >
-				</view>
-			</view>
-			<!-- 核心操作区：审核态仅显示排队取号 -->
-			<view class="main-operation-area">
-			  <view class="operation-card" v-if="!IsReview">
-			    <!-- 堂食选项 -->
-			    <view 
-			      class="operation-item" 
-			      :class="{ active: orderType === 'dinein' }"
-			      @click="switchOrderType('dinein')"
-			    >
-			      <image 
-			        class="operation-dinein" 
-			        src="https://www.laofei.com.cn/image/img/dinein.png" 
-			        mode="widthFix"
-			        alt="堂食图标"
-			      ></image>
-				  
-				  <view class="operation-text-main">
-					  <view class="operation-text">堂食</view>
-					  <view class="operation-desc">现场用餐更便捷</view>
-				  </view>
-			      
-			    </view>
-			    <view class="divider-line"></view>
-			    <!-- 打包选项 -->
-			    <view 
-			      class="operation-item" 
-			      :class="{ active: orderType === 'takeaway' }"
-			      @click="switchOrderType('takeaway')"
-			    >
-			      <image 
-			        class="operation-takeaway" 
-			        src="https://www.laofei.com.cn/image/img/takeaway.png" 
-			        mode="widthFix"
-			        alt="打包图标"
-			      ></image>
-				  <view class="operation-text-main">
-					  <view class="operation-text">打包</view>
-					  <view class="operation-desc">提前下单更省时</view>
-				  </view>
-			    </view>
-			</view>
-			  <view class="operation-card operation-card-review" v-else>
-				<view class="operation-item operation-item-review" @click="goToQueueTicket">
-				  <view class="operation-text-main">
-					  <view class="operation-text">排队取号</view>
-					  <view class="operation-desc">高峰期先取号，减少等待</view>
-				  </view>
-				</view>
-			  </view>
-			</view>
+  <view class="home-page">
+    <!-- 顶部沉浸式品牌 Hero 轮播（adImages） -->
+    <view class="hero-section">
+      <swiper
+        class="hero-swiper"
+        autoplay
+        circular
+        :indicator-dots="false"
+        interval="3600"
+        @change="onHeroSwiperChange"
+      >
+        <swiper-item v-for="(item, index) in (adImages || [])" :key="index">
+          <view class="hero-slide" @click="handleCarouselClick(item)">
+            <image
+              class="hero-img"
+              :src="getAdItemImageUrl(item)"
+              mode="aspectFill"
+              :lazy-load="index > 0"
+            ></image>
+            <view class="hero-scrim"></view>
+          </view>
+        </swiper-item>
+      </swiper>
 
-			<!-- 会员信息区域 -->
-			<view class="member-info-area" v-if="memberInfo">
-			  <view class="member-card">
-			    <!-- 会员头像 -->
-			    <image 
-			      class="member-avatar" 
-			      :src="memberAvatarUrl" 
-			      mode="widthFix"
-			      alt="会员头像"
-			    ></image>
-			    <!-- 会员名称 -->
-			    <view class="member-name-container">
-			      <view class="member-name">{{ memberInfo.name || '老肥油边王' }}
-				  <image
-				    class="lv-icon" 
-				    src="https://www.laofei.com.cn/image/img/lv-ico.png" 
-				    mode="widthFix"
-				    alt="图标"
-					v-if="false"
-				  ></image>
-				  </view>
-			      <view class="member-tag" v-if="memberInfo.user_type == 1">老肥会员</view>
-			    </view>
-				
-			    <view class="member-stats-row">
-			      <view class="member-data-coupons" @click="goToCouponList">
-			        <view class="data-value">{{ memberInfo.couponCount || 0 }}</view>
-			        <view class="data-label">优惠券</view>
-			      </view>
-			      <navigator
-			        class="member-data-balance member-stats-link"
-			        url="/packageOther/member-recharge/member-recharge"
-			        hover-class="member-stats-link-hover"
-			      >
-			        <view class="data-value data-value-balance">{{ memberBalanceDisplay }}</view>
-			        <view class="data-label">余额</view>
-			      </navigator>
-			      <view class="member-data-points">
-			        <view class="data-value">{{ memberInfo.points || 0 }}</view>
-			        <view class="data-label">积分</view>
-			      </view>
-			    </view>
-			  </view>
-			</view>
-			
-			<!-- 中部轮播图（契约：POST /activity/popupList，type: page_activity） -->
-			<view class="index-popup-area" v-if="indexPopupList.length > 0">
-			  <swiper
-			    class="index-popup-swiper"
-			    autoplay
-			    circular
-			    indicator-dots
-			    indicator-color="rgba(255,255,255,0.5)"
-			    indicator-active-color="#b32424"
-			    interval="3000"
-			  >
-			    <swiper-item v-for="(item, index) in indexPopupList" :key="index">
-			      <view class="index-popup-item" @click="handleIndexPopupClick(item)">
-			        <image
-			          class="index-popup-img"
-			          :src="item.imageUrl"
-			          mode="aspectFill"
-			          :lazy-load="index > 0"
-			        ></image>
-			      </view>
-			    </swiper-item>
-			  </swiper>
-			</view>
-		</view>
-		
-		<!-- 底部操作按钮（扫码点餐） -->
-		<view class="bottom-actions" v-if="orderType === 'dinein' && !IsReview">
-		  <button class="scan-btn" @click="scanCode">
-		    <image 
-		      class="scan-icon" 
-		      :src="staticUrl('icons/scan.png')" 
-		      mode="widthFix"
-		      alt="扫码图标"
-		    ></image>
-		    <view class="scan-text">扫码点餐</view>
-		  </button>
-		</view>
-		
-		<global-activity-popup ref="globalActivityPopup" />
+      <!-- Hero 底部渐变过渡与自定义指示器 -->
+      <view class="hero-bottom-fade"></view>
+      <view class="hero-overlay-footer" v-if="adImages && adImages.length > 0">
+        <view class="hero-dots" v-if="adImages.length > 1">
+          <view
+            v-for="(item, idx) in adImages"
+            :key="idx"
+            class="hero-dot"
+            :class="{ 'hero-dot--active': heroCurrent === idx }"
+          ></view>
+        </view>
+        <view
+          class="hero-cta-pill"
+          @click="handleCarouselClick(adImages[heroCurrent] || adImages[0])"
+        >
+          <text>点击查看活动 ›</text>
+        </view>
+      </view>
+    </view>
 
-		<!-- 加载中提示 -->
-		<view class="loading-mask" v-if="isLoading">
-		  <view class="loading-content">
-		    <uni-load-more type="loading" color="#b32424"></uni-load-more>
-		  </view>
-		</view>
+    <!-- 主内容卡片区（重叠上浮于 Hero 底部） -->
+    <view class="home-cards">
+      <!-- 1. 核心点单双列大卡（审核态仅显示排队取号） -->
+      <view class="card mode-card" v-if="!IsReview">
+        <view
+          class="mode-col"
+          :class="{ 'mode-col--active': orderType === 'dinein' }"
+          @click="switchOrderType('dinein')"
+        >
+          <text class="mode-title">堂 食</text>
+          <text class="mode-desc">现场用餐更便捷</text>
+          <view class="mode-icon-box">
+            <view class="line-icon icon-dinein"></view>
+          </view>
+        </view>
+        <view class="mode-divider"></view>
+        <view
+          class="mode-col"
+          :class="{ 'mode-col--active': orderType === 'takeaway' }"
+          @click="switchOrderType('takeaway')"
+        >
+          <text class="mode-title">打 包</text>
+          <text class="mode-desc">提前下单免排队</text>
+          <view class="mode-icon-box">
+            <view class="line-icon icon-takeaway"></view>
+          </view>
+        </view>
+      </view>
 
-		<!-- 兑换成功弹窗（参考领取成功视觉：图标 + 主副标题 + 规则胶囊条 + 主按钮） -->
-		<view class="redeem-modal" v-if="showRedeemModal">
-		  <view class="redeem-mask"></view>
-		  <view class="redeem-panel" @tap.stop>
-		    <view class="redeem-icon-section">
-		      <view class="redeem-confetti">
-		        <view class="redeem-confetti-dot c1"></view>
-		        <view class="redeem-confetti-dot c2"></view>
-		        <view class="redeem-confetti-dot c3"></view>
-		        <view class="redeem-confetti-dot c4"></view>
-		        <view class="redeem-confetti-arc a1"></view>
-		        <view class="redeem-confetti-arc a2"></view>
-		      </view>
-		      <view class="redeem-success-circle">
-		        <text class="redeem-check-mark">✓</text>
-		      </view>
-		    </view>
-		    <view class="redeem-main-title">领取成功</view>
-		    <view class="redeem-subtitle">
-		      <text>{{ redeemCouponInfo.coupon_name || '优惠券' }}有效期至{{ formatRedeemValidDate(redeemCouponInfo.expire_time) }}</text>
-		    </view>
-		    <view class="redeem-notice-bar">
-		      <text class="redeem-notice-icon">ⓘ</text>
-		      <text class="redeem-notice-text">{{ redeemNoticeText }}</text>
-		    </view>
-		    <view class="redeem-ok-btn" @tap="closeRedeemModal">我知道了</view>
-		  </view>
-		</view>
-		
-	</view>
-    
+      <view class="card review-queue-card" v-else @click="goToQueueTicket">
+        <view class="review-queue-left">
+          <text class="review-queue-title">排队取号</text>
+          <text class="review-queue-desc">高峰期先取号，减少现场等待</text>
+        </view>
+        <view class="review-queue-btn">立即取号</view>
+      </view>
+
+      <!-- 2. 扫码点餐主条（非审核态始终一键直达） -->
+      <view class="scan-bar" v-if="!IsReview" @click="scanCode">
+        <view class="scan-bar-left">
+          <view class="line-icon icon-scan"></view>
+          <view class="scan-bar-texts">
+            <text class="scan-bar-title">扫码点餐</text>
+            <text class="scan-bar-sub">扫描桌面二维码快速入座点单</text>
+          </view>
+        </view>
+        <view class="scan-bar-go">去扫码 ›</view>
+      </view>
+
+      <!-- 3. 会员资产卡（优惠券 / 余额 / 积分） -->
+      <view class="card member-card" v-if="memberInfo">
+        <view class="member-left" @click="goToMyOrder">
+          <image
+            class="member-avatar"
+            :src="memberAvatarUrl"
+            mode="aspectFill"
+          ></image>
+          <view class="member-info-col">
+            <view class="member-name-row">
+              <text class="member-name">{{ memberInfo.name || '老肥油边王' }}</text>
+              <text class="member-badge" v-if="memberInfo.user_type == 1">老肥会员</text>
+            </view>
+            <text class="member-orders-link">全部订单 ›</text>
+          </view>
+        </view>
+        <view class="member-stats">
+          <view class="stat-item" @click="goToCouponList">
+            <text class="stat-num">{{ memberInfo.couponCount || 0 }}</text>
+            <text class="stat-label">优惠券</text>
+          </view>
+          <view class="stat-item stat-link" @click="goToMemberRecharge">
+            <text class="stat-num">{{ memberBalanceDisplay }}</text>
+            <text class="stat-label">余额</text>
+          </view>
+          <view class="stat-item">
+            <text class="stat-num">{{ memberInfo.points || 0 }}</text>
+            <text class="stat-label">积分</text>
+          </view>
+        </view>
+      </view>
+
+      <!-- 4. 快捷入口 4 宫格（全部映射 pages.json 真实页面） -->
+      <view class="card quick-card" v-if="!IsReview">
+        <view class="quick-item" @click="goToMemberRecharge">
+          <text class="quick-pill quick-pill--hot">充赠</text>
+          <view class="line-icon icon-recharge"></view>
+          <text class="quick-label">储值有礼</text>
+        </view>
+        <view class="quick-item" @click="goToCouponCenter">
+          <text class="quick-pill">福利</text>
+          <view class="line-icon icon-coupon"></view>
+          <text class="quick-label">领券中心</text>
+        </view>
+        <view class="quick-item" @click="goToInviteFriend">
+          <view class="line-icon icon-invite"></view>
+          <text class="quick-label">邀请好友</text>
+        </view>
+        <view class="quick-item" @click="goToAiOrder">
+          <text class="quick-pill quick-pill--hot">AI</text>
+          <view class="line-icon icon-ai"></view>
+          <text class="quick-label">AI 点餐</text>
+        </view>
+      </view>
+
+      <!-- 5. 首页底部活动海报（契约：POST /activity/popupList，type: home_bottom，有活动才展示，纵向排列） -->
+      <view class="home-activity-section" v-if="indexPopupList.length > 0">
+        <view class="home-activity-header">
+          <view class="home-activity-title-row">
+            <view class="home-activity-accent"></view>
+            <text class="home-activity-title">精彩活动</text>
+          </view>
+          <text class="home-activity-count" v-if="indexPopupList.length > 1">{{ indexPopupList.length }} 项进行中</text>
+        </view>
+        <view class="home-activity-list">
+          <view
+            class="home-activity-poster-card"
+            v-for="(item, index) in indexPopupList"
+            :key="index"
+            @click="handleIndexPopupClick(item)"
+          >
+            <image
+              class="home-activity-poster-img"
+              :src="item.imageUrl"
+              mode="widthFix"
+              :lazy-load="index > 0"
+            ></image>
+          </view>
+        </view>
+      </view>
+    </view>
+
+    <global-activity-popup ref="globalActivityPopup" />
+    <global-loading />
+    <inline-auth-sheet
+      ref="authSheet"
+      @login-success="refreshMemberInfo"
+      @success="refreshMemberInfo"
+    />
+
+    <!-- 加载中提示 -->
+    <view class="loading-mask" v-if="isLoading">
+      <view class="loading-content">
+        <uni-load-more type="loading" color="#1a1a1a"></uni-load-more>
+      </view>
+    </view>
+
+    <!-- 兑换成功弹窗（保留既有完整交互） -->
+    <view class="redeem-modal" v-if="showRedeemModal">
+      <view class="redeem-mask"></view>
+      <view class="redeem-panel" @tap.stop>
+        <view class="redeem-icon-section">
+          <view class="redeem-confetti">
+            <view class="redeem-confetti-dot c1"></view>
+            <view class="redeem-confetti-dot c2"></view>
+            <view class="redeem-confetti-dot c3"></view>
+            <view class="redeem-confetti-dot c4"></view>
+            <view class="redeem-confetti-arc a1"></view>
+            <view class="redeem-confetti-arc a2"></view>
+          </view>
+          <view class="redeem-success-circle">
+            <text class="redeem-check-mark">✓</text>
+          </view>
+        </view>
+        <view class="redeem-main-title">领取成功</view>
+        <view class="redeem-subtitle">
+          <text>{{ redeemCouponInfo.coupon_name || '优惠券' }}有效期至{{ formatRedeemValidDate(redeemCouponInfo.expire_time) }}</text>
+        </view>
+        <view class="redeem-notice-bar">
+          <text class="redeem-notice-icon">ⓘ</text>
+          <text class="redeem-notice-text">{{ redeemNoticeText }}</text>
+        </view>
+        <view class="redeem-ok-btn" @tap="closeRedeemModal">我知道了</view>
+      </view>
+    </view>
   </view>
 </template>
 
@@ -227,6 +230,7 @@ import {
   markShopBoundFromQr,
 } from "../../utils/shopContext.js";
 import { activityCarouselStorageKey } from "../../utils/activityCarouselCache.js";
+import { navigateActivityTarget } from "../../utils/activityLinkNavigator.js";
 import { parseTableNumberFromMergedQuery } from "../../utils/tableQrParse.js";
 import { formatBalanceForDisplay } from "../../utils/formatBalance.js";
 import { staticUrl } from "../../utils/staticAssetUrl.js";
@@ -263,9 +267,11 @@ export default {
         balance: 0,
         points: 0,
 	  },
+	  heroCurrent: 0,
 	  showRedeemModal: false,
 	  redeemCouponInfo: {},
-	  IsReview: false
+	  IsReview: false,
+	  showForceLoginSheet: false,
     };
   },
   computed: {
@@ -338,11 +344,48 @@ export default {
       }
     },
   // 我的优惠券
+  checkExplicitLogin() {
+    if (app && typeof app.isExplicitlyLoggedIn === "function") {
+      return Boolean(app.isExplicitlyLoggedIn());
+    }
+    return Boolean(app && app.globalData && app.globalData.isLogin && app.globalData.openid && wx.getStorageSync("user_token"));
+  },
+  runSubmitAuth(actionFn, options = {}) {
+    if (this.$refs.authSheet && typeof this.$refs.authSheet.runSubmitAuth === "function") {
+      return this.$refs.authSheet.runSubmitAuth(actionFn, options);
+    }
+    if (typeof actionFn === "function") actionFn();
+    return true;
+  },
   goToCouponList() {
+    wx.navigateTo({
+      url: "/packageOther/coupon-list/coupon-list?from=my",
+    });
+  },
+    onHeroSwiperChange(e) {
+      const idx = e && e.detail ? Number(e.detail.current) : 0;
+      this.heroCurrent = Number.isFinite(idx) ? idx : 0;
+    },
+    goToMemberRecharge() {
       wx.navigateTo({
-        url: "/packageOther/coupon-list/coupon-list?from=my",
+        url: "/packageOther/member-recharge/member-recharge",
       });
-  },    
+    },
+    goToCouponCenter() {
+      wx.navigateTo({
+        url: "/packageOther/coupon-center/coupon-center",
+      });
+    },
+    goToInviteFriend() {
+      wx.navigateTo({
+        url: "/packageOther/invite-friend/invite-friend",
+      });
+    },
+    goToAiOrder() {
+      wx.navigateTo({
+        url: "/packageOther/ai-order-chat/ai-order-chat",
+      });
+    },
 	// 从服务端拉取最新用户信息，更新会员卡片（积分、优惠券）
 	refreshMemberInfo() {
 	  if (app.globalData.openid) {
@@ -363,9 +406,6 @@ export default {
         }
       } catch (e) {
         this.IsReview = !!(app.globalData && app.globalData.isReviewMode);
-      }
-      if (this.IsReview && typeof app.guardToQueueIfReview === "function") {
-        await app.guardToQueueIfReview({ skipFetch: true });
       }
     },
 	getUrl(image) {
@@ -453,9 +493,19 @@ export default {
 	  return s;
 	},
 	// 通过兑换码领取优惠券（openapi: GET /coupon/redeem）
-	async redeemCouponByCode(rawCode) {
+	redeemCouponByCode(rawCode) {
 	  const redeemCode = String(rawCode || "").trim();
 	  if (!redeemCode) return;
+	  this.runSubmitAuth(
+	    () => this._doRedeemCouponByCode(redeemCode),
+	    {
+	      loginTitle: "请先微信登录后兑换",
+	      phoneTitle: "绑定手机号同步卡包权益",
+	      skipPhoneText: "暂不绑定，直接兑换",
+	    }
+	  );
+	},
+	async _doRedeemCouponByCode(redeemCode) {
 	  const openid = app.globalData.openid || wx.getStorageSync("openid") || "";
 	  const userInfo = app.globalData.userInfo || wx.getStorageSync("userInfo") || {};
 	  const phone = userInfo && userInfo.phone ? String(userInfo.phone).trim() : "";
@@ -488,24 +538,9 @@ export default {
 	},
 	// 轮播图点击事件 - 处理跳转
 	handleCarouselClick(item) {
-	  this.calculateFinishTime();		
-	  if (!item.url) return; // 没有链接则不执行操作
-	  
-	  // 根据链接类型选择不同的跳转方式
-	  if (item.url.startsWith('http')) {
-	    wx.setClipboardData({
-	      data: item.url,
-	      success: () => {
-	        wx.showToast({ title: '链接已复制，请在浏览器中打开', icon: 'none', duration: 2500 });
-	      }
-	    });
-	  } else {
-	    // 内部页面直接跳转
-	    wx.navigateTo({
-	      url: item.url
-	    });
-	  }
-	},  
+	  this.calculateFinishTime();
+	  navigateActivityTarget(item);
+	},
     // 切换订单类型（堂食/打包）
     async switchOrderType(type) {
       this.orderType = type;
@@ -554,21 +589,48 @@ export default {
         url: `/pages/myorder/myorder`
       });
 	},
-    // 检查订单状态
+    // 检查订单状态（已登录时走 /order/table/checkin 自动登记同桌；未登录时不静默登录，避免跳过下单登录弹窗）
     async checkOrder() {
       this.isLoading = true;
-      let res = { goods_list: [] };
+      this.unsettledOrderNo = "";
       try {
         if (this.table_number) {
-          res = await requestUtil({
+          const isLoggedIn = !!(app && app.globalData && app.globalData.isLogin && app.globalData.openid && wx.getStorageSync("user_token"));
+          if (!isLoggedIn) {
+            this.OrderStatus = false;
+            return;
+          }
+          try {
+            const checkinRes = await requestUtil({
+              url: "/order/table/checkin",
+              data: { table_number: this.table_number },
+              method: "post"
+            });
+            const payload = (checkinRes && checkinRes.data) || checkinRes || {};
+            if (checkinRes && checkinRes.code === 0) {
+              if (payload.hasUnsettledOrder) {
+                this.OrderStatus = true;
+                this.unsettledOrderNo = payload.order_no ? String(payload.order_no) : "";
+                return;
+              }
+              this.OrderStatus = false;
+              return;
+            }
+          } catch (_) {
+            // 兼容旧后端：回退到 /order/get?from_table_scan=1
+          }
+          const res = await requestUtil({
             url: "/order/get",
-            data: { table_number: this.table_number, transac_status: "unsettled" },
+            data: { table_number: this.table_number, transac_status: "unsettled", from_table_scan: "1" },
             method: "get"
           });
+          const list = res && res.goods_list;
+          const menu = res && res.menu;
+          this.OrderStatus = Array.isArray(list) ? list.length > 0 : !!(menu && menu.order_no);
+          this.unsettledOrderNo = menu && menu.order_no ? String(menu.order_no) : "";
+        } else {
+          this.OrderStatus = false;
         }
-        const list = res && res.goods_list;
-        this.OrderStatus = Array.isArray(list) ? list.length > 0 : false;
-        
       } catch (e) {
         console.error("检查订单状态失败:", e);
         this.OrderStatus = false;
@@ -598,8 +660,11 @@ export default {
         await this.checkOrder();
 
         if (this.OrderStatus) {
+          const orderNoPart = this.unsettledOrderNo
+            ? `&order_no=${encodeURIComponent(this.unsettledOrderNo)}`
+            : "";
           wx.reLaunch({
-            url: `/packageOther/order-details/details?table_number=${this.table_number}`
+            url: `/packageOther/order-details/details?table_number=${encodeURIComponent(this.table_number)}${orderNoPart}`
           });
           return true;
         }
@@ -613,7 +678,7 @@ export default {
         return false;
       }
     },
-	
+
     // 验证台号
     async verifyTableNumber() {
       try {
@@ -677,37 +742,30 @@ export default {
 	      url: "/activity/popupList",
 	      method: "post",
 	      data: { openid: app.globalData.openid || undefined, type: "home_bottom" },
-	      
+	      showLoading: false,
 	    });
 	    if (res && res.code === 0 && Array.isArray(res.activity) && res.activity.length > 0) {
 	      this.indexPopupList = res.activity
 	        .filter((a) => pickActivityPopupImage(a))
 	        .map((a) => ({
 	          ...a,
-	          imageUrl: activityPopupImageUrl(a, IMAGE_Q_LIST),
+	          imageUrl: activityPopupImageUrl(a, IMAGE_Q_DETAIL),
 	        }))
 	        .filter((a) => a.imageUrl);
 	      preloadImages(
 	        this.indexPopupList.slice(0, 2).map((a) => a.imageUrl),
 	        { max: 2, concurrency: 2 }
 	      );
+	    } else {
+	      this.indexPopupList = [];
 	    }
 	  } catch (e) {
-	    console.error("获取中部轮播失败:", e);
+	    console.error("获取首页底部活动海报失败:", e);
+	    this.indexPopupList = [];
 	  }
 	},
 	handleIndexPopupClick(item) {
-	  if (!item.url) return;
-	  if (item.url.startsWith("http")) {
-	    wx.setClipboardData({
-	      data: item.url,
-	      success: () => {
-	        wx.showToast({ title: '链接已复制，请在浏览器中打开', icon: 'none', duration: 2500 });
-	      }
-	    });
-	  } else {
-	    wx.navigateTo({ url: item.url });
-	  }
+	  navigateActivityTarget(item);
 	},
     // 扫码点餐
     scanCode() {
@@ -751,10 +809,6 @@ export default {
     }
   },
   async onLoad(options) {
-    if (typeof app.guardToQueueIfReview === "function") {
-      const redirected = await app.guardToQueueIfReview({ force: true });
-      if (redirected) return;
-    }
     this.refreshReviewFlag(true);
     console.log(options);
     if (app.globalData.userInfo) this.memberInfo = { ...this.memberInfo, ...app.globalData.userInfo };
@@ -764,24 +818,25 @@ export default {
     this.bannerShopId = Number(getCurrentShopId()) || 0;
     if (options && options.number) {
       this.table_number = options.number;
-      
+
       app.setStorageWithExpiry("table_number", this.table_number);
     }
     if (options && options.redeem_code) {
-      this.redeemCouponByCode(decodeURIComponent(options.redeem_code));
+      const code = decodeURIComponent(options.redeem_code);
+      this.$nextTick(() => {
+        this.redeemCouponByCode(code);
+      });
     }
     setTimeout(() => {
       this.getBanner();
       this.loadIndexPopupList();
-      if (this.table_number) this.checkOrderStatus();
+      if (this.table_number) {
+        this.checkOrderStatus();
+      }
     }, 0);
   },
   // 每次显示时拉取最新用户信息（积分、优惠券等），保证数据实时
   async onShow() {
-	if (typeof app.guardToQueueIfReview === "function") {
-	  const redirected = await app.guardToQueueIfReview();
-	  if (redirected) return;
-	}
 	this.refreshReviewFlag();
 	this.refreshMemberInfo();
 	const sid = Number(getCurrentShopId()) || 0;
@@ -810,288 +865,504 @@ export default {
 
 <style scoped>
 page {
-  background-color: #fff5f2;
+  background-color: #f6f6f6;
+  min-height: 100%;
+}
+
+.home-page {
+  min-height: 100vh;
+  background-color: #f6f6f6;
+  padding-bottom: 48rpx;
+  box-sizing: border-box;
+}
+
+/* ==================== 顶部沉浸式 Hero 轮播 ==================== */
+.hero-section {
+  position: relative;
+  width: 100%;
+  height: 680rpx;
+  background: linear-gradient(175deg, #1d2230 0%, #2c2627 65%, #f6f6f6 100%);
+  overflow: hidden;
+}
+
+.hero-swiper {
+  width: 100%;
   height: 100%;
 }
 
-.container {
+.hero-slide {
+  position: relative;
+  width: 100%;
+  height: 100%;
+}
+
+.hero-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.hero-scrim {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 180rpx;
+  background: linear-gradient(180deg, rgba(0, 0, 0, 0.35) 0%, rgba(0, 0, 0, 0) 100%);
+  pointer-events: none;
+}
+
+.hero-bottom-fade {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 120rpx;
+  background: linear-gradient(180deg, rgba(246, 246, 246, 0) 0%, rgba(246, 246, 246, 0.92) 72%, #f6f6f6 100%);
+  pointer-events: none;
+}
+
+.hero-overlay-footer {
+  position: absolute;
+  left: 28rpx;
+  right: 28rpx;
+  bottom: 72rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  z-index: 4;
+}
+
+.hero-dots {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.hero-dot {
+  width: 10rpx;
+  height: 10rpx;
+  border-radius: 999rpx;
+  background: rgba(26, 26, 26, 0.25);
+  transition: all 0.2s ease;
+}
+
+.hero-dot--active {
+  width: 28rpx;
+  background: #1a1a1a;
+}
+
+.hero-cta-pill {
+  margin-left: auto;
+  padding: 10rpx 24rpx;
+  border-radius: 999rpx;
+  background: rgba(26, 26, 26, 0.78);
+  color: #ffffff;
+  font-size: 22rpx;
+  font-weight: 500;
+}
+
+/* ==================== 浮层卡片流 ==================== */
+.home-cards {
+  position: relative;
+  z-index: 10;
+  margin-top: -52rpx;
+  padding: 0 28rpx;
   display: flex;
   flex-direction: column;
-  min-height: 100vh;
-  position: relative;
+  gap: 24rpx;
+  box-sizing: border-box;
 }
 
-/* 品牌头部样式 */
-.brand-header {
-  width: 100%;
-  position: relative;
-  margin-bottom: 30rpx;
-}
-.brand-swiper {
-  width: 100%;
-  height: 610rpx;  /* 根据设计稿调整高度 */
-}
-.brand-swiper-item {
-  width: 100%;
-  height: 100%;
-}
-.brand-illustration {
-  width: 100%;
-  height: 100%;
+.card {
+  background: #ffffff;
+  border-radius: 32rpx;
+  box-shadow: 0 8rpx 32rpx rgba(0, 0, 0, 0.045);
+  box-sizing: border-box;
 }
 
-.brand-slogan {
-	font-size: 30rpx;
-    color: #333;
-    text-align: left;
-    margin-bottom: 20rpx;
-    font-weight: 500;
-    display: flex;
-	padding: 0 5rpx;
+/* 1. 堂食 / 打包双列大卡 */
+.mode-card {
+  display: flex;
+  align-items: stretch;
+  padding: 36rpx 20rpx 32rpx;
 }
 
-.all-orders {
-    position: relative;
-    text-align: right;
-    top: 5rpx;
-    font-size: 26rpx;
-    color: #d86c20;
-	margin-left: auto;
-}
-
-.main-area{
-	width: 100%;
-    border-radius: 50rpx;
-    top: 530rpx;
-    position: absolute;
-    background-color: rgba(255,244,238, 100); 
-}
-.operation-OldFat{
-	width: 450rpx;
-	
-}
-.operation-area{
-	width: 100%;
-    padding: 10rpx 40rpx;
-	box-sizing: border-box;
-    top: 30rpx;
-    position: relative;
-}
-/* 核心操作区样式 */
-.main-operation-area {
-  width: 100%;
-  margin-bottom: 20rpx;
-}
-
-.operation-card {
-	background-color: #fff;
-    border-radius: 20rpx;
-    display: flex;
-    padding: 30rpx 20rpx;
-    box-shadow: 0 4rpx 10rpx rgba(0,0,0,0.05);
-    height: 350rpx;
-    box-sizing: border-box;
-}
-.operation-card-review {
-  align-items: center;
-  justify-content: center;
-}
-
-.operation-item {
+.mode-col {
   flex: 1;
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   text-align: center;
-  border-radius: 15rpx;
-  transition: all 0.3s ease;
+  padding: 8rpx 12rpx;
+  border-radius: 20rpx;
 }
-.operation-item-review {
+
+.mode-col:active {
+  background: #f8f8f8;
+}
+
+.mode-title {
+  font-size: 40rpx;
+  font-weight: 700;
+  color: #1a1a1a;
+  letter-spacing: 6rpx;
+  padding-left: 6rpx;
+  line-height: 1.25;
+}
+
+.mode-desc {
+  font-size: 23rpx;
+  color: #8c8c8c;
+  margin-top: 10rpx;
+}
+
+.mode-icon-box {
+  width: 92rpx;
+  height: 92rpx;
+  margin-top: 24rpx;
+  border-radius: 28rpx;
+  background: #f7f7f7;
+  display: flex;
+  align-items: center;
   justify-content: center;
 }
 
-
-
-.operation-takeaway {
-  width: 200rpx;
-  
-}
-.operation-dinein {
-	width: 200rpx;
-   
-}
-/* 分隔线样式 */
-.divider-line {
-  width: 1rpx;               /* 线的宽度 */
-  height: 300rpx;             /* 线的高度，可根据需求调整 */
-  background-color: #e5e5e5;/* 浅灰色，适配大多数UI风格 */
-  margin: 0 15px;           /* 左右间距，避免贴太紧 */
-}
-.operation-text-main{
-    position: relative;
-}
-.operation-text {
-  font-family: "Microsoft YaHei", sans-serif;
-  font-size: 50rpx;
-  font-weight: bold;
-  color: #333;
-  margin-bottom: 5rpx;
+.mode-divider {
+  width: 2rpx;
+  background: #efefef;
+  margin: 24rpx 0;
+  flex-shrink: 0;
 }
 
-.operation-desc {
-  font-size: 22rpx;
-  color: #999;
-}
-
-/* 会员信息区样式 */
-.member-info-area {
-  width: 100%;
-  margin-bottom: 20rpx;
-}
-
-.member-card {
-  background-color: #fff;
-  border-radius: 20rpx;
+/* 审核态排队卡 */
+.review-queue-card {
+  padding: 40rpx 32rpx;
   display: flex;
   align-items: center;
-  padding: 20rpx 40rpx;
-  box-sizing: border-box;
-  box-shadow: 0 4rpx 10rpx rgba(0,0,0,0.05);
-  height: 200rpx;
+  justify-content: space-between;
+}
+
+.review-queue-left {
+  display: flex;
+  flex-direction: column;
+  gap: 8rpx;
+}
+
+.review-queue-title {
+  font-size: 36rpx;
+  font-weight: 700;
+  color: #1a1a1a;
+}
+
+.review-queue-desc {
+  font-size: 24rpx;
+  color: #8c8c8c;
+}
+
+.review-queue-btn {
+  padding: 14rpx 30rpx;
+  border-radius: 999rpx;
+  background: #1a1a1a;
+  color: #ffffff;
+  font-size: 26rpx;
+  font-weight: 600;
+}
+
+/* 2. 扫码点餐主条 */
+.scan-bar {
+  background: #1a1a1a;
+  color: #ffffff;
+  border-radius: 28rpx;
+  padding: 24rpx 32rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-shadow: 0 10rpx 28rpx rgba(26, 26, 26, 0.14);
+}
+
+.scan-bar:active {
+  opacity: 0.92;
+}
+
+.scan-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 20rpx;
+}
+
+.scan-bar-texts {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+}
+
+.scan-bar-title {
+  font-size: 29rpx;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.scan-bar-sub {
+  font-size: 22rpx;
+  color: rgba(255, 255, 255, 0.68);
+}
+
+.scan-bar-go {
+  padding: 8rpx 20rpx;
+  border-radius: 999rpx;
+  background: rgba(255, 255, 255, 0.14);
+  font-size: 24rpx;
+  color: #ffffff;
+  flex-shrink: 0;
+}
+
+/* 3. 会员资产卡 */
+.member-card {
+  padding: 30rpx 28rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.member-left {
+  display: flex;
+  align-items: center;
+  gap: 18rpx;
+  min-width: 0;
+  flex: 1;
 }
 
 .member-avatar {
-  width: 120rpx;
-  height: 100rpx;
+  width: 78rpx;
+  height: 78rpx;
   border-radius: 50%;
-  margin-right: 20rpx;
-}
-
-.member-name-container {
-  display: flex;
-  flex-direction: column;
-  margin-right: 40rpx;
-}
-.lv-icon{
-    width: 35rpx;
-    bottom: 10rpx;
-    position: relative;
-	padding: 0 2rpx;
-	
-}
-.member-name {
-  font-size: 35rpx;
-  font-weight: bold;
-  color: #333;
-  margin-bottom: 5rpx;
-}
-
-.member-tag {
-	font-size: 20rpx;
-    color: #fff;
-    background-color: #e84a27;
-    border-radius: 10rpx;
-    padding: 2rpx 10rpx;
-    width: fit-content;
-    margin-top: 5rpx;
-}
-
-.member-stats-row {
-  display: flex;
-  align-items: center;
-  margin-left: auto;
-  gap: 28rpx;
+  background: #f0f0f0;
   flex-shrink: 0;
 }
-.member-data-coupons,
-.member-data-points {
+
+.member-info-col {
   display: flex;
   flex-direction: column;
-  align-items: center;
+  gap: 6rpx;
+  min-width: 0;
 }
-.member-data-balance.member-stats-link {
+
+.member-name-row {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+}
+
+.member-name {
+  font-size: 28rpx;
+  font-weight: 700;
+  color: #1a1a1a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 170rpx;
+}
+
+.member-badge {
+  font-size: 19rpx;
+  color: #ffffff;
+  background: #1a1a1a;
+  padding: 3rpx 12rpx;
+  border-radius: 999rpx;
+  flex-shrink: 0;
+}
+
+.member-orders-link {
+  font-size: 22rpx;
+  color: #8c8c8c;
+}
+
+.member-stats {
+  display: flex;
+  align-items: center;
+  gap: 24rpx;
+  flex-shrink: 0;
+}
+
+.stat-item {
   display: flex;
   flex-direction: column;
   align-items: center;
+  gap: 6rpx;
+}
+
+.stat-link {
   text-decoration: none;
   color: inherit;
 }
-.member-stats-link-hover {
-  opacity: 0.88;
+
+.stat-link-hover {
+  opacity: 0.8;
 }
-.data-value-balance {
+
+.stat-num {
   font-size: 32rpx;
-  font-weight: bold;
-  color: #b32424;
+  font-weight: 700;
+  color: #1a1a1a;
+  line-height: 1.15;
 }
 
-.data-value {
-  font-size: 40rpx;
-  font-weight: bold;
-  color: #333;
-  margin-bottom: 5rpx;
+.stat-label {
+  font-size: 22rpx;
+  color: #8c8c8c;
 }
 
-.data-label {
-  font-size: 25rpx;
-  color: #999;
+/* 4. 快捷入口 4 宫格 */
+.quick-card {
+  padding: 28rpx 16rpx 26rpx;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
 }
 
-/* 中部轮播（/activity/popupList） */
-.index-popup-area {
+.quick-item {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  position: relative;
+  padding-top: 28rpx;
+  gap: 14rpx;
+}
+
+.quick-item:active {
+  opacity: 0.75;
+}
+
+.quick-pill {
+  position: absolute;
+  top: 0;
+  font-size: 18rpx;
+  color: #666666;
+  border: 1rpx solid #dcdcdc;
+  background: #ffffff;
+  padding: 0 12rpx;
+  line-height: 26rpx;
+  border-radius: 999rpx;
+  white-space: nowrap;
+}
+
+.quick-pill--hot {
+  border-color: #1a1a1a;
+  color: #1a1a1a;
+  font-weight: 600;
+}
+
+.quick-label {
+  font-size: 23rpx;
+  color: #262626;
+  font-weight: 500;
+}
+
+/* 5. 首页底部活动海报（纵向排列，原比例完整展示） */
+.home-activity-section {
+  display: flex;
+  flex-direction: column;
+  gap: 18rpx;
+  padding-bottom: 12rpx;
+}
+
+.home-activity-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4rpx 6rpx 0;
+}
+
+.home-activity-title-row {
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.home-activity-accent {
+  width: 6rpx;
+  height: 26rpx;
+  border-radius: 999rpx;
+  background: #1a1a1a;
+}
+
+.home-activity-title {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #1a1a1a;
+  letter-spacing: 0.5rpx;
+}
+
+.home-activity-count {
+  font-size: 22rpx;
+  color: #8c8c8c;
+}
+
+.home-activity-list {
+  display: flex;
+  flex-direction: column;
+  gap: 20rpx;
+}
+
+.home-activity-poster-card {
   width: 100%;
-  margin-bottom: 40rpx;
-  border-radius: 20rpx;
+  border-radius: 24rpx;
   overflow: hidden;
-  background-color: #f5f5f5;
+  background: #ffffff;
+  box-shadow: 0 8rpx 28rpx rgba(0, 0, 0, 0.045);
 }
 
-.index-popup-swiper {
-  height: 280rpx;
+.home-activity-poster-img {
   width: 100%;
-}
-
-.index-popup-item {
-  width: 100%;
-  height: 100%;
-  box-sizing: border-box;
-}
-
-.index-popup-img {
-  width: 100%;
-  height: 100%;
-  border-radius: 16rpx;
   display: block;
 }
 
-/* 底部扫码按钮 */
-.bottom-actions {
-  width: 100%;
-  margin-top: auto;
-  padding: 20rpx 0 40rpx;
+/* ==================== 极简细线 SVG 图标 ==================== */
+.line-icon {
+  width: 44rpx;
+  height: 44rpx;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: contain;
+  flex-shrink: 0;
 }
 
-.scan-btn {
-  width: 100%;
-  background-color: #b32424;
-  color: #fff;
-  border-radius: 15rpx;
-  padding: 30rpx 0;
-  font-size: 34rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
+.icon-dinein {
+  width: 48rpx;
+  height: 48rpx;
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231a1a1a' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 11h18'/%3E%3Cpath d='M5 11a7 7 0 0 0 14 0'/%3E%3Cpath d='M8 20h8'/%3E%3Cpath d='M12 18v2'/%3E%3Cpath d='M9 7c0-1.5 1-2 1-3.5'/%3E%3Cpath d='M14 7c0-1.5 1-2 1-3.5'/%3E%3C/svg%3E");
 }
 
-.scan-icon {
-  width: 40rpx;
-  height: 40rpx;
-  margin-right: 15rpx;
+.icon-takeaway {
+  width: 48rpx;
+  height: 48rpx;
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231a1a1a' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 8h12l1 12H5L6 8z'/%3E%3Cpath d='M9 8V6a3 3 0 0 1 6 0v2'/%3E%3Cpath d='M9.5 13h5'/%3E%3C/svg%3E");
 }
 
-.scan-text {
-  font-size: 34rpx;
+.icon-scan {
+  width: 42rpx;
+  height: 42rpx;
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 7V5a1 1 0 0 1 1-1h2'/%3E%3Cpath d='M17 4h2a1 1 0 0 1 1 1v2'/%3E%3Cpath d='M20 17v2a1 1 0 0 1-1 1h-2'/%3E%3Cpath d='M7 20H5a1 1 0 0 1-1-1v-2'/%3E%3Cline x1='4' y1='12' x2='20' y2='12'/%3E%3C/svg%3E");
+}
+
+.icon-recharge {
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231a1a1a' stroke-width='1.65' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 10c0-3 3-5 7-5s7 2 7 5v6a4 4 0 0 1-4 4H9a4 4 0 0 1-4-4v-6z'/%3E%3Cpath d='M12 9v6'/%3E%3Cpath d='M9.5 11.5h5'/%3E%3C/svg%3E");
+}
+
+.icon-coupon {
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231a1a1a' stroke-width='1.65' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 9a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2a2 2 0 0 0 0 4v2a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-2a2 2 0 0 0 0-4V9z'/%3E%3Cline x1='10' y1='7' x2='10' y2='17' stroke-dasharray='2 2'/%3E%3C/svg%3E");
+}
+
+.icon-invite {
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231a1a1a' stroke-width='1.65' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2'/%3E%3Ccircle cx='9' cy='7' r='4'/%3E%3Cline x1='19' y1='8' x2='19' y2='14'/%3E%3Cline x1='22' y1='11' x2='16' y2='11'/%3E%3C/svg%3E");
+}
+
+.icon-ai {
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231a1a1a' stroke-width='1.65' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8L12 3z'/%3E%3Cpath d='M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z'/%3E%3C/svg%3E");
 }
 
 /* 加载遮罩 */

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 
 import '../../../core/app_config.dart';
+import '../../../core/settlement_day.dart';
 import '../data/cashier_settings_repository.dart';
 import '../domain/cashier_settings.dart';
 import 'cashier_settings_shared.dart';
@@ -17,11 +18,15 @@ class CashierSettingsStorePage extends StatefulWidget {
     required this.repository,
     required this.section,
     this.onDirtyChanged,
+    this.permissions = const {},
+    this.isSuperAdmin = false,
   });
 
   final CashierSettingsRepository repository;
   final SettingsSectionSpec section;
   final ValueChanged<bool>? onDirtyChanged;
+  final Set<String> permissions;
+  final bool isSuperAdmin;
 
   @override
   State<CashierSettingsStorePage> createState() =>
@@ -39,12 +44,12 @@ class _CashierSettingsStorePageState extends State<CashierSettingsStorePage> {
 
   // 店铺信息控制器
   final _storeIdController = TextEditingController(text: '1');
-  final _nameController = TextEditingController(text: '老肥油边王(松源海鲜街)');
+  final _nameController = TextEditingController();
   final _codeController = TextEditingController(text: '1001');
-  final _phoneController = TextEditingController(text: '13800138000');
-  final _addressController = TextEditingController(text: '广东省江门市鹤山市沙坪街道大鹏路');
-  final _latController = TextEditingController(text: '22.760231');
-  final _lngController = TextEditingController(text: '112.973179');
+  final _phoneController = TextEditingController();
+  final _addressController = TextEditingController();
+  final _latController = TextEditingController();
+  final _lngController = TextEditingController();
   final _sortController = TextEditingController(text: '0');
   final _remarkController = TextEditingController(text: '');
   String _storeStatus = '营业';
@@ -62,7 +67,7 @@ class _CashierSettingsStorePageState extends State<CashierSettingsStorePage> {
   final _noticeTitleController = TextEditingController(text: '门店公告');
   final _noticeContentController = TextEditingController(
     text:
-        '<h3>门店信息</h3>\n<p>• 老肥油边王 · 烧烤夜宵旗舰店\n• 营业时间：18:30 - 次日 01:30\n• 堂食扫码点餐 · 支持全场连台结账</p>\n<hr/>\n<h3>配送规则</h3>\n<p>• <strong>5公里内满30元免配送费</strong>，由真省钱专送直达\n• 外卖订单出餐后自动打印配送面单</p>\n<hr/>\n<h3>邀请好友奖励9折券</h3>\n<p>• 邀请新用户进入小程序下单，双方各得一张<span style="color:#D84949"><strong>9折无门槛优惠券</strong></span></p>\n<hr/>\n<blockquote>温馨提示：夜间就餐高峰期，部分烤品制作需15-20分钟，敬请谅解。</blockquote>',
+        '<h3>门店信息</h3>\n<p>• 欢迎光临本门店\n• 营业时间：请填写门店营业时段\n• 支持堂食扫码点餐与收银结账</p>',
   );
   final _noticeSortController = TextEditingController(text: '0');
   final _noticeStartTimeController = TextEditingController(text: '');
@@ -240,12 +245,12 @@ class _CashierSettingsStorePageState extends State<CashierSettingsStorePage> {
 
     final basic = settings.basic;
     _storeIdController.text = '${basic['shopId'] ?? basic['id'] ?? basic['shop_id'] ?? '1'}';
-    _nameController.text = '${basic['name'] ?? '老肥油边王(松源海鲜街)'}';
+    _nameController.text = '${basic['name'] ?? ''}';
     _codeController.text = '${basic['code'] ?? '1001'}';
-    _phoneController.text = '${basic['phone'] ?? basic['contact_phone'] ?? '13800138000'}';
-    _addressController.text = '${basic['address'] ?? '广东省江门市鹤山市沙坪街道大鹏路'}';
-    _latController.text = '${basic['latitude'] ?? basic['lat'] ?? '22.760231'}';
-    _lngController.text = '${basic['longitude'] ?? basic['lng'] ?? '112.973179'}';
+    _phoneController.text = '${basic['phone'] ?? basic['contact_phone'] ?? ''}';
+    _addressController.text = '${basic['address'] ?? ''}';
+    _latController.text = '${basic['latitude'] ?? basic['lat'] ?? ''}';
+    _lngController.text = '${basic['longitude'] ?? basic['lng'] ?? ''}';
     _sortController.text = '${basic['sort'] ?? basic['sortOrder'] ?? basic['sort_order'] ?? '0'}';
     _remarkController.text = '${basic['remark'] ?? ''}';
 
@@ -270,7 +275,9 @@ class _CashierSettingsStorePageState extends State<CashierSettingsStorePage> {
     }
     final settleVal = basic['settleTime'] ?? basic['settle_time'];
     if (settleVal != null && '$settleVal'.trim().isNotEmpty) {
-      _cutOffController.text = _cleanTimeStr(settleVal, '04:00');
+      final normalized = _cleanTimeStr(settleVal, '04:00');
+      _cutOffController.text = normalized;
+      ShopSettleTimeRegistry.instance.update(normalized);
     }
     final shiftVal = basic['shiftRequired'] ?? basic['shift_required'] ?? 0;
     _shiftRequired = shiftVal == 1 || '$shiftVal' == '1';
@@ -453,6 +460,8 @@ class _CashierSettingsStorePageState extends State<CashierSettingsStorePage> {
               onZoomAlipayImage: () => _openLightbox(isWechat: false),
               saving: _saving,
               onSave: _saveStoreInfo,
+              permissions: widget.permissions,
+              isSuperAdmin: widget.isSuperAdmin,
             )
           else if (widget.section.id == 'notice')
             _StoreNoticeFigmaCard(
@@ -516,6 +525,8 @@ class _CashierSettingsStorePageState extends State<CashierSettingsStorePage> {
               onZoomAlipayImage: () => _openLightbox(isWechat: false),
               saving: _saving,
               onSave: _saveStoreInfo,
+              permissions: widget.permissions,
+              isSuperAdmin: widget.isSuperAdmin,
             ),
           if (settings.source == 'SHOP' && widget.section.id != 'inheritance') ...[
             const SizedBox(height: 16),
@@ -527,6 +538,12 @@ class _CashierSettingsStorePageState extends State<CashierSettingsStorePage> {
   }
 
   Future<void> _openImagePicker({required bool isWechat}) async {
+    final hasSuper =
+        widget.isSuperAdmin || widget.permissions.contains('admin:super');
+    if (!hasSuper) {
+      _showMessage('收款码上传仅限超级管理员操作');
+      return;
+    }
     final selectedFile = await showDialog<String>(
       context: context,
       builder: (ctx) => _ImagePickerModalDialog(
@@ -563,6 +580,12 @@ class _CashierSettingsStorePageState extends State<CashierSettingsStorePage> {
   }
 
   void _openLightbox({required bool isWechat}) {
+    final hasSuper =
+        widget.isSuperAdmin || widget.permissions.contains('admin:super');
+    if (!hasSuper) {
+      _showMessage('收款码查看仅限超级管理员操作');
+      return;
+    }
     showDialog<void>(
       context: context,
       builder: (ctx) => _ImageLightboxDialog(
@@ -593,7 +616,8 @@ class _CashierSettingsStorePageState extends State<CashierSettingsStorePage> {
       );
       if (!mounted) return;
       _applySettings(settings);
-      showSettingsSaved(context, '营业日切日时间已配置为 $settle（将在下个自然日生效）');
+      ShopSettleTimeRegistry.instance.update(settle);
+      showSettingsSaved(context, '营业日切日时间已配置为 $settle（已同步生效）');
     } catch (error) {
       if (!mounted) return;
       setState(() => _saving = false);
@@ -646,8 +670,8 @@ class _CashierSettingsStorePageState extends State<CashierSettingsStorePage> {
         'status': _storeStatus == '营业' ? 1 : (_storeStatus == '筹备中' ? 2 : 0),
         'orderingOpen': 1,
         'sort': int.tryParse(_sortController.text.trim()) ?? 0,
-        'latitude': double.tryParse(_latController.text.trim()) ?? 22.760231,
-        'longitude': double.tryParse(_lngController.text.trim()) ?? 112.973179,
+        if (double.tryParse(_latController.text.trim()) != null) 'latitude': double.tryParse(_latController.text.trim()),
+        if (double.tryParse(_lngController.text.trim()) != null) 'longitude': double.tryParse(_lngController.text.trim()),
         'coordinateType': 'gcj02',
         'remark': _remarkController.text.trim(),
         'offlineCollectWechatImagePath': _wechatQrPath,
@@ -814,6 +838,8 @@ class _StoreInfoFigmaCard extends StatelessWidget {
     required this.onZoomAlipayImage,
     required this.saving,
     required this.onSave,
+    this.permissions = const {},
+    this.isSuperAdmin = false,
   });
 
   final TextEditingController storeIdController;
@@ -841,6 +867,8 @@ class _StoreInfoFigmaCard extends StatelessWidget {
   final VoidCallback onZoomAlipayImage;
   final bool saving;
   final VoidCallback onSave;
+  final Set<String> permissions;
+  final bool isSuperAdmin;
 
   @override
   Widget build(BuildContext context) {
@@ -921,14 +949,14 @@ class _StoreInfoFigmaCard extends StatelessWidget {
                         context: context,
                         builder: (ctx) => AlertDialog(
                           title: const Text('地图选点'),
-                          content: const Text('已成功定位至沙坪街道大鹏路，点击确定应用当前坐标到表单。'),
+                          content: const Text('请在上方输入门店地址或通过地图选点获取经纬度坐标。'),
                           actions: [
                             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消'),
                             ),
                             FilledButton(
                               onPressed: () {
-                                latController.text = '22.760231';
-                                lngController.text = '112.973179';
+                                // 保持表单已有坐标，不写入硬编码默认值
+                                
                                 Navigator.pop(ctx);
                                 showSettingsSaved(context, '已应用经纬度坐标到表单');
                               },
@@ -979,7 +1007,14 @@ class _StoreInfoFigmaCard extends StatelessWidget {
               );
             },
           ),
-          const SizedBox(height: 28),
+          CashierPermissionGuard(
+            onlySuperAdmin: true,
+            permissions: permissions,
+            isSuperAdmin: isSuperAdmin,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(height: 28),
           const Divider(height: 1),
           const SizedBox(height: 20),
           const Text(
@@ -1025,6 +1060,9 @@ class _StoreInfoFigmaCard extends StatelessWidget {
                 onZoomImage: onZoomAlipayImage,
               ),
             ],
+          ),
+              ],
+            ),
           ),
           const SizedBox(height: 28),
           Center(
@@ -1903,7 +1941,7 @@ class _StoreNoticeFigmaCardState extends State<_StoreNoticeFigmaCard> {
 
   String _htmlToNaturalText(String rawHtml) {
     if (rawHtml.trim().isEmpty) {
-      return '【门店信息】\n• 老肥油边王 · 烧烤夜宵旗舰店\n• 营业时间：18:30 - 次日 01:30\n• 堂食扫码点餐 · 支持全场连台结账\n\n---\n\n【配送规则】\n• 5公里内满30元免配送费，由真省钱专送直达\n• 外卖订单出餐后自动打印配送面单\n\n---\n\n【优惠福利】\n• 邀请新用户进入小程序下单，双方各得一张[红色]9折无门槛优惠券[/红色]\n\n---\n\n💡 温馨提示：夜间就餐高峰期，部分烤品制作需15-20分钟，敬请谅解。';
+      return '【门店信息】\n• 欢迎光临本门店\n• 营业时间：09:00 - 22:00\n• 支持堂食扫码点餐与收银结账\n\n---\n\n💡 温馨提示：用餐高峰期出餐可能略有延迟，敬请谅解。';
     }
 
     var text = rawHtml
@@ -2023,7 +2061,7 @@ class _StoreNoticeFigmaCardState extends State<_StoreNoticeFigmaCard> {
 
   void _applyDefaultTemplate() {
     _naturalController.text =
-        '【门店信息】\n• 老肥油边王 · 烧烤夜宵旗舰店\n• 营业时间：18:30 - 次日 01:30\n• 堂食扫码点餐 · 支持全场连台结账\n\n---\n\n【配送规则】\n• 5公里内满30元免配送费，由真省钱专送直达\n• 外卖订单出餐后自动打印配送面单\n\n---\n\n【优惠福利】\n• 邀请新用户进入小程序下单，双方各得一张[红色]9折无门槛优惠券[/红色]\n\n---\n\n💡 温馨提示：夜间就餐高峰期，部分烤品制作需15-20分钟，敬请谅解。';
+        '【门店信息】\n• 欢迎光临本门店\n• 营业时间：09:00 - 22:00\n• 支持堂食扫码点餐与收银结账\n\n---\n\n💡 温馨提示：用餐高峰期出餐可能略有延迟，敬请谅解。';
     _naturalController.selection = TextSelection.collapsed(offset: _naturalController.text.length,
     );
   }
@@ -2260,7 +2298,7 @@ class _StoreNoticeFigmaCardState extends State<_StoreNoticeFigmaCard> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 // 业务结构化快捷模板
-                _buildQuickTemplateBtn('+ 门店信息', () => _insertNaturalBlock('【门店信息】\n• 老肥油边王 · 烧烤夜宵旗舰店\n• 营业时间：18:30 - 次日 01:30\n• 堂食扫码点餐 · 支持全场连台结账',
+                _buildQuickTemplateBtn('+ 门店信息', () => _insertNaturalBlock('【门店信息】\n• 欢迎光临本门店\n• 营业时间：09:00 - 22:00\n• 支持堂食扫码点餐与收银结账',
                   ),
                 ),
                 _buildQuickTemplateBtn('+ 配送规则', () => _insertNaturalBlock('【配送规则】\n• 5公里内满30元免配送费，由真省钱专送直达\n• 外卖订单出餐后自动打印配送面单',
@@ -2477,7 +2515,7 @@ class _StoreNoticeFigmaCardState extends State<_StoreNoticeFigmaCard> {
 
   Widget _buildReadingPreview(BuildContext context) {
     final title = widget.titleController.text.trim().isEmpty
-        ? '老肥家鲜煲烧烤 · 门店官方公告'
+        ? '门店官方公告'
         : widget.titleController.text.trim();
     final rawContent = widget.contentController.text;
 
@@ -2517,7 +2555,7 @@ class _StoreNoticeFigmaCardState extends State<_StoreNoticeFigmaCard> {
                 const SizedBox(width: 8),
                 const Expanded(
                   child: Text(
-                    '老肥家鲜煲烧烤 · 门店公告',
+                    '门店公告',
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w700,

@@ -1,0 +1,7 @@
+WORK GATE: FAIL
+- missing or empty Work Item evidence: WORK_ITEM.md
+- missing or empty Work Item evidence: IMPACT_MAP.md
+- missing or empty Work Item evidence: IMPLEMENTATION_DESIGN.md
+- missing or empty Work Item evidence: IMPLEMENTATION_READY_REPORT.md
+- missing or empty Work Item evidence: SCENARIO_MATRIX.md
+- missing or empty Work Item evidence: DELIVERY_GATE.md

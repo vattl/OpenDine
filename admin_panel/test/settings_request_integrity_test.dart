@@ -27,7 +27,7 @@ void main() {
       },
     ]) {
       final transport = FakeHttpTransport({
-        'GET /cashier/shift/current': jsonEncode(response),
+        'GET /admin/shift/current': jsonEncode(response),
       });
       final repo = ReceivableManagementRepository(
         AdminApiClient(
@@ -53,7 +53,7 @@ void main() {
     'cash collection sends the real drawer and keeps the idempotency key',
     () async {
       final transport = FakeHttpTransport({
-        'GET /cashier/shift/current': jsonEncode({
+        'GET /admin/shift/current': jsonEncode({
           'shift': {'shop_id': 1, 'drawer_session_id': 81, 'end_time': null},
           'drawer_session': {'id': 81, 'state': 'OPEN'},
         }),

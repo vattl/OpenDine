@@ -22,6 +22,7 @@ import java.util.List;
 /** 收银员扫描顾客付款码的 MICROPAY 生命周期；付款码只在 pay 调用栈内存在。 */
 @Service
 public class WechatMicropayService {
+    @Autowired(required=false) private CashierWechatAdmission merchantAdmission;
     private static final long MIN_REVERSE_AGE_MILLIS = 15_000L;
     @Autowired private IOrderService orderService;
     @Autowired private WechatMicropayAttemptMapper attemptMapper;
@@ -51,6 +52,7 @@ public class WechatMicropayService {
                 new com.lanf.payment.routing.PaymentRoutingContext(shopId, amountFen / 100d,
                         order.getDineInOrTakeOut(), order.getMerchantId());
         routingCtx.orderTime = order.getOrder_time();
+        routingCtx.platform = "cashier";
         if (orderDetailService != null && order.getId() != null) {
             List<com.lanf.entity.OrderDetail> details = orderDetailService.list(
                     new QueryWrapper<com.lanf.entity.OrderDetail>().eq("mId", order.getId()));
@@ -78,7 +80,7 @@ public class WechatMicropayService {
         }
         order.setMerchant_config_id(merchant.dbConfigId); order.setMerchant_key(merchant.merchantKey);
         order.setMerchant_config_version(merchant.dbConfigVersion); order.setMerchantId(merchantId);
-        if (!orderService.updateById(order)) return R.error("保存订单支付商户绑定失败，请重试");
+        if (merchantAdmission == null && !orderService.updateById(order)) return R.error("保存订单支付商户绑定失败，请重试");
         WechatMicropayAttemptEntity attempt = new WechatMicropayAttemptEntity();
         attempt.setShop_id(shopId); attempt.setOrder_id(order.getId()); attempt.setOrder_no(orderNo);
         attempt.setOut_trade_no(PaymentOrderNoUtil.buildOutTradeNo(orderNo));
@@ -88,7 +90,14 @@ public class WechatMicropayService {
         attempt.setActive_key(activeKey(shopId, orderNo)); attempt.setTerminal_id(trim(terminalId));
         attempt.setClient_ip(normalizeIp(clientIp)); attempt.setCreated_at(new Date()); attempt.setUpdated_at(new Date());
         try {
-            attemptMapper.insert(attempt);
+            if (merchantAdmission == null) {
+                attemptMapper.insert(attempt);
+            } else {
+                merchantAdmission.reserve(shopId, () -> {
+                    if (!orderService.updateById(order) || attemptMapper.insert(attempt) != 1)
+                        throw new IllegalStateException("Cannot reserve cashier WeChat attempt");
+                });
+            }
         } catch (DuplicateKeyException e) {
             return R.error(40941, "该订单正在处理付款码交易，请先查询支付状态");
         }

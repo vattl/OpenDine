@@ -1,11 +1,11 @@
 import 'dart:convert';
 
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/features/cashier_member/data/cashier_member_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_member/data/real_cashier_member_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_member/domain/cashier_member.dart';
-import 'package:admin_panel_flutter/src/features/cashier_member/presentation/cashier_member_page.dart';
-import 'package:admin_panel_flutter/src/features/cashier_member/presentation/member_consumption_dialog.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/features/cashier_member/data/cashier_member_repository.dart';
+import 'package:pos_app/src/features/cashier_member/data/real_cashier_member_repository.dart';
+import 'package:pos_app/src/features/cashier_member/domain/cashier_member.dart';
+import 'package:pos_app/src/features/cashier_member/presentation/cashier_member_page.dart';
+import 'package:pos_app/src/features/cashier_member/presentation/member_consumption_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -362,6 +362,7 @@ void main() {
       expect(jsonDecode(request.body!), {
         'pageNum': 1,
         'pageSize': 20,
+        'includeStats': false,
         'query': '张',
       });
     });
@@ -396,361 +397,177 @@ void main() {
   });
 
   group('CashierMemberPage', () {
-    testWidgets('renders stats, member table, toolbar and pagination', (
+    testWidgets('initial state shows only lookup entry without global user list or stats', (
       tester,
     ) async {
       _useDesktopViewport(tester);
       final repository = _FakeMemberRepository();
       await tester.pumpWidget(
         MaterialApp(
-          home: CashierMemberPage(
-            repository: repository,
-            permissions: const {'coupon:manage'},
-            canRecharge: true,
+          home: Scaffold(
+            body: CashierMemberPage(
+              repository: repository,
+              permissions: const {'coupon:manage', 'user:view'},
+              canRecharge: true,
+            ),
           ),
         ),
       );
       await tester.pumpAndSettle();
 
-      // 统计卡（真实接口数据）
-      expect(find.text('会员总数'), findsOneWidget);
-      expect(find.text('1,286'), findsOneWidget);
-      expect(find.text('今日新增'), findsOneWidget);
-      expect(find.text('12'), findsOneWidget);
-      expect(find.text('储值总额'), findsOneWidget);
-      expect(find.text('¥86,400.00'), findsOneWidget);
-      expect(find.text('积分发放'), findsOneWidget);
-      expect(find.text('42,860'), findsOneWidget);
-
-      // 表格列头与行数据
-      for (final header in ['姓名', '手机号', '等级', '储值余额', '积分', '操作']) {
-        expect(find.text(header), findsOneWidget);
-      }
-      expect(find.text('张晓雯'), findsOneWidget);
-      expect(find.text('138****8000'), findsOneWidget);
-      expect(find.text('黄金会员'), findsOneWidget);
-      expect(find.text('3,200'), findsOneWidget);
-
-      // 工具栏按钮
-      expect(find.byKey(const Key('member-search-button')), findsOneWidget);
-      expect(find.byKey(const Key('member-batch-coupon-button')), findsOneWidget);
-      expect(find.byKey(const Key('member-recharge-button')), findsOneWidget);
-      expect(find.byKey(const Key('member-create-button')), findsOneWidget);
-
-      // 分页
-      expect(find.text('共 25 位会员 · 第 1/2 页'), findsOneWidget);
+      // 未查询前不加载全量会员与统计，且顶部无冗余标题条栏
+      expect(repository.loadMembersCalls, 0);
+      expect(repository.loadStatsCalls, 0);
+      expect(find.text('会员查询与服务'), findsNothing);
+      expect(find.text('查询会员后开始操作'), findsOneWidget);
+      expect(find.text('会员总数'), findsNothing);
+      expect(find.text('张晓雯'), findsNothing);
+      expect(find.text('李伟强'), findsNothing);
+      expect(find.byKey(const Key('member-lookup-input')), findsOneWidget);
+      expect(find.byKey(const Key('member-lookup-submit-btn')), findsOneWidget);
     });
 
-    testWidgets('opens member detail and returns to the list', (tester) async {
-      _useDesktopViewport(tester);
-      final repository = _FakeMemberRepository();
-      await tester.pumpWidget(
-        MaterialApp(
-          home: CashierMemberPage(
-            repository: repository,
-            permissions: const {'coupon:manage'},
-            canRecharge: true,
-            canBindOrder: true,
-            currentOrderId: 42,
-            currentOrderNo: 'ORD-42',
-            currentTableNumber: 'A08',
-            currentOrderStatus: 'unsettled',
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byKey(const Key('member-row-detail-7')));
-      await tester.pumpAndSettle();
-
-      // 图2 详情布局
-      expect(find.text('会员详情'), findsOneWidget);
-      expect(find.text('会员编号 VIP-7'), findsOneWidget);
-      // 档案横幅（原「会员信息」卡升级为横幅，key 保留）
-      expect(find.byKey(const Key('member-info-card')), findsOneWidget);
-      expect(find.text('王女士'), findsOneWidget);
-      expect(find.text('等级权益'), findsOneWidget);
-      // 等级徽章（横幅）+ 等级权益指标卡 各一处
-      expect(find.text('黄金会员'), findsNWidgets(2));
-      expect(find.text('可用积分'), findsOneWidget);
-      expect(find.text('88分'), findsOneWidget);
-      // D023 消费统计卡（后端画像接口后期补齐字段，前端已就位）
-      expect(find.byKey(const Key('member-stats-card')), findsOneWidget);
-      expect(find.text('消费统计'), findsOneWidget);
-      expect(find.text('累计消费'), findsOneWidget);
-      expect(find.text('¥2,380.50'), findsOneWidget);
-      expect(find.text('最近消费'), findsOneWidget);
-      expect(find.text('2026-08-02'), findsOneWidget);
-      expect(find.text('邀请注册'), findsOneWidget);
-      expect(find.text('可用券'), findsOneWidget);
-      expect(find.text('消费记录'), findsOneWidget);
-      expect(find.text('充值记录'), findsOneWidget);
-      // 消费/充值表实际列（时间/金额/支付方式/积分变动/余额变动；时间/充值金额/到账金额/当前余额）
-      expect(find.text('¥88.80'), findsOneWidget);
-      expect(find.text('+89'), findsOneWidget);
-      expect(find.text('¥110.00'), findsOneWidget);
-      // 指标卡「储值余额」+ 充值记录表首行「当前余额」各一处
-      expect(find.text('¥268.50'), findsNWidgets(2));
-      expect(find.text('2026-07-20'), findsNWidgets(2));
-      // 保留能力：绑定当前订单 / 储值
-      expect(find.text('绑定当前订单'), findsOneWidget);
-
-      await tester.tap(find.byKey(const Key('member-back-button')));
-      await tester.pumpAndSettle();
-
-      expect(find.text('会员总数'), findsOneWidget);
-      expect(repository.detailOpens, greaterThanOrEqualTo(1));
-    });
-
-    testWidgets('detail failure keeps back button and returns to list', (tester) async {
-      _useDesktopViewport(tester);
-      final repository = _FakeMemberRepository(missing: true);
-      await tester.pumpWidget(
-        MaterialApp(home: CashierMemberPage(repository: repository)),
-      );
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byKey(const Key('member-row-detail-7')));
-      await tester.pumpAndSettle();
-
-      // 服务器处理失败：错误态可见，且返回按钮仍可用
-      expect(find.text('未找到该手机号对应的会员'), findsOneWidget);
-      expect(find.byKey(const Key('member-back-button')), findsOneWidget);
-
-      await tester.tap(find.byKey(const Key('member-back-button')));
-      await tester.pumpAndSettle();
-      expect(find.text('会员总数'), findsOneWidget);
-    });
-
-    testWidgets('hides coupon and recharge actions without permissions', (
+    testWidgets('single match search unlocks member workspace with records and actions', (
       tester,
     ) async {
       _useDesktopViewport(tester);
+      final repository = _FakeMemberRepository(singleMatch: true);
       await tester.pumpWidget(
         MaterialApp(
-          home: CashierMemberPage(repository: _FakeMemberRepository()),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(const Key('member-batch-coupon-button')), findsNothing);
-      expect(find.byKey(const Key('member-recharge-button')), findsNothing);
-      expect(find.byKey(const Key('member-search-button')), findsOneWidget);
-      expect(find.byKey(const Key('member-create-button')), findsOneWidget);
-    });
-
-    testWidgets('searches members by keyword and paginates', (tester) async {
-      _useDesktopViewport(tester);
-      final repository = _FakeMemberRepository();
-      await tester.pumpWidget(
-        MaterialApp(home: CashierMemberPage(repository: repository)),
-      );
-      await tester.pumpAndSettle();
-
-      await tester.enterText(
-        find.byKey(const Key('member-search-input')),
-        '张',
-      );
-      await tester.tap(find.byKey(const Key('member-search-button')));
-      await tester.pumpAndSettle();
-      expect(repository.lastMemberQuery, '张');
-
-      await tester.tap(find.byKey(const Key('member-next-page')));
-      await tester.pumpAndSettle();
-      expect(repository.lastMemberPage, 2);
-    });
-
-    testWidgets('late page response does not overwrite newer load', (tester) async {
-      _useDesktopViewport(tester);
-      final repository = _FakeMemberRepository();
-      repository.delayPages[2] = const Duration(milliseconds: 300);
-      await tester.pumpWidget(
-        MaterialApp(home: CashierMemberPage(repository: repository)),
-      );
-      await tester.pumpAndSettle();
-
-      // 翻到第 2 页（慢请求）
-      await tester.tap(find.byKey(const Key('member-next-page')));
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(repository.lastMemberPage, 2);
-
-      // 搜索抢占（新请求 page=1，快）
-      await tester.enterText(
-        find.byKey(const Key('member-search-input')),
-        '张',
-      );
-      await tester.tap(find.byKey(const Key('member-search-button')));
-      await tester.pumpAndSettle();
-      expect(repository.lastMemberPage, 1);
-      expect(find.textContaining('第 1/'), findsOneWidget);
-
-      // 慢的第 2 页响应返回：修复前会覆盖回第 2 页，修复后被请求序号守卫丢弃
-      await tester.pump(const Duration(milliseconds: 400));
-      await tester.pumpAndSettle();
-      expect(repository.lastMemberPage, 1);
-      expect(find.textContaining('第 1/'), findsOneWidget);
-    });
-
-    testWidgets('recharges by phone via the toolbar action', (tester) async {
-      _useDesktopViewport(tester);
-      final repository = _FakeMemberRepository();
-      await tester.pumpWidget(
-        MaterialApp(
-          home: CashierMemberPage(
-            repository: repository,
-            canRecharge: true,
+          home: Scaffold(
+            body: CashierMemberPage(
+              repository: repository,
+              permissions: const {'coupon:manage', 'user:view'},
+              canRecharge: true,
+              canBindOrder: true,
+              currentOrderId: 42,
+              currentOrderNo: 'ORD-42',
+              currentTableNumber: 'A08',
+            ),
           ),
         ),
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const Key('member-recharge-button')));
-      await tester.pumpAndSettle();
       await tester.enterText(
-        find.byKey(const Key('recharge-phone-input')),
+        find.byKey(const Key('member-lookup-input')),
         '13800138000',
       );
-      await tester.tap(find.byKey(const Key('recharge-phone-resolve')));
+      await tester.tap(find.byKey(const Key('member-lookup-submit-btn')));
       await tester.pumpAndSettle();
 
-      expect(find.textContaining('王女士'), findsOneWidget);
-      expect(find.textContaining('当前余额'), findsOneWidget);
+      // 解锁会员信息卡与三大明细选项卡
+      expect(find.text('王女士'), findsOneWidget);
+      expect(find.text('黄金会员'), findsOneWidget);
+      expect(find.text('¥268.50'), findsOneWidget);
+      expect(find.text('消费记录 (1)'), findsOneWidget);
+      expect(find.text('充值记录 (1)'), findsOneWidget);
+      expect(find.text('持有优惠券 (1)'), findsOneWidget);
+      expect(find.text('ORD-2'), findsOneWidget);
 
-      await tester.enterText(
-        find.byKey(const Key('recharge-amount-input')),
-        '100',
-      );
+      // 切换至充值记录与持有优惠券 Tab
+      await tester.tap(find.byKey(const Key('member-tab-recharge')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('确认充值'));
-      await tester.pumpAndSettle();
+      expect(find.text('充值渠道'), findsOneWidget);
+      expect(find.text('收银台'), findsOneWidget);
+      expect(find.text('RCH-3'), findsOneWidget);
 
-      expect(find.text('充值成功'), findsOneWidget);
-      expect(find.text('最新余额'), findsOneWidget);
-      await tester.tap(find.text('完成'));
+      await tester.tap(find.byKey(const Key('member-tab-coupons')));
       await tester.pumpAndSettle();
-      expect(repository.lastRechargePhone, '13800138000');
-    });
-
-    testWidgets('batch-sends a selected coupon', (tester) async {
-      _useDesktopViewport(tester);
-      final repository = _FakeMemberRepository();
-      await tester.pumpWidget(
-        MaterialApp(
-          home: CashierMemberPage(
-            repository: repository,
-            permissions: const {'coupon:manage'},
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byKey(const Key('member-batch-coupon-button')));
-      await tester.pumpAndSettle();
-
-      expect(find.byKey(const Key('coupon-send-list')), findsOneWidget);
       expect(find.text('满100减20'), findsOneWidget);
 
-      await tester.tap(find.byKey(const Key('coupon-send-select-9')));
+      // 切换回消费记录并查看菜品明细
+      await tester.tap(find.byKey(const Key('member-tab-consumption')));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('确认发放'));
+      await tester.tap(find.text('查看菜品明细'));
       await tester.pumpAndSettle();
-
-      expect(find.text('成功发放 42 张'), findsOneWidget);
-      expect(repository.batchSentCouponId, 9);
+      expect(repository.detailCalls, 1);
+      expect(find.text('油边王'), findsOneWidget);
     });
 
-    testWidgets('shows the backend gap notice for create member', (
+    testWidgets('multi-match fuzzy search lets cashier pick one member then reset', (
       tester,
     ) async {
-      _useDesktopViewport(tester);
-      await tester.pumpWidget(
-        MaterialApp(home: CashierMemberPage(repository: _FakeMemberRepository())),
-      );
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byKey(const Key('member-create-button')));
-      await tester.pumpAndSettle();
-
-      expect(find.textContaining('暂未提供「新增会员」能力'), findsOneWidget);
-      await tester.tap(find.text('知道了'));
-      await tester.pumpAndSettle();
-    });
-  });
-
-  group('MemberConsumptionDialog', () {
-    testWidgets('shows an empty state when the member has no paid orders', (
-      tester,
-    ) async {
-      _useDesktopViewport(tester);
-      await tester.pumpWidget(
-        MaterialApp(
-          home: MemberConsumptionDialog(
-            phone: '13800138000',
-            repository: _FakeMemberRepository(emptyConsumption: true),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.text('暂无消费记录'), findsOneWidget);
-      expect(find.byKey(const Key('member-consumption-list')), findsNothing);
-    });
-
-    testWidgets('supports retrying a failed consumption request', (
-      tester,
-    ) async {
-      _useDesktopViewport(tester);
-      final repository = _FakeMemberRepository(failConsumptionOnce: true);
-      await tester.pumpWidget(
-        MaterialApp(
-          home: MemberConsumptionDialog(
-            phone: '13800138000',
-            repository: repository,
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      expect(find.text('消费记录加载失败'), findsOneWidget);
-      await tester.tap(find.byKey(const Key('member-consumption-retry')));
-      await tester.pumpAndSettle();
-
-      expect(repository.consumptionCalls, 2);
-      expect(find.text('ORD-2'), findsOneWidget);
-    });
-
-    testWidgets('opens the selected consumption order details', (tester) async {
       _useDesktopViewport(tester);
       final repository = _FakeMemberRepository();
       await tester.pumpWidget(
         MaterialApp(
-          home: MemberConsumptionDialog(
-            phone: '13800138000',
-            repository: repository,
+          home: Scaffold(
+            body: CashierMemberPage(
+              repository: repository,
+              permissions: const {'coupon:manage', 'user:view'},
+              canRecharge: true,
+            ),
           ),
         ),
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.byKey(const Key('member-consumption-row-2')));
+      await tester.enterText(find.byKey(const Key('member-lookup-input')), '张');
+      await tester.tap(find.byKey(const Key('member-lookup-submit-btn')));
       await tester.pumpAndSettle();
 
-      expect(repository.detailCalls, 1);
-      expect(
-        find.byKey(const Key('member-consumption-order-detail-dialog')),
-        findsOneWidget,
+      expect(find.text('共匹配到 2 位会员，请选择要操作的一位：'), findsOneWidget);
+      await tester.tap(find.text('张晓雯'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('王女士'), findsOneWidget);
+
+      // 清空返回查询入口
+      await tester.tap(find.byKey(const Key('member-reset-lookup-btn')));
+      await tester.pumpAndSettle();
+      expect(find.text('查询会员后开始操作'), findsOneWidget);
+      expect(find.text('王女士'), findsNothing);
+    });
+
+    testWidgets('recharges queried member and grants coupon to single member', (
+      tester,
+    ) async {
+      _useDesktopViewport(tester);
+      final repository = _FakeMemberRepository(singleMatch: true);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CashierMemberPage(
+              repository: repository,
+              permissions: const {'coupon:manage', 'user:view'},
+              canRecharge: true,
+            ),
+          ),
+        ),
       );
-      expect(find.text('订单明细'), findsOneWidget);
-      expect(find.text('油边王'), findsOneWidget);
-      expect(find.text('堂食'), findsOneWidget);
-      expect(find.text('微辣 / 少盐'), findsOneWidget);
-      expect(find.textContaining('辣度：'), findsNothing);
-      expect(find.textContaining('其他：'), findsNothing);
-      expect(find.text('¥15.00'), findsOneWidget);
-      expect(find.text('¥30.00'), findsOneWidget);
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const Key('member-lookup-input')),
+        '13800138000',
+      );
+      await tester.tap(find.byKey(const Key('member-lookup-submit-btn')));
+      await tester.pumpAndSettle();
+
+      // 办理会员充值
+      await tester.tap(find.byKey(const Key('member-action-recharge-btn')));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byKey(const Key('member-recharge-amount')), '100');
+      await tester.pump();
+      await tester.tap(find.text('确认充值'));
+      await tester.pumpAndSettle();
+      expect(repository.lastRechargePhone, '13800138000');
+      await tester.tap(find.text('完成'));
+      await tester.pumpAndSettle();
+
+      // 办理定向赠券（仅发给当前会员，不群发）
+      await tester.tap(find.byKey(const Key('member-action-grant-coupon-btn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('确认发放给该会员'));
+      await tester.pumpAndSettle();
+      expect(repository.grantedCouponId, 9);
+      expect(repository.grantedPhone, '13800138000');
+      expect(repository.batchSentCouponId, isNull);
     });
   });
 }
+
 
 void _useDesktopViewport(WidgetTester tester) {
   tester.view.physicalSize = const Size(1280, 800);
@@ -760,20 +577,41 @@ void _useDesktopViewport(WidgetTester tester) {
 }
 
 class _FakeMemberRepository implements CashierMemberRepository {
+
+  @override
+  Future<List<DuplicateMemberGroup>> loadDuplicates() async => const [];
+
+  @override
+  Future<MemberMergeResult> mergeMembers({
+    required int primaryUserId,
+    required int secondaryUserId,
+    String reason = '管理员手动合并',
+  }) async => throw UnsupportedError('Member merge is outside this fixture');
+
+  @override
+  Future<int> mergeAllDuplicates() async =>
+      throw UnsupportedError('Batch member merge is outside this fixture');
+
   _FakeMemberRepository({
     this.missing = false,
     this.emptyConsumption = false,
     this.failConsumptionOnce = false,
+    this.singleMatch = false,
   });
 
   final bool missing;
   final bool emptyConsumption;
   final bool failConsumptionOnce;
+  final bool singleMatch;
   String? lastPhone;
   String? lastRechargePhone;
   String? lastMemberQuery;
   int? lastMemberPage;
   int? batchSentCouponId;
+  int? grantedCouponId;
+  String? grantedPhone;
+  int loadMembersCalls = 0;
+  int loadStatsCalls = 0;
   final Map<int, Duration> delayPages = {};
   int consumptionCalls = 0;
   int detailCalls = 0;
@@ -870,6 +708,10 @@ class _FakeMemberRepository implements CashierMemberRepository {
     required String phone,
     required double amount,
     required double giftAmount,
+    String paymentMethod = 'CASH',
+    String? idempotencyKey,
+    String? remark,
+    String? approvalToken,
   }) async {
     lastRechargePhone = phone;
     return const MemberRechargeResult(newBalance: 378.5);
@@ -882,10 +724,28 @@ class _FakeMemberRepository implements CashierMemberRepository {
     String query = '',
     String phone = '',
   }) async {
+    loadMembersCalls++;
     lastMemberPage = page;
     lastMemberQuery = query;
     final delay = delayPages[page];
     if (delay != null) await Future<void>.delayed(delay);
+    if (singleMatch) {
+      return const PagedCashierMembers(
+        rows: [
+          CashierMemberRow(
+            id: 7,
+            name: '王女士',
+            phone: '13800138000',
+            level: 2,
+            points: 88,
+            balance: 268.5,
+            consumeAmount: 2380,
+            lastConsumeTime: '2026-08-02 12:30:00',
+          ),
+        ],
+        total: 1,
+      );
+    }
     return const PagedCashierMembers(
       rows: [
         CashierMemberRow(
@@ -914,12 +774,15 @@ class _FakeMemberRepository implements CashierMemberRepository {
   }
 
   @override
-  Future<CashierMemberStats> loadStats() async => const CashierMemberStats(
-    memberCount: 1286,
-    todayNewCount: 12,
-    totalBalance: 86400,
-    totalPoints: 42860,
-  );
+  Future<CashierMemberStats> loadStats() async {
+    loadStatsCalls++;
+    return const CashierMemberStats(
+      memberCount: 1286,
+      todayNewCount: 12,
+      totalBalance: 86400,
+      totalPoints: 42860,
+    );
+  }
 
   @override
   Future<PagedRechargeLogs> loadRechargeLogs({
@@ -950,6 +813,33 @@ class _FakeMemberRepository implements CashierMemberRepository {
     batchSentCouponId = couponId;
     return 42;
   }
+
+  @override
+  Future<void> grantCouponToMember({
+    required int couponId,
+    required String phone,
+    String? openid,
+  }) async {
+    grantedCouponId = couponId;
+    grantedPhone = phone;
+  }
+
+  @override
+  Future<List<CashierUserCoupon>> loadMemberCoupons({
+    required String openid,
+  }) async =>
+      const [
+        CashierUserCoupon(
+          id: 1,
+          couponId: 9,
+          couponName: '满100减20',
+          discountValue: 20,
+          minAmount: 100,
+          status: 0,
+          getTime: '2026-11-10 10:00',
+          expireTime: '2026-12-30 23:59',
+        ),
+      ];
 
   @override
   Future<List<CashierPersonaTag>> loadPersonaTags({

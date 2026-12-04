@@ -5,6 +5,7 @@ import com.lanf.constant.MiniProgramAuthCodes;
 import com.lanf.entity.*;
 import com.lanf.mapper.UserCouponMapper;
 import com.lanf.payment.channel.wechat.WechatJsapiChannel;
+import com.lanf.payment.service.CashierCollectionIntentService;
 import com.lanf.payment.service.PaymentOnlineGuardService;
 import com.lanf.payment.service.WechatJsapiPaymentService;
 import com.lanf.payment.settlement.PayableAmountContext;
@@ -14,11 +15,14 @@ import com.lanf.payment.support.PaymentMerchantNoUtil;
 import com.lanf.payment.support.PaymentNotifyState;
 import com.lanf.payment.support.PaymentSettlementLedgerHelper;
 import com.lanf.payment.support.WxRechargeGiftTierValidator;
+import com.lanf.service.DiningAdmission;
 import com.lanf.service.IMemberRechargeService;
 import com.lanf.service.IOrderService;
 import com.lanf.service.IShopService;
 import com.lanf.service.IUserService;
+import com.lanf.service.OrderRecordOrigin;
 import com.lanf.service.WechatMiniProgramAuthService;
+import com.lanf.util.ExactMoney;
 import com.lanf.util.OrderPayChannelAmounts;
 import com.lanf.util.ShopChainSupport;
 import com.lanf.util.UserWalletSplitUtil;
@@ -27,6 +31,7 @@ import com.lanf.payment.service.PaymentNinefoldService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -45,6 +50,15 @@ public class PaymentFacadeService {
     private static final Logger log = LoggerFactory.getLogger(PaymentFacadeService.class);
     private static final String PAYMENT_METHOD_BALANCE = "余额支付";
     private static final String BALANCE_TX_ID_PREFIX = "BAL_";
+    private static final String EXPECTED_BALANCE_FEN = "expectedBalanceFen";
+    private static final int BALANCE_QUOTE_CHANGED = 40937;
+
+    @Value("${payment.v2-balance-original-price.enabled:false}")
+    private boolean balanceOriginalPriceEnabled;
+    @Autowired
+    private CashierCollectionIntentService collectionIntentService;
+    @Autowired
+    private DiningAdmission diningAdmission;
 
     @Autowired
     private PaymentOnlineGuardService paymentOnlineGuardService;
@@ -62,6 +76,9 @@ public class PaymentFacadeService {
     private IShopService shopService;
     @Autowired
     private IUserService userService;
+
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.lanf.security.MemberAssetAccess memberAssets;
     @Autowired
     private IMemberRechargeService memberRechargeService;
     @Autowired
@@ -70,6 +87,8 @@ public class PaymentFacadeService {
     private PaymentNinefoldService paymentNinefoldService;
     @Autowired(required = false)
     private com.lanf.service.IShopMemberWalletService shopMemberWalletService;
+    @Autowired
+    private com.lanf.service.WalletRefundAuthority walletRefundAuthority;
     @Autowired
     private PaymentNotifyState paymentNotifyState;
     @Autowired
@@ -150,8 +169,50 @@ public class PaymentFacadeService {
         return wechatJsapiPaymentService.create(orderNo, openid, couponId);
     }
 
+    public boolean isBalanceOriginalPriceEnabled() {
+        return balanceOriginalPriceEnabled;
+    }
+
+    /** Published only after the controller verifies access to the order detail. */
+    public int balanceQuoteFen(Order order, String openid) {
+        if (order == null || !"unsettled".equals(order.getTransac_status())
+                || !v2BalancePayerMatches(order, openid)) return 0;
+        return originalBalanceFen(order);
+    }
+
+    private int originalBalanceFen(Order order) {
+        try {
+            return Math.toIntExact(ExactMoney.add(ExactMoney.fen(order.getSett_amount()),
+                    ExactMoney.optionalFen(order.getService_fee())));
+        } catch (IllegalArgumentException | ArithmeticException ex) {
+            return 0;
+        }
+    }
+
+    private boolean v2BalancePayerMatches(Order order, String openid) {
+        if (!StringUtils.hasText(openid) || order.getShop_id() == null || order.getShop_id() <= 0) return false;
+        if ("success".equals(order.getTransac_status()) && PAYMENT_METHOD_BALANCE.equals(order.getPayment_method())
+                && openid.equals(order.getPay_openid())) return true;
+        String owner = order.getOpenid();
+        if (!StringUtils.hasText(owner)) return false;
+        boolean dining = "堂食".equals(order.getDineInOrTakeOut())
+                && "unsettled".equals(order.getTransac_status());
+        boolean cashierPlaceholder = dining && "cashier".equalsIgnoreCase(order.getOrder_channel())
+                && "cashier_system".equals(owner.trim());
+        if (!owner.trim().equals(openid) && !cashierPlaceholder) return false;
+        return dining ? diningAdmission.admitted(order.getId(), openid)
+                : orderService.count(OrderRecordOrigin.scoped(openid).eq("id", order.getId())) == 1;
+    }
+
     @Transactional(rollbackFor = Exception.class)
     public R payByBalance(Map<String, String> params) {
+        return payByBalance(params, null);
+    }
+
+    @Transactional(rollbackFor = Exception.class)
+    public R payByBalance(Map<String, String> params, Integer authorizedShopId) {
+        String expectedBalanceFen = params == null ? null : params.get(EXPECTED_BALANCE_FEN);
+        if (!balanceOriginalPriceEnabled && expectedBalanceFen != null) return balanceQuoteChanged();
         String orderNo = params != null ? params.get("orderNo") : null;
         String openid = params != null ? params.get("openid") : null;
         Long couponId = null;
@@ -170,11 +231,19 @@ public class PaymentFacadeService {
         }
         orderNo = orderNo.trim();
         openid = openid.trim();
+        if (balanceOriginalPriceEnabled && (authorizedShopId == null || authorizedShopId <= 0)) {
+            return R.error(403, "缺少订单门店上下文");
+        }
         synchronized (paymentNotifyState.lockFor(orderNo)) {
             Order order = orderService.getOne(new QueryWrapper<Order>()
-                    .eq("order_no", orderNo).last("LIMIT 1 FOR UPDATE"));
+                    .eq("order_no", orderNo).eq(balanceOriginalPriceEnabled, "shop_id", authorizedShopId)
+                    .last("LIMIT 1 FOR UPDATE"));
             if (order == null) {
                 return R.error("订单不存在");
+            }
+            if (balanceOriginalPriceEnabled && (!authorizedShopId.equals(order.getShop_id())
+                    || !v2BalancePayerMatches(order, openid))) {
+                return R.error(404, "未找到相关订单");
             }
             R balanceGuard = paymentOnlineGuardService.checkBalancePay(order.getShop_id());
             if (balanceGuard != null) {
@@ -204,7 +273,7 @@ public class PaymentFacadeService {
                     return R.error("订单不一致，请咨询服务员");
                 }
             }
-            if (couponId != null && couponId > 0L) {
+            if (couponId != null && (couponId > 0L || balanceOriginalPriceEnabled)) {
                 return R.error("使用优惠券的订单不能使用余额支付，请改用微信支付");
             }
             long couponBoundToOrder = userCouponMapper.selectCount(
@@ -212,33 +281,26 @@ public class PaymentFacadeService {
             if (couponBoundToOrder > 0L) {
                 return R.error("使用优惠券的订单不能使用余额支付，请改用微信支付");
             }
-            PayableAmountContext balanceCtx = new PayableAmountContext();
-            R balancePrep = orderPaymentBridge.fillPayableAmountContext(order, couponId, openid, balanceCtx);
-            Object balancePrepCode = balancePrep.get("code");
-            if (balancePrepCode != null && !Integer.valueOf(0).equals(balancePrepCode)) {
-                return balancePrep;
+            BigDecimal payAmt;
+            if (balanceOriginalPriceEnabled) {
+                int quote = originalBalanceFen(order);
+                if (quote <= 0) return R.error("订单应付金额异常，无法支付");
+                if (!Integer.toString(quote).equals(expectedBalanceFen)) return balanceQuoteChanged();
+                payAmt = ExactMoney.yuan(quote);
+            } else {
+                R settled = settleLegacyBalance(order, couponId, openid);
+                Object code = settled.get("code");
+                if (code != null && !Integer.valueOf(0).equals(code)) return settled;
+                Object amount = settled.get("paidYuan");
+                double legacyPaidYuan = amount instanceof Number ? ((Number) amount).doubleValue() : 0d;
+                if (legacyPaidYuan <= 0d) return R.error("折后实付金额异常，无法支付");
+                payAmt = BigDecimal.valueOf(legacyPaidYuan).setScale(2, RoundingMode.HALF_UP);
             }
-            if (!balanceCtx.usesCouponForSettlement
-                    && paymentNinefoldService.qualifiesForNineFold(
-                    PaymentNinefoldService.resolveOrderShopId(order),
-                    false, balanceCtx.nineFoldTimeRef, balanceCtx.basePaidYuan, balanceCtx.dineInOrTakeOut)) {
-                return R.error("夜间九折优惠订单请使用微信支付，不可使用余额支付");
-            }
-            R settled = paymentSettlementService.settle(order, couponId, openid, false);
-            Object codeObj = settled.get("code");
-            if (codeObj != null && !Integer.valueOf(0).equals(codeObj)) {
-                return settled;
-            }
-            Object py = settled.get("paidYuan");
-            double paidYuan = py instanceof Number ? ((Number) py).doubleValue() : 0d;
-            if (paidYuan <= 0d) {
-                return R.error("折后实付金额异常，无法支付");
-            }
-            User payer = userService.getUserByOpenid(openid);
+            double paidYuan = payAmt.doubleValue();
+            User payer = userService.getById(memberAssets.requireOwner(openid));
             if (payer == null || payer.getId() == null) {
                 return R.error("用户不存在");
             }
-            BigDecimal payAmt = BigDecimal.valueOf(paidYuan).setScale(2, RoundingMode.HALF_UP);
             BigDecimal principalAvail = payer.getPrincipal_balance() != null ? payer.getPrincipal_balance() : BigDecimal.ZERO;
             BigDecimal giftAvail = payer.getGift_balance() != null ? payer.getGift_balance() : BigDecimal.ZERO;
             BigDecimal totalAvail = principalAvail.add(giftAvail).setScale(2, RoundingMode.HALF_UP);
@@ -246,15 +308,25 @@ public class PaymentFacadeService {
                 return R.error("余额不足");
             }
             Integer orderShopId = order.getShop_id() != null ? order.getShop_id() : 1;
-            if (shopMemberWalletService != null && !shopMemberWalletService.isCrossShopBalanceEnabled(orderShopId)) {
+            boolean localOnly = shopMemberWalletService != null && !shopMemberWalletService.isCrossShopBalanceEnabled(orderShopId);
+            if (!balanceOriginalPriceEnabled && localOnly) {
                 BigDecimal storeBal = shopMemberWalletService.getAvailableBalanceForShop(payer.getId(), orderShopId);
                 if (storeBal.compareTo(payAmt) < 0) {
                     return R.error("本店会员储值余额不足（您在其他门店的充值余额不可跨店使用）");
                 }
             }
-            int payFen = UserWalletSplitUtil.yuanToFen(payAmt);
+            int payFen = balanceOriginalPriceEnabled ? Math.toIntExact(ExactMoney.fen(payAmt))
+                    : UserWalletSplitUtil.yuanToFen(payAmt);
             int pFen = UserWalletSplitUtil.yuanToFen(principalAvail);
             int gFen = UserWalletSplitUtil.yuanToFen(giftAvail);
+            if (balanceOriginalPriceEnabled && localOnly) {
+                ShopMemberWallet wallet = shopMemberWalletService == null ? null : shopMemberWalletService.getOne(
+                        new QueryWrapper<ShopMemberWallet>().eq("user_id", payer.getId()).eq("shop_id", orderShopId));
+                if (wallet == null) return R.error("本店会员储值余额不足");
+                pFen = Math.min(pFen, UserWalletSplitUtil.yuanToFen(wallet.getPrincipal_balance()));
+                gFen = Math.min(gFen, UserWalletSplitUtil.yuanToFen(wallet.getGift_balance()));
+                if (pFen < 0 || gFen < 0 || (long) pFen + gFen < payFen) return R.error("本店会员储值余额不足");
+            }
             int[] splitFen;
             try {
                 splitFen = UserWalletSplitUtil.splitConsumptionFen(payFen, pFen, gFen);
@@ -263,19 +335,30 @@ public class PaymentFacadeService {
             }
             BigDecimal deductPrincipal = UserWalletSplitUtil.fenToYuanBd(splitFen[0]);
             BigDecimal deductGift = UserWalletSplitUtil.fenToYuanBd(splitFen[1]);
+            Order latest = order;
+            if (balanceOriginalPriceEnabled) {
+                if (collectionIntentService.hasCollectionBlockingBalance(orderShopId, orderNo)) {
+                    return R.error(40931, "订单正在收银台收款，请先与门店核对支付状态");
+                }
+                try {
+                    latest = wechatJsapiPaymentService.prepareForBalancePayment(order);
+                } catch (IllegalStateException ex) {
+                    return R.error(40931, "请先核对已有微信支付状态，再使用余额支付");
+                }
+            } else {
+                latest = orderService.getOne(new QueryWrapper<Order>()
+                        .eq("order_no", orderNo).last("LIMIT 1 FOR UPDATE"));
+                if (latest == null) return R.error("订单不存在");
+                if ("success".equals(latest.getTransac_status())) return R.error("订单状态已变更，请重试");
+            }
             if (!userService.subtractBalanceSplitIfEnough(payer.getId(), deductPrincipal, deductGift)) {
                 return R.error("余额不足");
             }
-            Order latest = orderService.getOne(new QueryWrapper<Order>()
-                    .eq("order_no", orderNo).last("LIMIT 1 FOR UPDATE"));
-            if (latest == null) {
-                userService.addBalanceAndGift(payer.getId(), deductPrincipal, deductGift);
-                return R.error("订单不存在");
+            if (shopMemberWalletService == null || !shopMemberWalletService.deductAndClearBalance(
+                    payer.getId(), orderShopId, deductPrincipal, deductGift, orderNo)) {
+                throw new com.lanf.common.ApiException(409, "WALLET_DEDUCT_FAILED", "门店会员钱包余额不足或扣减失败");
             }
-            if ("success".equals(latest.getTransac_status())) {
-                userService.addBalanceAndGift(payer.getId(), deductPrincipal, deductGift);
-                return R.error("订单状态已变更，请重试");
-            }
+            if (balanceOriginalPriceEnabled) latest.setDiscount_amount(0d);
             latest.setTransac_status("success");
             latest.setTransaction_id(BALANCE_TX_ID_PREFIX + orderNo);
             latest.setPayment_method(PAYMENT_METHOD_BALANCE);
@@ -289,21 +372,37 @@ public class PaymentFacadeService {
             if (!StringUtils.hasText(latest.getMerchantId())) {
                 latest.setMerchantId("1");
             }
-            paymentSettlementLedgerHelper.recordAuthoritativePayment(
-                    latest, null, null, BALANCE_TX_ID_PREFIX + orderNo);
+            java.util.List<com.lanf.entity.PaymentLedger> walletPayments = paymentSettlementLedgerHelper.recordAuthoritativePayment(
+                    latest, null, null, "WSET_" + java.util.UUID.randomUUID());
+            walletRefundAuthority.sealPayments(latest, walletPayments);
             if (!orderService.updateById(latest)) {
                 throw new IllegalStateException("余额支付订单状态更新失败");
             }
-            if (shopMemberWalletService != null) {
-                shopMemberWalletService.deductAndClearBalance(
-                        payer.getId(), orderShopId, deductPrincipal, deductGift, orderNo);
+            if (latest.isReservationOrder()) {
+                orderPaymentBridge.lockReservationStockOnPaid(latest);
             }
+
             log.info("余额支付成功: orderNo={} openid={} paidYuan={}", orderNo, openid, paidYuan);
             Order committedOrder = latest;
             AfterCommitExecutor.execute("balance_payment_fulfillment:" + orderNo,
                     () -> orderPaymentBridge.runPostPaymentSuccessSideEffects(committedOrder, paidYuan));
             return R.ok().put("paidYuan", paidYuan).put("payment_method", PAYMENT_METHOD_BALANCE);
         }
+    }
+
+    private R balanceQuoteChanged() {
+        return R.error(BALANCE_QUOTE_CHANGED, "余额支付金额或规则已更新，请刷新订单后重新确认");
+    }
+
+    private R settleLegacyBalance(Order order, Long couponId, String openid) {
+        PayableAmountContext balanceCtx = new PayableAmountContext();
+        R balancePrep = orderPaymentBridge.fillPayableAmountContext(order, couponId, openid, balanceCtx);
+        Object balancePrepCode = balancePrep.get("code");
+        if (balancePrepCode != null && !Integer.valueOf(0).equals(balancePrepCode)) {
+            return balancePrep;
+        }
+        // 夜间九折时段使用余额支付按原价结算（allowNineFold=false），放行不拦截
+        return paymentSettlementService.settle(order, couponId, openid, false);
     }
 
     public R memberRechargeWechat(Map<String, String> params, HttpServletRequest request) {
@@ -332,9 +431,12 @@ public class PaymentFacadeService {
         } catch (NumberFormatException ex) {
             return R.error("金额格式错误：" + amtStr);
         }
-        if (amountYuan < WxRechargeGiftTierValidator.MIN_YUAN || amountYuan > WxRechargeGiftTierValidator.MAX_YUAN) {
+        if (!Double.isFinite(amountYuan)) {
+            return R.error("金额格式错误：" + amtStr);
+        }
+        if (amountYuan < WxRechargeGiftTierValidator.minYuan() || amountYuan > WxRechargeGiftTierValidator.maxYuan()) {
             return R.error(String.format("会员充值单笔不得低于%.0f元，且不超过%.0f元",
-                    WxRechargeGiftTierValidator.MIN_YUAN, WxRechargeGiftTierValidator.MAX_YUAN));
+                    WxRechargeGiftTierValidator.minYuan(), WxRechargeGiftTierValidator.maxYuan()));
         }
         double rounded = UserWalletSplitUtil.roundYuan(UserWalletSplitUtil.decimal(amountYuan));
         String giftStr = null;
@@ -352,6 +454,9 @@ public class PaymentFacadeService {
             try {
                 giftYuan = Double.parseDouble(giftStr.trim());
             } catch (NumberFormatException ex) {
+                return R.error("赠送金额格式错误：" + giftStr);
+            }
+            if (!Double.isFinite(giftYuan)) {
                 return R.error("赠送金额格式错误：" + giftStr);
             }
             if (giftYuan < 0d || giftYuan > 9999.99d) {
@@ -375,8 +480,8 @@ public class PaymentFacadeService {
         if (giftRuleErr != null) {
             return giftRuleErr;
         }
-        Long rechargeLogId = memberRechargeService.createPendingWechat(
-                user.getId(), openid, rechargeNo, shopId, rechargeBd, giftBd);
+        Long rechargeLogId = memberRechargeService.createAuthorizedPendingWechat(
+                openid, rechargeNo, shopId, rechargeBd, giftBd);
         try {
             R prepay = wechatJsapiChannel.createPrepay(
                     null, shopId, rechargeNo, openid, takeOut, rounded, "1", "会员账户充值");

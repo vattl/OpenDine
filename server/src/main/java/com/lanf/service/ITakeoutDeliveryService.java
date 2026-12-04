@@ -29,6 +29,9 @@ public interface ITakeoutDeliveryService extends IService<TakeoutDelivery> {
      */
     boolean updateDispatchStatus(Integer orderId, String newStatus, Integer shopId);
 
+    /** Applies a remote tracking snapshot only to the original, still-current batch. */
+    boolean updateTracking(TakeoutDelivery delivery, Long openOrderId, String parentOrderNo);
+
     TakeoutDelivery getByOrderId(Integer orderId);
 
     IPage<TakeoutDelivery> pageByShop(Integer shopId, int pageNum, int pageSize, String dispatchStatus);

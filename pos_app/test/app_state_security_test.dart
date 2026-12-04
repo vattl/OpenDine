@@ -1,7 +1,7 @@
-import 'package:admin_panel_flutter/src/core/app_state.dart';
-import 'package:admin_panel_flutter/src/core/api_debug_log.dart';
-import 'package:admin_panel_flutter/src/core/shop_summary.dart';
-import 'package:admin_panel_flutter/src/features/auth/domain/auth_models.dart';
+import 'package:pos_app/src/core/app_state.dart';
+import 'package:pos_app/src/core/api_debug_log.dart';
+import 'package:pos_app/src/core/shop_summary.dart';
+import 'package:pos_app/src/features/auth/domain/auth_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

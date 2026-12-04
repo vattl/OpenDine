@@ -17,7 +17,7 @@ import java.util.*;
 
 /**
  * 门店商户多条件路由匹配器。
- * 支持就餐方式、实付金额区间、菜品/分类明细及下单时段的多维度匹配与 AND/OR 组合。
+ * 支持就餐方式、实付金额区间、菜品/分类明细、下单时段及支付平台的多维度匹配与 AND/OR 组合。
  */
 @Component
 public class PaymentRoutingRuleMatcher {
@@ -77,6 +77,16 @@ public class PaymentRoutingRuleMatcher {
             evaluatedResults.add(matchTimeRange(timeNode, ctx.orderTime));
         }
 
+        // 5. 支付平台/终端维度 (platforms / platform)
+        JsonNode platformsNode = root.path("platforms");
+        if (platformsNode.isMissingNode() || platformsNode.isNull()) {
+            platformsNode = root.path("platform");
+        }
+        if ((platformsNode.isArray() && platformsNode.size() > 0)
+                || (platformsNode.isTextual() && StringUtils.hasText(platformsNode.asText()))) {
+            evaluatedResults.add(matchPlatforms(platformsNode, ctx.platform));
+        }
+
         if (evaluatedResults.isEmpty()) {
             return true;
         }
@@ -107,6 +117,43 @@ public class PaymentRoutingRuleMatcher {
             // 兼容性归一: 打包与自提在部分前端混用时的互认
             if (("打包".equals(expected) || "自提".equals(expected))
                     && ("打包".equals(actual) || "自提".equals(actual))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public static String normalizePlatform(String raw) {
+        if (!StringUtils.hasText(raw)) {
+            return "";
+        }
+        String s = raw.trim().toLowerCase();
+        if ("cashier".equals(s) || "pos".equals(s) || "pos_app".equals(s)
+                || "收银端".equals(s) || "收银台".equals(s) || "收银".equals(s)) {
+            return "cashier";
+        }
+        if ("mini_program".equals(s) || "miniprogram".equals(s) || "mp".equals(s)
+                || "小程序".equals(s) || "c端小程序".equals(s) || "微信小程序".equals(s)) {
+            return "mini_program";
+        }
+        return s;
+    }
+
+    private boolean matchPlatforms(JsonNode node, String actualPlatform) {
+        if (!StringUtils.hasText(actualPlatform)) {
+            return false;
+        }
+        String normalizedActual = normalizePlatform(actualPlatform);
+        if (node.isArray()) {
+            for (JsonNode elem : node) {
+                String expected = normalizePlatform(elem.asText(""));
+                if (StringUtils.hasText(expected) && expected.equalsIgnoreCase(normalizedActual)) {
+                    return true;
+                }
+            }
+        } else if (node.isTextual()) {
+            String expected = normalizePlatform(node.asText(""));
+            if (StringUtils.hasText(expected) && expected.equalsIgnoreCase(normalizedActual)) {
                 return true;
             }
         }
@@ -249,6 +296,9 @@ public class PaymentRoutingRuleMatcher {
             }
             if (root.has("diningTypes") && !root.path("diningTypes").isArray()) {
                 throw new IllegalArgumentException("conditionsJson.diningTypes 必须为数组");
+            }
+            if (root.has("platforms") && !root.path("platforms").isArray()) {
+                throw new IllegalArgumentException("conditionsJson.platforms 必须为数组");
             }
             if (root.has("minPaidYuan") && !root.path("minPaidYuan").isNumber()) {
                 throw new IllegalArgumentException("conditionsJson.minPaidYuan 必须为数字");

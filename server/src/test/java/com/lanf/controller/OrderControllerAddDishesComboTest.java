@@ -9,9 +9,11 @@ import com.lanf.entity.Order;
 import com.lanf.entity.OrderDetail;
 import com.lanf.entity.R;
 import com.lanf.entity.Table;
+import com.lanf.interceptor.UserIdentityInterceptor;
 import com.lanf.mapper.UserCouponMapper;
 import com.lanf.order.OrderRevisionService;
 import com.lanf.kds.delivery.CashierKdsProjectionService;
+import com.lanf.service.DiningAdmission;
 import com.lanf.service.IComboMealService;
 import com.lanf.service.IDishService;
 import com.lanf.service.IDishShopStockService;
@@ -76,6 +78,7 @@ class OrderControllerAddDishesComboTest {
         kdsOrderHook = mock(com.lanf.kds.service.KdsOrderHook.class);
         dishShopMapper = mock(com.lanf.mapper.DishShopMapper.class);
         wechatJsapiPaymentService = mock(com.lanf.payment.service.WechatJsapiPaymentService.class);
+        when(comboMealService.calcComboTotalYuan(org.mockito.ArgumentMatchers.anyLong(), anyInt(), anyInt(), any())).thenReturn(68d);
         when(wechatJsapiPaymentService.prepareForAmountMutation(any(Order.class)))
                 .thenAnswer(invocation -> invocation.getArgument(0));
 
@@ -107,6 +110,15 @@ class OrderControllerAddDishesComboTest {
         ReflectionTestUtils.setField(orderController, "objectMapper", new ObjectMapper());
         ReflectionTestUtils.setField(orderController, "wechatJsapiPaymentService", wechatJsapiPaymentService);
         ReflectionTestUtils.setField(orderController, "orderRevisionService", mock(OrderRevisionService.class));
+        DiningAdmission diningAdmission = mock(DiningAdmission.class);
+        when(diningAdmission.admitted(100, "user_test_openid")).thenReturn(true);
+        ReflectionTestUtils.setField(orderController, "diningAdmission", diningAdmission);
+    }
+
+    private MockHttpServletRequest authenticatedCustomerRequest() {
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute(UserIdentityInterceptor.ATTR_USER_OPENID, "user_test_openid");
+        return request;
     }
 
     @Test
@@ -193,6 +205,7 @@ class OrderControllerAddDishesComboTest {
         }).when(comboMealService).normalizeCartLines(anyList(), anyInt());
         doAnswer(invocation -> {
             List<OrderDetail> lines = invocation.getArgument(0);
+            lines.clear();
             OrderDetail h = new OrderDetail();
             h.setName("单人油边套餐");
             h.setQuantity("1");
@@ -241,8 +254,7 @@ class OrderControllerAddDishesComboTest {
         goodsList.add(reqLine);
         dto.setGoods_list(goodsList);
 
-        MockHttpServletRequest request = new MockHttpServletRequest();
-        R result = orderController.addDishes(dto, request);
+        R result = orderController.addDishes(dto, authenticatedCustomerRequest());
 
         assertEquals(0, result.get("code"), "Failed with message: " + result.get("msg"));
         assertEquals("加菜成功", result.get("msg"));
@@ -322,7 +334,7 @@ class OrderControllerAddDishesComboTest {
         dto.setSett_amount(20d);
         dto.setGoods_list(Collections.singletonList(requestLine));
 
-        R result = orderController.addDishes(dto, new MockHttpServletRequest());
+        R result = orderController.addDishes(dto, authenticatedCustomerRequest());
 
         assertEquals(0, result.get("code"), "Failed with message: " + result.get("msg"));
         assertEquals(120d, existingOrder.getSett_amount());
@@ -362,8 +374,7 @@ class OrderControllerAddDishesComboTest {
         goodsList.add(reqLine);
         dto.setGoods_list(goodsList);
 
-        MockHttpServletRequest request = new MockHttpServletRequest();
-        R result = orderController.addDishes(dto, request);
+        R result = orderController.addDishes(dto, authenticatedCustomerRequest());
 
         assertEquals(500, result.get("code"));
         assertEquals("套餐组「饮品」须选 1~1 项", result.get("msg"));

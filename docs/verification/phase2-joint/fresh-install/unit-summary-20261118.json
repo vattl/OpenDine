@@ -1,0 +1,89 @@
+{
+  "suite": {
+    "{http://www.w3.org/2001/XMLSchema-instance}noNamespaceSchemaLocation": "https://maven.apache.org/surefire/maven-surefire-plugin/xsd/surefire-test-report.xsd",
+    "name": "com.lanf.database.FreshInstallBootstrapTest",
+    "time": "1.087",
+    "tests": "15",
+    "errors": "0",
+    "skipped": "0",
+    "failures": "0"
+  },
+  "cases": [
+    {
+      "name": "rejectsDatabaseControlsBeforeAnyEarlierStatementWrites",
+      "classname": "com.lanf.database.FreshInstallBootstrapTest",
+      "time": "0.208"
+    },
+    {
+      "name": "allCurrentBootstrapInputsRemainCompatibleWithBoundaryGuard",
+      "classname": "com.lanf.database.FreshInstallBootstrapTest",
+      "time": "0.162"
+    },
+    {
+      "name": "refusesIncompatibleTerminatorBeforeIndentedFollowingTable",
+      "classname": "com.lanf.database.FreshInstallBootstrapTest",
+      "time": "0.001"
+    },
+    {
+      "name": "refusesSnapshotDefinitionThatWouldCrossIntoAnotherTable",
+      "classname": "com.lanf.database.FreshInstallBootstrapTest",
+      "time": "0"
+    },
+    {
+      "name": "missingApiRoutesAreSeededWithoutReplacingStrictMappings",
+      "classname": "com.lanf.database.FreshInstallBootstrapTest",
+      "time": "0.013"
+    },
+    {
+      "name": "seedFailureRollsBackEarlierPermissionWritesAndRestoresAutoCommit",
+      "classname": "com.lanf.database.FreshInstallBootstrapTest",
+      "time": "0.348"
+    },
+    {
+      "name": "requiresNonblankAndUnchangedServerCatalog",
+      "classname": "com.lanf.database.FreshInstallBootstrapTest",
+      "time": "0.222"
+    },
+    {
+      "name": "nonemptyOrUnknownDatabaseFailsClosed",
+      "classname": "com.lanf.database.FreshInstallBootstrapTest",
+      "time": "0.094"
+    },
+    {
+      "name": "refusesDuplicateCourierSnapshotDefinition",
+      "classname": "com.lanf.database.FreshInstallBootstrapTest",
+      "time": "0.001"
+    },
+    {
+      "name": "finalSnapshotDoesNotPrecreateVersionedCourierTablesDuringReplay",
+      "classname": "com.lanf.database.FreshInstallBootstrapTest",
+      "time": "0.013"
+    },
+    {
+      "name": "honorsMysqlDelimiterSectionsWithoutIgnoringErrors",
+      "classname": "com.lanf.database.FreshInstallBootstrapTest",
+      "time": "0.008"
+    },
+    {
+      "name": "ignoresDatabaseWordsInsideLiteralsQuotedIdentifiersAndInertComments",
+      "classname": "com.lanf.database.FreshInstallBootstrapTest",
+      "time": "0.003"
+    },
+    {
+      "name": "verifiesServerDatabaseEvenWhenJdbcReportsExpectedCatalog",
+      "classname": "com.lanf.database.FreshInstallBootstrapTest",
+      "time": "0.003"
+    },
+    {
+      "name": "refusesWeakOrUnusableInitialCredentialsBeforeDatabaseAccess",
+      "classname": "com.lanf.database.FreshInstallBootstrapTest",
+      "time": "0.001"
+    },
+    {
+      "name": "acceptsUtf8BomWithoutChangingMigrationFiles",
+      "classname": "com.lanf.database.FreshInstallBootstrapTest",
+      "time": "0.002"
+    }
+  ],
+  "source_report_sha256": "1dc7ad1bff1322d4ce38e67e6443135b3398fb61ef402e24bd1a691d58763058"
+}

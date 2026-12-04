@@ -1,6 +1,6 @@
-import 'package:admin_panel_flutter/src/features/cashier_shell/presentation/cashier_app_theme.dart';
-import 'package:admin_panel_flutter/src/features/pos/domain/pos_models.dart';
-import 'package:admin_panel_flutter/src/features/pos/presentation/wechat_micropay_checkout_dialog.dart';
+import 'package:pos_app/src/features/cashier_shell/presentation/cashier_app_theme.dart';
+import 'package:pos_app/src/features/pos/domain/pos_models.dart';
+import 'package:pos_app/src/features/pos/presentation/wechat_micropay_checkout_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

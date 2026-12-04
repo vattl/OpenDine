@@ -339,7 +339,7 @@ class BalanceCheckoutDialog extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     const Text(
-                      '老肥会员',
+                      '门店会员',
                       style: TextStyle(
                         color: _checkoutInk,
                         fontSize: 26,

@@ -1,0 +1,35 @@
+{
+  "actionId": "weather.forecast.read",
+  "version": 1,
+  "description": "查询当前门店（city 留空时自动按门店经纬度与店铺地址高德逆地理精确定位到区县）或指定城市的实时天气与未来4天预报（用于备货、客流预判、雨天/高温/降温营销策略）",
+  "risk": "READ",
+  "permission": "shop:manage",
+  "entitlement": "ai.chat.use",
+  "roles": [
+    "OWNER",
+    "MANAGER",
+    "STAFF"
+  ],
+  "preconditions": [
+    "ACTIVE_STORE"
+  ],
+  "executorKey": "merchantReadQueryService",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "city": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "extensions": {
+        "type": "string",
+        "enum": [
+          "all",
+          "base"
+        ]
+      }
+    },
+    "required": []
+  }
+}

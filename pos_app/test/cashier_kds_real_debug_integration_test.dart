@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:admin_panel_flutter/src/features/kds_local/data/cashier_kds_database.dart';
-import 'package:admin_panel_flutter/src/features/kds_local/server/cashier_kds_lan_server.dart';
-import 'package:admin_panel_flutter/src/features/kds_local/sync/cashier_kds_proxy.dart';
+import 'package:pos_app/src/features/kds_local/data/cashier_kds_database.dart';
+import 'package:pos_app/src/features/kds_local/server/cashier_kds_lan_server.dart';
+import 'package:pos_app/src/features/kds_local/sync/cashier_kds_proxy.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 // Explicit opt-in: uses the running debug Spring server and its real MySQL data.

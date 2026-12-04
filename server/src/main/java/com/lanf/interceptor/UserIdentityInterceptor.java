@@ -9,7 +9,6 @@ import io.jsonwebtoken.Claims;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.method.HandlerMethod;
@@ -29,8 +28,11 @@ import java.util.Collection;
 public class UserIdentityInterceptor implements HandlerInterceptor {
 
     public static final String ATTR_USER_OPENID = "authenticatedUserOpenid";
+    public static final String ATTR_TOKEN_USER_OPENID = "verifiedTokenUserOpenid";
+    public static final String ATTR_ORIGINAL_ONLY = "authenticatedOriginalOnly";
+    @Autowired
+    private com.lanf.mapper.UserMapper loginOrigins;
     private static final String SUBJECT_USER = "user";
-    private static final String LEGACY_PHONE_BINDING_PATH = "/order/getOfficialPhoneNumber";
     private static final Logger log = LoggerFactory.getLogger(UserIdentityInterceptor.class);
 
     private static final Set<String> PUBLIC_PATHS = new HashSet<>(Arrays.asList(
@@ -44,6 +46,8 @@ public class UserIdentityInterceptor implements HandlerInterceptor {
             "/order/refund/notify",
             "/order/ai/tools",
             "/order/takeout/config",
+            "/coupon/getAvailable",
+            "/coupon/getAvailablePage",
             "/coupon/getTemplate",
             "/queue/config",
             "/invite/poster",
@@ -62,8 +66,6 @@ public class UserIdentityInterceptor implements HandlerInterceptor {
     private JwtTokenService jwtTokenService;
     @Autowired
     private SecurityAuditService securityAuditService;
-    @Autowired(required = false)
-    private com.lanf.interceptor.legacy.LegacyUserIdentityCompatibilityResolver legacyCompatibilityResolver;
 
     @Override
     public boolean preHandle(HttpServletRequest request, HttpServletResponse response, Object handler) throws Exception {
@@ -74,6 +76,8 @@ public class UserIdentityInterceptor implements HandlerInterceptor {
         if (ADMIN_MANAGED_PATHS.contains(path) || path.startsWith("/order/delete/")) {
             return true;
         }
+        // The multiplexed MCP endpoint also serves public menu tools. Private tools require a bound actor in their services.
+        if ("/mcp/v1/tools/execute".equals(path) && request.getHeader("X-User-Token") == null) return true;
         Set<String> suppliedOpenids = resolveSuppliedOpenids(request);
         if (isPublicPath(path) && suppliedOpenids.isEmpty()) {
             return true;
@@ -84,10 +88,28 @@ public class UserIdentityInterceptor implements HandlerInterceptor {
             String authenticatedOpenid;
             try {
                 Claims claims = jwtTokenService.parseToken(token.trim());
-                if (!SUBJECT_USER.equals(claims.getSubject()) || claims.getId() == null || claims.getId().trim().isEmpty()) {
+                boolean originalOnly = "user_original".equals(claims.getSubject());
+                if (originalOnly) {
+                    if (!originalRoute(request.getMethod(), path) || claims.getId() == null
+                            || !com.lanf.security.MemberGrantValidator.currentOriginalOrigin(loginOrigins, claims)) {
+                        deny(response, 403, "Original identity access denied");
+                        return false;
+                    }
+                    request.setAttribute(ATTR_ORIGINAL_ONLY, Boolean.TRUE);
+                }
+                if ((!originalOnly && !SUBJECT_USER.equals(claims.getSubject())) || claims.getId() == null || claims.getId().trim().isEmpty()) {
                     throw new IllegalArgumentException("invalid user token subject");
                 }
-                authenticatedOpenid = claims.getId().trim();
+                authenticatedOpenid = claims.getId();
+                if (!authenticatedOpenid.equals(authenticatedOpenid.trim())) {
+                    throw new IllegalArgumentException("Invalid physical identity");
+                }
+                if (!originalOnly && !com.lanf.security.MemberGrantValidator.containsGrantClaims(claims)
+                        && !com.lanf.security.MemberGrantValidator.currentRawOrigin(loginOrigins, claims)) {
+                    deny(response, 401, "Customer identity changed; sign in again");
+                    return false;
+                }
+                request.setAttribute(com.lanf.security.MemberAssetAccess.VERIFIED_CLAIMS, claims);
             } catch (RuntimeException e) {
                 deny(response, 401, "用户登录已过期，请重新登录");
                 log.warn("C端鉴权失败: path={}, method={}, reason=invalid_user_token", path, request.getMethod());
@@ -104,11 +126,7 @@ public class UserIdentityInterceptor implements HandlerInterceptor {
                 }
             }
             request.setAttribute(ATTR_USER_OPENID, authenticatedOpenid);
-            return true;
-        }
-
-        // 临时兼容旧版小程序（无 X-User-Token），后续废弃时仅需移除此段调用
-        if (legacyCompatibilityResolver != null && legacyCompatibilityResolver.tryResolveAndBind(request, path, suppliedOpenids)) {
+            request.setAttribute(ATTR_TOKEN_USER_OPENID, authenticatedOpenid);
             return true;
         }
 
@@ -116,6 +134,34 @@ public class UserIdentityInterceptor implements HandlerInterceptor {
         log.warn("C端鉴权失败: path={}, method={}, reason=missing_user_token", path, request.getMethod());
         auditDenied(request, 401, "missing_user_token");
         return false;
+    }
+
+    private static boolean originalRoute(String method, String path) {
+        if ("POST".equals(method) && ("/api/v1/ai/dining-sessions".equals(path)
+                || "/api/v1/ai/meal-plans:solve".equals(path) || path.matches("/api/v1/ai/meal-plans/[^/]+:adjust")
+                || "/api/v1/ai/order-drafts".equals(path) || path.matches("/api/v1/ai/order-drafts/[^/]+:validate")
+                || "/api/v1/ai/orders".equals(path) || path.matches("/mcp/v1/tools/(execute|create_dining_session|solve_meal_plan|adjust_meal_plan|validate_order_draft|submit_order)")))
+            return true;
+        if (("GET".equals(method) || "PATCH".equals(method)) && path.matches("/api/v1/ai/dining-sessions/[^/]+")) return true;
+        switch (method) {
+            case "GET":
+                return "/parking/list".equals(path) || "/order/getOrder".equals(path)
+                        || "/order/get".equals(path) || "/order/table_status".equals(path);
+            case "POST":
+                return "/order/getUserInfo".equals(path) || "/order/history".equals(path) || "/order/getOrder".equals(path)
+                        || "/coupon/getAvailable".equals(path) || "/coupon/getAvailablePage".equals(path)
+                        || "/parking/receive".equals(path) || "/invite/getRecords".equals(path)
+                        || "/order/getOfficialPhoneNumber".equals(path) || "/order/dining/join".equals(path)
+                        || "/order/dining/invitations".equals(path) || "/order/table/checkin".equals(path)
+                        || "/order/addDishes".equals(path)
+                        || "/order/create".equals(path) || "/order/getPrepayId".equals(path);
+            case "PUT":
+                return path.matches("/parking/[0-9]+/default");
+            case "DELETE":
+                return path.matches("/parking/[0-9]+");
+            default:
+                return false;
+        }
     }
 
     private void auditDenied(HttpServletRequest request, int resultCode, String reason) {
@@ -181,7 +227,7 @@ public class UserIdentityInterceptor implements HandlerInterceptor {
         if (value == null || value.trim().isEmpty()) {
             return null;
         }
-        return value.trim();
+        return value;
     }
 
     private static void deny(HttpServletResponse response, int code, String message) throws Exception {

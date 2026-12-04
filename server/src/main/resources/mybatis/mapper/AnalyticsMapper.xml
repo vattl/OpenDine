@@ -5,6 +5,7 @@
     <sql id="orderSuccessFilter">
         o.merchantId = '1'
         AND o.transac_status = 'success'
+        AND (o.is_test = 0 OR o.is_test IS NULL)
         AND (o.order_receiving IN ('rec_order', 'off_order') OR o.order_receiving IS NULL)
     </sql>
 
@@ -275,7 +276,11 @@
             TRIM(od.name) AS dish_name,
             COALESCE(SUM(CAST(od.quantity AS DECIMAL(12, 2))), 0) AS total_quantity,
             COALESCE(SUM(od.total_price), 0) AS total_sales,
-            CAST(NULL AS DECIMAL(10, 2)) AS ref_cost_price,
+            COALESCE(
+                MAX(CASE WHEN fp.factory_amortized_cost_fen IS NOT NULL AND fp.factory_amortized_cost_fen &gt; 0
+                         THEN ROUND(fp.factory_amortized_cost_fen / 100.0, 2) END),
+                MAX(d.cost_price)
+            ) AS ref_cost_price,
             MAX(d.time) AS dish_listed_time,
             MAX(CASE WHEN od.name LIKE '%套餐%' OR IFNULL(od.remark,'') LIKE '%套餐%' THEN 1 ELSE 0 END) AS combo_flag
         FROM t_order_detail od
@@ -283,6 +288,7 @@
         LEFT JOIN t_dish d ON d.id = (
             SELECT MIN(d2.id) FROM t_dish d2 WHERE TRIM(d2.name) = TRIM(od.name)
         )
+        LEFT JOIN t_dish_food_profile fp ON fp.dish_id = d.id AND fp.shop_id = o.shop_id
         WHERE
             o.order_time &gt;= #{startTime}
             AND o.order_time &lt; #{endTime}
@@ -391,13 +397,21 @@
             AND o.openid IS NOT NULL AND o.openid != ''
         ) pb
         INNER JOIN (
-            SELECT openid, MIN(order_time) AS first_order_time
-            FROM t_order
-            WHERE merchantId = '1'
-              AND transac_status = 'success'
-              AND (order_receiving IN ('rec_order', 'off_order') OR order_receiving IS NULL)
-              AND openid IS NOT NULL AND openid != ''
-            GROUP BY openid
+            SELECT o2.openid, MIN(o2.order_time) AS first_order_time
+            FROM t_order o2
+            WHERE o2.merchantId = '1'
+              AND o2.transac_status = 'success'
+              AND (o2.order_receiving IN ('rec_order', 'off_order') OR o2.order_receiving IS NULL)
+              AND o2.openid IN (
+                  SELECT DISTINCT o3.openid
+                  FROM t_order o3
+                  WHERE
+                  <include refid="orderSuccessFilter"/>
+                  <include refid="orderTimeRange"/>
+                  <include refid="shopFilter"/>
+                  AND o3.openid IS NOT NULL AND o3.openid != ''
+              )
+            GROUP BY o2.openid
         ) fp ON fp.openid = pb.openid
     </select>
 

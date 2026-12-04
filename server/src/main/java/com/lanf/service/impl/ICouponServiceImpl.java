@@ -2,7 +2,6 @@ package com.lanf.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lanf.dto.CouponDTO;
 import com.lanf.dto.CouponRuleValidateRequest;
@@ -11,7 +10,6 @@ import com.lanf.dto.R;
 import com.lanf.dto.UserCouponDTO;
 import com.lanf.converter.UserCouponConverter;
 import com.lanf.entity.Coupon;
-import com.lanf.entity.CouponRedeemCode;
 import com.lanf.entity.Dish;
 import com.lanf.entity.Order;
 import com.lanf.entity.OrderDetail;
@@ -32,7 +30,6 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.util.ArrayList;
-import java.util.Calendar;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashSet;
@@ -50,6 +47,9 @@ import java.text.SimpleDateFormat;
 @RequiredArgsConstructor // 构造器注入依赖（替代@Autowired）
 public class ICouponServiceImpl implements ICouponService {
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private com.lanf.service.support.CouponIssuanceService couponIssuanceService;
+
     // 注入Mapper层依赖（构造器注入，由@RequiredArgsConstructor自动生成构造方法）
     private final CouponMapper couponMapper;
     private final CouponRedeemCodeMapper couponRedeemCodeMapper;
@@ -62,46 +62,68 @@ public class ICouponServiceImpl implements ICouponService {
     private final ObjectMapper objectMapper;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.lanf.notify.service.UnifiedNotificationService unifiedNotificationService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.lanf.service.support.CouponClaimConditionEvaluator claimConditionEvaluator;
     public void setUnifiedNotificationService(com.lanf.notify.service.UnifiedNotificationService unifiedNotificationService) {
         this.unifiedNotificationService = unifiedNotificationService;
     }
     /**
-     * 实现：获取可领取优惠券列表
+     * 实现：获取领券中心公开可领取优惠券列表（严格过滤 center_visible=1、未过期与当前门店范围）
      */
     @Override
     public R<List<CouponDTO>> getAvailableCoupons(String openid) {
-        // 1. 查询所有可用优惠券（原逻辑不变）
+        return getAvailableCoupons(openid, null);
+    }
+
+    @Override
+    public R<List<CouponDTO>> getAvailableCoupons(String openid, Integer shopId) {
         List<Coupon> coupons = couponMapper.selectAvailableCoupons();
-
-        // 2. 实体 → DTO 转换（用 LambdaQueryWrapper 重构领取状态判断）
-        List<CouponDTO> dtoList = coupons.stream()
-                .map(coupon -> {
-                    CouponDTO dto = new CouponDTO();
-                    // 基础字段映射（原逻辑不变）
-                    dto.setId(coupon.getId());
-                    dto.setCoupon_name(coupon.getCoupon_name());
-                    dto.setCoupon_type(coupon.getCoupon_type());
-                    dto.setDiscount_value(coupon.getDiscount_value());
-                    dto.setMin_amount(coupon.getMin_amount());
-                    dto.setStart_time(coupon.getStart_time());
-                    dto.setEnd_time(coupon.getEnd_time());
-                    dto.setStock(coupon.getStock());
-                    dto.setDescription(coupon.getDescription());
-                    dto.setApply_dining_type(coupon.getApply_dining_type());
-
-                    // 核心重构：用 LambdaQueryWrapper 判断用户是否已领取
-                    LambdaQueryWrapper<UserCoupon> queryWrapper = new LambdaQueryWrapper<UserCoupon>()
-                            .eq(UserCoupon::getUser_openid, openid) // 匹配用户openid
-                            .eq(UserCoupon::getCoupon_id, coupon.getId()); // 匹配当前优惠券ID
-
-                    // 调用 BaseMapper 的 selectCount 统计记录数
-                    Integer receiveCount = userCouponMapper.selectCount(queryWrapper);
-                    dto.setHas_received(receiveCount > 0); // 标记是否已领取
-
-                    return dto;
-                })
-                .collect(Collectors.toList());
+        if (coupons == null) {
+            coupons = Collections.emptyList();
+        }
+        Date now = new Date();
+        com.lanf.service.support.CouponClaimConditionEvaluator.UserContext userCtx =
+                claimConditionEvaluator != null ? claimConditionEvaluator.buildContext(openid, null) : null;
+        List<Coupon> claimableFiltered = new ArrayList<>();
+        for (Coupon coupon : coupons) {
+            if (isCenterClaimableCoupon(coupon, now, shopId)) {
+                claimableFiltered.add(coupon);
+            }
+        }
+        sortCenterCoupons(claimableFiltered);
+        List<CouponDTO> dtoList = new ArrayList<>();
+        for (Coupon coupon : claimableFiltered) {
+            int receivedCount = 0;
+            if (StringUtils.hasText(openid)) {
+                Integer cnt = userCouponMapper.selectCount(new LambdaQueryWrapper<UserCoupon>()
+                        .apply("BINARY user_openid=BINARY {0}", openid)
+                        .eq(UserCoupon::getCoupon_id, coupon.getId()));
+                receivedCount = cnt != null ? cnt : 0;
+            }
+            com.lanf.service.support.CouponClaimConditionEvaluator.EvaluationResult eval =
+                    claimConditionEvaluator != null ? claimConditionEvaluator.evaluate(coupon, userCtx) : null;
+            dtoList.add(toCouponDto(coupon, receivedCount, eval));
+        }
         return R.success(dtoList);
+    }
+
+    private static boolean isCenterClaimableCoupon(Coupon c, Date now, Integer shopId) {
+        if (c == null || c.getId() == null) {
+            return false;
+        }
+        if (!Integer.valueOf(1).equals(c.getStatus())) {
+            return false;
+        }
+        if (!Integer.valueOf(1).equals(c.getCenter_visible())) {
+            return false;
+        }
+        if (c.getEnd_time() != null && !now.before(c.getEnd_time())) {
+            return false;
+        }
+        if (shopId != null && shopId > 0 && !CouponShopFilter.strictShopScope(c.getApply_shop_ids(), shopId)) {
+            return false;
+        }
+        return true;
     }
 
     /**
@@ -174,10 +196,10 @@ public class ICouponServiceImpl implements ICouponService {
         CouponRuleValidateResult out = new CouponRuleValidateResult();
         out.setCoupon_id(req.getCoupon_id());
         try {
-            UserCouponDTO userCoupon = userCouponMapper.selectValidCouponById(req.getCoupon_id(), req.getOpenid().trim());
+            UserCouponDTO userCoupon = userCouponMapper.selectValidCouponById(req.getCoupon_id(), req.getOpenid());
             if (userCoupon == null && StringUtils.hasText(req.getOrder_no())) {
                 UserCouponDTO bound = userCouponMapper.selectUserCouponJoinById(
-                        req.getCoupon_id(), req.getOpenid().trim());
+                        req.getCoupon_id(), req.getOpenid());
                 if (bound != null
                         && Integer.valueOf(1).equals(bound.getStatus())
                         && StringUtils.hasText(bound.getOrder_no())
@@ -308,7 +330,15 @@ public class ICouponServiceImpl implements ICouponService {
         if ("堂食".equals(t) || "dine_in".equalsIgnoreCase(t) || "dinein".equalsIgnoreCase(t)) {
             return "dine_in";
         }
-        if ("打包".equals(t) || "take_out".equalsIgnoreCase(t) || "takeout".equalsIgnoreCase(t)) {
+        if ("打包".equals(t)
+                || "外带".equals(t)
+                || "外卖".equals(t)
+                || "外卖配送".equals(t)
+                || "take_out".equalsIgnoreCase(t)
+                || "takeout".equalsIgnoreCase(t)
+                || "takeaway".equalsIgnoreCase(t)
+                || "waimai".equalsIgnoreCase(t)
+                || "delivery".equalsIgnoreCase(t)) {
             return "take_out";
         }
         return t.toLowerCase();
@@ -408,103 +438,92 @@ public class ICouponServiceImpl implements ICouponService {
      * 实现：领取优惠券（事务保证原子性）
      */
     @Override
-    @Transactional
-    public R<Void> receiveCoupon(String openid, Long couponId) {
-        // 1. 校验优惠券是否有效（原逻辑不变）
-        Coupon coupon = couponMapper.selectValidCouponById(couponId);
-        if (coupon == null) {
-            return R.fail("优惠券不存在或已失效");
+    public R<Void> receiveForCustomer(String physical, Long templateId) {
+        try {
+            couponIssuanceService.receiveAuthorized(physical, templateId);
+            return R.success(null);
+        } catch (com.lanf.service.support.CouponIssuanceService.Rejected rejected) {
+            return R.fail(rejected.getMessage());
         }
-
-        // 2. 校验库存（-1表示无限库存，原逻辑不变）
-        if (coupon.getStock() != -1 && coupon.getStock() <= 0) {
-            return R.fail("优惠券已抢完");
-        }
-
-        // 允许同一用户同一券模板多条领取记录（兑换码多码、多次领等）；不再按 user+coupon_id 去重。
-
-        // 3. 保存用户优惠券记录（优化字段命名规范：推荐用驼峰命名 setUserOpenid 而非 setUser_openid）
-        Date now = new Date();
-        UserCoupon userCoupon = new UserCoupon();
-        userCoupon.setUser_openid(openid); // 若实体字段是 user_openid，需保持 setUser_openid（按实际实体调整）
-        userCoupon.setCoupon_id(couponId); // 同理：若实体字段是 coupon_id，需用 setCoupon_id
-        userCoupon.setGet_time(now); // 时间字段推荐驼峰命名 getTime → setGetTime
-        userCoupon.setStatus(0); // 0-未使用（与之前状态规范一致）
-        userCoupon.setExpire_time(calcUserCouponExpireTime(now, coupon)); // 优先按 validity_time（小时）计算用户券失效时间
-        userCouponMapper.insert(userCoupon);
-        couponMapper.incrementGrantedCount(couponId);
-        if (unifiedNotificationService != null) {
-            try {
-                unifiedNotificationService.publishCouponGranted(userCoupon, coupon);
-            } catch (Exception ignored) {
-            }
-        }
-
-        // 4. 扣减库存（仅有限库存需要扣减，原逻辑不变）
-        if (coupon.getStock() != -1) {
-            coupon.setStock(coupon.getStock() - 1);
-            couponMapper.updateById(coupon);
-        }
-
-        return R.success(null);
     }
 
-    private Date calcUserCouponExpireTime(Date baseTime, Coupon coupon) {
-        Date now = baseTime != null ? baseTime : new Date();
-        if (coupon != null && coupon.getValidity_time() != null && coupon.getValidity_time() > 0) {
-            Calendar cal = Calendar.getInstance();
-            cal.setTime(now);
-            cal.add(Calendar.HOUR_OF_DAY, coupon.getValidity_time());
-            return cal.getTime();
+    @Override
+    public R<Map<String,Object>> redeemForCustomer(String physical, String code) {
+        try {
+            return R.success(buildRedeemCouponDetail(couponIssuanceService.redeemAuthorized(physical, code)));
+        } catch (com.lanf.service.support.CouponIssuanceService.InvalidRedeemCode
+                 | com.lanf.service.support.CouponIssuanceService.Rejected rejected) {
+            return R.fail(rejected.getMessage());
         }
-        return coupon != null ? coupon.getEnd_time() : null;
+    }
+
+    @Override
+    public String authorizedCouponOwner(String physical) {
+        return couponIssuanceService.authorizedOwner(physical);
+    }
+
+    private Order ownedOrder(String physical, String orderNo, boolean lock) {
+        if (!StringUtils.hasText(orderNo)) return null;
+        return orderMapper.selectOne(com.lanf.service.OrderRecordOrigin.scoped(physical).select("id", "transac_status", "shop_id")
+                .eq("order_no", orderNo).last(lock ? "LIMIT 1 FOR UPDATE" : "LIMIT 1"));
     }
 
     @Override
     @Transactional
+    public R<CouponRuleValidateResult> quoteForCustomer(CouponRuleValidateRequest req) {
+        if (req == null || !StringUtils.hasText(req.getOpenid())) return R.paramError("openid不能为空");
+        if (StringUtils.hasText(req.getOrder_no()) && ownedOrder(req.getOpenid(), req.getOrder_no(), false) == null)
+            return R.notFound("订单不存在");
+        CouponRuleValidateRequest quote = new CouponRuleValidateRequest();
+        org.springframework.beans.BeanUtils.copyProperties(req, quote);
+        quote.setOpenid(authorizedCouponOwner(req.getOpenid()));
+        return validateCouponRule(quote);
+    }
+
+    @Override
+    public R<Void> receiveCoupon(String openid, Long couponId) {
+        try {
+            couponIssuanceService.receiveSelf(openid, couponId);
+            return R.success(null);
+        } catch (com.lanf.service.support.CouponIssuanceService.Rejected rejected) {
+            return R.fail(rejected.getMessage());
+        }
+    }
+
+    @Override
+    public R<Void> grantCouponTrusted(String originalOpenid, Long couponId) {
+        return grantCouponsTrusted(Collections.singletonList(originalOpenid), couponId);
+    }
+
+    @Override
+    public R<Void> grantCouponsTrusted(List<String> originalOpenids, Long couponId) {
+        couponIssuanceService.grantTrusted(originalOpenids, couponId);
+        return R.success(null);
+    }
+
+    @Override
     public R<Map<String, Object>> receiveCouponByRedeemCode(String openid, String redeemCode) {
-        if (!StringUtils.hasText(openid)) {
-            return R.fail("openid不能为空");
+        if (!StringUtils.hasText(openid)) return R.fail("openid不能为空");
+        if (!StringUtils.hasText(redeemCode)) return R.fail("redeem_code不能为空");
+        try {
+            Coupon coupon = couponIssuanceService.redeemSelf(openid, redeemCode);
+            return R.success(buildRedeemCouponDetail(coupon));
+        } catch (com.lanf.service.support.CouponIssuanceService.InvalidRedeemCode
+                 | com.lanf.service.support.CouponIssuanceService.Rejected invalid) {
+            return R.fail(invalid.getMessage());
         }
-        if (!StringUtils.hasText(redeemCode)) {
-            return R.fail("redeem_code不能为空");
-        }
-        String code = redeemCode.trim();
-        CouponRedeemCode redeem = couponRedeemCodeMapper.selectOne(new LambdaQueryWrapper<CouponRedeemCode>()
-                .eq(CouponRedeemCode::getRedeem_code, code)
-                .eq(CouponRedeemCode::getStatus, 0)
-                .last("LIMIT 1"));
-        if (redeem == null || redeem.getCoupon_id() == null) {
-            return R.fail("兑换码无效");
-        }
-        // 先原子核销兑换码，确保一次性使用（防转发并发重复兑换）
-        int consumed = couponRedeemCodeMapper.update(null, new LambdaUpdateWrapper<CouponRedeemCode>()
-                .set(CouponRedeemCode::getStatus, 1)
-                .set(CouponRedeemCode::getUsed_openid, openid.trim())
-                .set(CouponRedeemCode::getUsed_time, new Date())
-                .eq(CouponRedeemCode::getId, redeem.getId())
-                .eq(CouponRedeemCode::getRedeem_code, code)
-                .eq(CouponRedeemCode::getStatus, 0));
-        if (consumed <= 0) {
-            return R.fail("兑换码已失效");
-        }
-        R<Void> receiveResult = receiveCoupon(openid.trim(), redeem.getCoupon_id());
-        if (receiveResult == null || receiveResult.getCode() == null || receiveResult.getCode() != 0) {
-            // 领取失败抛异常触发事务回滚，保证兑换码不会被错误核销
-            throw new RuntimeException(receiveResult != null ? receiveResult.getMsg() : "兑换失败");
-        }
-        Coupon coupon = couponMapper.selectById(redeem.getCoupon_id());
-        Map<String, Object> detail = buildRedeemCouponDetail(coupon);
-        return R.success(detail);
     }
 
     private Map<String, Object> buildRedeemCouponDetail(Coupon coupon) {
         Map<String, Object> m = new HashMap<>();
+        Date actualExpire = resolveIssuedExpiry(new Date(), coupon);
         m.put("couponName", coupon != null && StringUtils.hasText(coupon.getCoupon_name()) ? coupon.getCoupon_name() : "-");
-        m.put("validUntil", formatDate(coupon != null ? coupon.getEnd_time() : null));
+        m.put("validUntil", formatDate(actualExpire));
         m.put("typeLabel", "优惠券");
         m.put("discountText", formatDiscount(coupon));
         m.put("ruleText", coupon != null && StringUtils.hasText(coupon.getDescription()) ? coupon.getDescription() : "暂无规则说明");
+        m.put("applyDiningType", coupon != null && StringUtils.hasText(coupon.getApply_dining_type()) ? coupon.getApply_dining_type() : "all");
+        m.put("apply_shop_ids", coupon != null ? coupon.getApply_shop_ids() : null);
         // 兼容前端可能直接读取原字段
         m.put("coupon_name", m.get("couponName"));
         m.put("valid_until", m.get("validUntil"));
@@ -512,6 +531,19 @@ public class ICouponServiceImpl implements ICouponService {
         m.put("discount_text", m.get("discountText"));
         m.put("rule_text", m.get("ruleText"));
         return m;
+    }
+
+    private static Date resolveIssuedExpiry(Date now, Coupon coupon) {
+        if (coupon == null) {
+            return null;
+        }
+        if (coupon.getValidity_time() != null && coupon.getValidity_time() > 0 && coupon.getValidity_time() <= 87600) {
+            java.util.Calendar cal = java.util.Calendar.getInstance();
+            cal.setTime(now);
+            cal.add(java.util.Calendar.HOUR_OF_DAY, coupon.getValidity_time());
+            return cal.getTime();
+        }
+        return coupon.getEnd_time();
     }
 
     private String formatDate(Date d) {
@@ -526,9 +558,17 @@ public class ICouponServiceImpl implements ICouponService {
         double dv = coupon.getDiscount_value().doubleValue();
         String type = coupon.getCoupon_type().trim().toLowerCase();
         if ("discount".equals(type)) {
-            return dv + "折";
+            double fold = dv > 10d ? dv / 10d : dv;
+            return stripTrailingZero(fold) + "折";
         }
-        return "减" + dv + "元";
+        return "减" + stripTrailingZero(dv) + "元";
+    }
+
+    private static String stripTrailingZero(double v) {
+        java.math.BigDecimal bd = java.math.BigDecimal.valueOf(v)
+                .setScale(2, java.math.RoundingMode.HALF_UP)
+                .stripTrailingZeros();
+        return bd.toPlainString();
     }
 
     /**
@@ -589,15 +629,15 @@ public class ICouponServiceImpl implements ICouponService {
     }
 
     /**
-     * 列表/计数侧「未过期」判断：不过滤未到模板生效时间；剔除用户券过期、模板已结束。
+     * 列表/计数侧「未过期」判断：优先以发券时固化的用户券 expire_time 为准；仅当 expire_time 为空时回退判断模板 end_time。
      * 是否已到可核销时间见 {@link #validateCouponRule}。
      */
     private boolean isUserCouponRecordUsableAt(UserCouponDTO dto, Date now) {
         if (dto == null || dto.getStatus() == null || dto.getStatus() != 0) {
             return false;
         }
-        if (dto.getExpire_time() != null && now.after(dto.getExpire_time())) {
-            return false;
+        if (dto.getExpire_time() != null) {
+            return !now.after(dto.getExpire_time());
         }
         if (dto.getEnd_time() != null && now.after(dto.getEnd_time())) {
             return false;
@@ -631,27 +671,19 @@ public class ICouponServiceImpl implements ICouponService {
     @Override
     @Transactional
     public R<Void> useCoupon(String openid, Long couponId, String orderNo) {
-        // couponId 优先按 t_user_coupon.id（下单/验券链路与 OrderDTO.coupon_id 一致）；否则按券模板 t_coupon.id 取最早未使用的一条（多领时 FIFO）
-        UserCoupon userCoupon = userCouponMapper.selectOne(
-                new LambdaQueryWrapper<UserCoupon>()
-                        .eq(UserCoupon::getUser_openid, openid)
-                        .eq(UserCoupon::getId, couponId)
-                        .eq(UserCoupon::getStatus, 0)
-                        .last("LIMIT 1"));
-        if (userCoupon == null) {
-            userCoupon = userCouponMapper.selectOne(
-                    new LambdaQueryWrapper<UserCoupon>()
-                            .eq(UserCoupon::getUser_openid, openid)
-                            .eq(UserCoupon::getCoupon_id, couponId)
-                            .eq(UserCoupon::getStatus, 0)
-                            .orderByAsc(UserCoupon::getId)
-                            .last("LIMIT 1"));
-        }
-
-        // 校验优惠券是否可用
-        if (userCoupon == null) {
-            return R.fail("优惠券不可用");
-        }
+        Order order = ownedOrder(openid, orderNo, true);
+        if (order == null) return R.notFound("订单不存在");
+        if (!"success".equals(order.getTransac_status())) return R.fail("请先完成订单支付");
+        String owner = authorizedCouponOwner(openid);
+        // The server pricing flow binds the actual coupon row before collecting payment.
+        UserCoupon userCoupon = userCouponMapper.selectOne(new LambdaQueryWrapper<UserCoupon>()
+                .apply("BINARY user_openid=BINARY {0}", owner)
+                .eq(UserCoupon::getOrder_no, orderNo)
+                .and(w -> w.eq(UserCoupon::getId, couponId).or().eq(UserCoupon::getCoupon_id, couponId))
+                .last("LIMIT 1 FOR UPDATE"));
+        if (userCoupon == null) return R.fail("该优惠券未绑定本订单");
+        if (Integer.valueOf(1).equals(userCoupon.getStatus())) return R.success(null);
+        if (!Integer.valueOf(0).equals(userCoupon.getStatus())) return R.fail("优惠券不可用");
 
         // 校验是否过期（过期则标记为失效）
 
@@ -696,20 +728,23 @@ public class ICouponServiceImpl implements ICouponService {
         if (coupon.getEnd_time() != null && now.after(coupon.getEnd_time())) {
             return R.fail("活动已结束");
         }
-        if (coupon.getStock() != null && coupon.getStock() != -1 && coupon.getStock() <= 0) {
-            return R.fail("优惠券已抢完");
-        }
         if (shopId != null && shopId > 0 && !CouponShopFilter.strictShopScope(coupon.getApply_shop_ids(), shopId)) {
             return R.fail("该券不适用当前门店");
         }
-        boolean hasReceived = false;
+        int receivedCount = 0;
         if (StringUtils.hasText(openid)) {
             Integer cnt = userCouponMapper.selectCount(new LambdaQueryWrapper<UserCoupon>()
-                    .eq(UserCoupon::getUser_openid, openid.trim())
+                    .apply("BINARY user_openid=BINARY {0}", openid)
                     .eq(UserCoupon::getCoupon_id, templateId));
-            hasReceived = cnt != null && cnt > 0;
+            receivedCount = cnt != null ? cnt : 0;
         }
-        return R.success(toCouponDto(coupon, hasReceived));
+        com.lanf.service.support.CouponClaimConditionEvaluator.UserContext userCtx =
+                claimConditionEvaluator != null && StringUtils.hasText(openid)
+                        ? claimConditionEvaluator.buildContext(openid, null)
+                        : null;
+        com.lanf.service.support.CouponClaimConditionEvaluator.EvaluationResult eval =
+                claimConditionEvaluator != null ? claimConditionEvaluator.evaluate(coupon, userCtx) : null;
+        return R.success(toCouponDto(coupon, receivedCount, eval));
     }
 
     @Override
@@ -788,39 +823,30 @@ public class ICouponServiceImpl implements ICouponService {
         Date now = new Date();
         List<Coupon> filtered = new ArrayList<>();
         for (Coupon c : coupons) {
-            if (c == null || c.getId() == null) {
-                continue;
-            }
-            if (c.getStock() != null && c.getStock() != -1 && c.getStock() <= 0) {
-                continue;
-            }
-            if (c.getEnd_time() != null && now.after(c.getEnd_time())) {
-                continue;
-            }
-            if (shopId != null && shopId > 0 && !CouponShopFilter.strictShopScope(c.getApply_shop_ids(), shopId)) {
+            if (!isCenterClaimableCoupon(c, now, shopId)) {
                 continue;
             }
             filtered.add(c);
         }
-        filtered.sort((a, b) -> {
-            long ai = a.getId() != null ? a.getId() : 0L;
-            long bi = b.getId() != null ? b.getId() : 0L;
-            return Long.compare(bi, ai);
-        });
+        sortCenterCoupons(filtered);
         long total = filtered.size();
         int from = (p - 1) * ps;
         List<CouponDTO> rows = new ArrayList<>();
+        com.lanf.service.support.CouponClaimConditionEvaluator.UserContext userCtx =
+                claimConditionEvaluator != null ? claimConditionEvaluator.buildContext(openid, null) : null;
         if (from < filtered.size()) {
             int to = Math.min(from + ps, filtered.size());
             for (Coupon coupon : filtered.subList(from, to)) {
-                boolean hasReceived = false;
+                int receivedCount = 0;
                 if (StringUtils.hasText(openid)) {
                     Integer cnt = userCouponMapper.selectCount(new LambdaQueryWrapper<UserCoupon>()
-                            .eq(UserCoupon::getUser_openid, openid.trim())
+                            .apply("BINARY user_openid=BINARY {0}", openid)
                             .eq(UserCoupon::getCoupon_id, coupon.getId()));
-                    hasReceived = cnt != null && cnt > 0;
+                    receivedCount = cnt != null ? cnt : 0;
                 }
-                rows.add(toCouponDto(coupon, hasReceived));
+                com.lanf.service.support.CouponClaimConditionEvaluator.EvaluationResult eval =
+                        claimConditionEvaluator != null ? claimConditionEvaluator.evaluate(coupon, userCtx) : null;
+                rows.add(toCouponDto(coupon, receivedCount, eval));
             }
         }
         return R.success(pageMap(rows, total, p, ps));
@@ -836,28 +862,17 @@ public class ICouponServiceImpl implements ICouponService {
             return R.paramError("order_no不能为空");
         }
         String ono = orderNo.trim();
-        String oid = openid.trim();
-        Order order = orderMapper.selectOne(new QueryWrapper<Order>()
-                .eq("order_no", ono)
-                .eq("openid", oid)
-                .last("LIMIT 1"));
+        Order order = ownedOrder(openid, ono, true);
         if (order == null) {
             return R.notFound("订单不存在");
         }
         if ("success".equals(order.getTransac_status())) {
             return R.fail("已支付订单不可解绑优惠券");
         }
-        List<UserCoupon> bound = userCouponMapper.selectList(new LambdaQueryWrapper<UserCoupon>()
-                .eq(UserCoupon::getOrder_no, ono)
-                .eq(UserCoupon::getUser_openid, oid)
-                .eq(UserCoupon::getStatus, 0));
-        if (bound == null || bound.isEmpty()) {
-            return R.successMsg("无占用中的优惠券");
-        }
-        for (UserCoupon uc : bound) {
-            uc.setOrder_no(null);
-            userCouponMapper.updateById(uc);
-        }
+        String owner = authorizedCouponOwner(openid);
+        userCouponMapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<UserCoupon>()
+                .eq("order_no", ono).apply("BINARY user_openid=BINARY {0}", owner)
+                .eq("status", 0).set("order_no", null));
         return R.success(null);
     }
 
@@ -871,6 +886,24 @@ public class ICouponServiceImpl implements ICouponService {
     }
 
     private static CouponDTO toCouponDto(Coupon coupon, boolean hasReceived) {
+        return toCouponDto(coupon, hasReceived ? 1 : 0);
+    }
+
+    private static CouponDTO toCouponDto(Coupon coupon, int receivedCount) {
+        return toCouponDto(coupon, receivedCount, null);
+    }
+
+    private static CouponDTO toCouponDto(
+            Coupon coupon,
+            int receivedCount,
+            com.lanf.service.support.CouponClaimConditionEvaluator.EvaluationResult eval) {
+        int limit = coupon.getPer_user_limit() != null && coupon.getPer_user_limit() > 0
+                ? coupon.getPer_user_limit()
+                : 1;
+        String condType = com.lanf.service.support.CouponClaimConditionEvaluator
+                .normalizeType(coupon.getClaim_condition_type());
+        int condVal = com.lanf.service.support.CouponClaimConditionEvaluator
+                .normalizeValue(condType, coupon.getClaim_condition_value());
         CouponDTO dto = new CouponDTO();
         dto.setId(coupon.getId());
         dto.setCoupon_name(coupon.getCoupon_name());
@@ -880,9 +913,49 @@ public class ICouponServiceImpl implements ICouponService {
         dto.setStart_time(coupon.getStart_time());
         dto.setEnd_time(coupon.getEnd_time());
         dto.setStock(coupon.getStock());
+        dto.setValidity_time(coupon.getValidity_time());
+        dto.setCenter_visible(coupon.getCenter_visible());
+        dto.setPer_user_limit(limit);
+        dto.setReceived_count(receivedCount);
         dto.setDescription(coupon.getDescription());
         dto.setApply_dining_type(coupon.getApply_dining_type());
-        dto.setHas_received(hasReceived);
+        dto.setHas_received(receivedCount >= limit);
+        dto.setClaim_condition_type(condType);
+        dto.setClaim_condition_value(condVal);
+        dto.setClaim_condition_label(eval != null
+                ? eval.getConditionLabel()
+                : com.lanf.service.support.CouponClaimConditionEvaluator.conditionSummaryLabel(condType, condVal));
+        dto.setEligible(eval != null ? eval.isEligible() : Boolean.TRUE);
+        dto.setIneligible_reason(eval != null ? eval.getIneligibleReason() : null);
+        dto.setGuide_action(eval != null ? eval.getGuideAction() : "none");
+        dto.setCurrent_progress(eval != null ? eval.getCurrentProgress() : 0);
+        dto.setTarget_progress(eval != null ? eval.getTargetProgress() : condVal);
+        dto.setHas_dish_limit(hasNonEmptyJsonArray(coupon.getApply_dish_ids()));
+        dto.setHas_shop_limit(hasNonEmptyJsonArray(coupon.getApply_shop_ids()));
         return dto;
+    }
+
+    private static void sortCenterCoupons(List<Coupon> list) {
+        if (list == null || list.size() <= 1) {
+            return;
+        }
+        list.sort((a, b) -> {
+            boolean aSoldOut = a.getStock() != null && a.getStock() != -1 && a.getStock() <= 0;
+            boolean bSoldOut = b.getStock() != null && b.getStock() != -1 && b.getStock() <= 0;
+            if (aSoldOut != bSoldOut) {
+                return aSoldOut ? 1 : -1;
+            }
+            long ai = a.getId() != null ? a.getId() : 0L;
+            long bi = b.getId() != null ? b.getId() : 0L;
+            return Long.compare(bi, ai);
+        });
+    }
+
+    private static boolean hasNonEmptyJsonArray(String raw) {
+        if (!StringUtils.hasText(raw)) {
+            return false;
+        }
+        String s = raw.trim();
+        return !"[]".equals(s) && !"null".equalsIgnoreCase(s);
     }
 }

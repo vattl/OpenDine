@@ -23,6 +23,7 @@ abstract class CashierBillRepository {
   Future<void> unCheckout({
     required String orderNo,
     required String reason,
+    bool offlineRefundConfirmed = false,
     String? approvalToken,
   });
 
@@ -93,4 +94,12 @@ abstract class CashierBillRepository {
 
   /// UI061: 获取全流程细粒度审计日志追踪时间线（GET /admin/order/audit-timeline/{orderNo}）
   Future<CashierAuditTimeline> loadAuditTimeline(String orderNo);
+
+  /// 标记测试单 / 移出测试 (POST /admin/test-data/mark-single, WI-094)
+  Future<void> toggleTestMark({
+    required int orderId,
+    required bool targetIsTest,
+    bool rollbackMemberAssets = true,
+    String? remark,
+  });
 }

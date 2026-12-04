@@ -2,69 +2,96 @@
   <view class="page">
     <view class="body">
       <view class="head-block">
-        
-        <text class="head-title">堂食就餐人数</text>
-        <text class="head-sub">请选择本次用餐人数，便于门店备餐与安排</text>
+        <text class="head-eyebrow">LAOFEI · DINE-IN</text>
+        <text class="head-title">欢迎光临，请问几位？</text>
+        <text class="head-sub">选择本次堂食人数，便于门店备齐餐具与安排出餐</text>
       </view>
 
+      <!-- 桌台与已选人数摘要卡 -->
       <view class="card table-card">
-        <view class="table-row">
-          <text class="table-label">当前信息</text>
+        <view class="table-left">
+          <view class="table-icon-box" :class="{ 'table-icon-box--muted': !table_number }">
+            <text class="table-icon-text">桌</text>
+          </view>
+          <view class="table-meta">
+            <text class="table-meta-label">当前就餐信息</text>
+            <text class="table-meta-val">{{
+              table_number ? "台号 " + table_number : "现场堂食（未绑台号）"
+            }}</text>
+          </view>
         </view>
-        <view class="table-pill" :class="{ 'table-pill--muted': !table_number }">
-          <text class="table-pill-icon">桌</text>
-          <text class="table-pill-text">{{
-            table_number ? "台号 " + table_number : "现场堂食（未绑台号）"
-          }}</text>
+        <view class="selected-pill" :class="{ 'selected-pill--active': effectiveDiners != null }">
+          <text>{{ effectiveDiners != null ? ("已选 " + effectiveDiners + " 位") : "未选择" }}</text>
         </view>
       </view>
 
+      <!-- 快捷 1～10 网格 + 步进微调 -->
       <view class="card picker-card">
         <view class="section-head">
           <text class="section-title">就餐人数</text>
-          <text class="section-hint">快捷 1～10 或自定义</text>
+          <text class="section-hint">快捷 1～10 位或下方微调</text>
         </view>
+
         <view class="count-grid">
           <view
-            v-for="n in people"
-            :key="n"
+            v-for="(n, idx) in people"
+            :key="idx"
             class="count-cell"
-            :class="{ active: !useCustom && selectedPeople === n }"
+            :class="{ active: effectiveDiners === n }"
             @click="selectCount(n)"
           >
             <text class="count-num">{{ n }}</text>
-            <text class="count-unit">人</text>
+            <text class="count-unit">位</text>
           </view>
         </view>
-        <view class="custom-row">
-          <text class="custom-label">其他人数</text>
-          <input
-            class="custom-input"
-            type="number"
-            :placeholder="dinersPlaceholder"
-            v-model="customInput"
-            @focus="onCustomFocus"
-            @input="onCustomInput"
-          />
-        </view>
-        <view v-if="effectiveDiners != null" class="selected-hint">
-          已选 <text class="selected-strong">{{ effectiveDiners }}</text> 位
-        </view>
-      </view>
 
-      <view class="footer">
-        <button
-          class="primary-btn"
-          :class="{ disabled: !canSubmit }"
-          :disabled="!canSubmit"
-          :hover-class="canSubmit ? 'primary-btn-hover' : 'none'"
-          @click="stArt"
-        >
-          开始点餐
-        </button>
-        <text class="footer-tip">{{ footerTipText }}</text>
+        <view class="custom-box">
+          <view class="custom-left">
+            <text class="custom-title">更多人数 / 微调</text>
+            <text class="custom-sub">支持 {{ dinersPlaceholder }}</text>
+          </view>
+          <view class="stepper">
+            <view
+              class="step-btn"
+              :class="{ 'step-btn--disabled': !effectiveDiners || effectiveDiners <= 1 }"
+              @click="stepDiners(-1)"
+            >
+              <text>−</text>
+            </view>
+            <input
+              class="step-input"
+              type="number"
+              placeholder="输入"
+              v-model="customInput"
+              @focus="onCustomFocus"
+              @input="onCustomInput"
+            />
+            <view
+              class="step-btn"
+              :class="{ 'step-btn--disabled': effectiveDiners >= 99 }"
+              @click="stepDiners(1)"
+            >
+              <text>+</text>
+            </view>
+          </view>
+        </view>
       </view>
     </view>
+
+    <!-- 吸底主行动栏 -->
+    <view class="footer-bar">
+      <button
+        class="primary-btn"
+        :class="{ disabled: !canSubmit }"
+        :disabled="!canSubmit"
+        :hover-class="canSubmit ? 'primary-btn-hover' : 'none'"
+        @click="stArt"
+      >
+        {{ canSubmit ? ("开始点餐（" + effectiveDiners + " 位）") : "请先选择就餐人数" }}
+      </button>
+      <text class="footer-tip">{{ footerTipText }}</text>
+    </view>
+    <global-loading />
   </view>
 </template>
 
@@ -91,7 +118,7 @@ export default {
   },
   computed: {
     dinersPlaceholder() {
-      return `${DINERS_MIN}～${DINERS_MAX} 整数`;
+      return `${DINERS_MIN}～${DINERS_MAX} 位整数`;
     },
     /** 当前生效人数：处于自定义模式时解析输入框，否则取快捷档位 */
     effectiveDiners() {
@@ -109,7 +136,7 @@ export default {
       return this.effectiveDiners != null;
     },
     footerTipText() {
-      return `支持快捷 1～10 人或自定义 ${DINERS_MIN}～${DINERS_MAX} 人；确认后进入点餐页，未下单前可返回修改`;
+      return "确认后进入点餐页，未下单前可随时返回修改人数";
     },
   },
   onLoad(e) {
@@ -123,14 +150,36 @@ export default {
   methods: {
     selectCount(n) {
       this.useCustom = false;
-      this.customInput = "";
       this.selectedPeople = n;
+      this.customInput = String(n);
+    },
+    stepDiners(delta) {
+      const cur = this.effectiveDiners != null ? this.effectiveDiners : 0;
+      const next = Math.max(DINERS_MIN, Math.min(DINERS_MAX, cur + delta));
+      if (next >= 1 && next <= 10) {
+        this.useCustom = false;
+        this.selectedPeople = next;
+      } else {
+        this.useCustom = true;
+        this.selectedPeople = null;
+      }
+      this.customInput = String(next);
     },
     onCustomFocus() {
       this.useCustom = true;
       this.selectedPeople = null;
     },
-    onCustomInput() {
+    onCustomInput(e) {
+      const raw = e && e.detail ? String(e.detail.value || "").trim() : String(this.customInput || "").trim();
+      this.customInput = raw;
+      if (/^\d+$/.test(raw)) {
+        const n = parseInt(raw, 10);
+        if (n >= 1 && n <= 10) {
+          this.useCustom = false;
+          this.selectedPeople = n;
+          return;
+        }
+      }
       this.useCustom = true;
       this.selectedPeople = null;
     },
@@ -214,214 +263,288 @@ export default {
 <style scoped>
 .page {
   min-height: 100vh;
-  background: #fff5f2;
+  background: #f6f6f6;
+  display: flex;
+  flex-direction: column;
   box-sizing: border-box;
 }
 
 .body {
-  padding: 24rpx 28rpx 48rpx;
-  padding-bottom: calc(48rpx + env(safe-area-inset-bottom));
+  flex: 1;
+  padding: 28rpx 28rpx 220rpx;
   box-sizing: border-box;
 }
 
 .head-block {
-  margin-bottom: 28rpx;
+  padding: 8rpx 6rpx 24rpx;
 }
 
-.brand {
+.head-eyebrow {
   display: block;
-  font-size: 26rpx;
-  color: #b32424;
-  font-weight: 600;
-  letter-spacing: 2rpx;
-  margin-bottom: 8rpx;
+  font-size: 21rpx;
+  letter-spacing: 3rpx;
+  color: #8c8c8c;
+  margin-bottom: 10rpx;
 }
 
 .head-title {
   display: block;
-  font-size: 40rpx;
-  font-weight: 600;
-  color: #222;
+  font-size: 44rpx;
+  font-weight: 800;
+  color: #1a1a1a;
+  line-height: 1.28;
 }
 
 .head-sub {
   display: block;
-  margin-top: 12rpx;
-  font-size: 26rpx;
-  color: #888;
-  line-height: 1.5;
+  margin-top: 10rpx;
+  font-size: 25rpx;
+  color: #8c8c8c;
+  line-height: 1.45;
 }
 
 .card {
-  background: #fff;
-  border-radius: 20rpx;
-  padding: 28rpx 24rpx 32rpx;
+  background: #ffffff;
+  border-radius: 32rpx;
+  box-shadow: 0 8rpx 32rpx rgba(0, 0, 0, 0.045);
+  box-sizing: border-box;
+}
+
+/* 桌台摘要卡 */
+.table-card {
+  padding: 30rpx 32rpx;
   margin-bottom: 24rpx;
-  box-shadow: 0 4rpx 16rpx rgba(0, 0, 0, 0.06);
-}
-
-.table-row {
-  margin-bottom: 16rpx;
-}
-
-.table-label {
-  font-size: 28rpx;
-  font-weight: 600;
-  color: #333;
-}
-
-.table-pill {
   display: flex;
   align-items: center;
-  padding: 20rpx 22rpx;
-  border-radius: 16rpx;
-  background: linear-gradient(135deg, #fff5f3 0%, #ffe8e4 100%);
-  border: 1rpx solid rgba(179, 36, 36, 0.12);
+  justify-content: space-between;
+  gap: 16rpx;
 }
 
-.table-pill--muted {
-  background: #fafafa;
-  border-color: #eee;
+.table-left {
+  display: flex;
+  align-items: center;
+  gap: 22rpx;
+  min-width: 0;
+  flex: 1;
 }
 
-.table-pill-icon {
-  width: 48rpx;
-  height: 48rpx;
-  line-height: 48rpx;
-  text-align: center;
-  font-size: 24rpx;
-  color: #fff;
-  background: #e74c3c;
-  border-radius: 12rpx;
-  margin-right: 16rpx;
+.table-icon-box {
+  width: 82rpx;
+  height: 82rpx;
+  border-radius: 24rpx;
+  background: #1a1a1a;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
 }
 
-.table-pill--muted .table-pill-icon {
-  background: #bbb;
+.table-icon-box--muted {
+  background: #595959;
 }
 
-.table-pill-text {
-  flex: 1;
-  font-size: 28rpx;
-  color: #333;
-  line-height: 1.4;
+.table-icon-text {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.table-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
+  min-width: 0;
+}
+
+.table-meta-label {
+  font-size: 22rpx;
+  color: #8c8c8c;
+}
+
+.table-meta-val {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #1a1a1a;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.selected-pill {
+  padding: 10rpx 24rpx;
+  border-radius: 999rpx;
+  background: #f5f5f5;
+  color: #8c8c8c;
+  font-size: 24rpx;
+  font-weight: 600;
+  flex-shrink: 0;
+}
+
+.selected-pill--active {
+  background: #fff2f2;
+  color: #d9383a;
+}
+
+/* 人数选择网格卡 */
+.picker-card {
+  padding: 32rpx 28rpx;
 }
 
 .section-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  margin-bottom: 24rpx;
+  margin-bottom: 26rpx;
 }
 
 .section-title {
   font-size: 30rpx;
-  font-weight: 600;
-  color: #333;
+  font-weight: 700;
+  color: #1a1a1a;
 }
 
 .section-hint {
-  font-size: 24rpx;
-  color: #999;
+  font-size: 23rpx;
+  color: #999999;
 }
 
 .count-grid {
-  display: flex;
-  flex-wrap: wrap;
-  margin: -10rpx;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 18rpx;
 }
 
 .count-cell {
+  height: 112rpx;
+  border-radius: 22rpx;
+  background: #f7f7f7;
+  border: 2rpx solid transparent;
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: flex-start;
-  width: 20%;
-  padding: 10rpx;
+  justify-content: center;
   box-sizing: border-box;
+  transition: all 0.15s ease;
+}
+
+.count-cell:active {
+  transform: scale(0.96);
 }
 
 .count-num {
-  width: 100%;
-  text-align: center;
-  padding: 28rpx 0 8rpx;
-  font-size: 40rpx;
-  font-weight: 600;
-  color: #333;
-  background: #fafafa;
-  border-radius: 16rpx;
-  border: 2rpx solid #eee;
-  box-sizing: border-box;
+  font-size: 36rpx;
+  font-weight: 700;
+  color: #1a1a1a;
+  line-height: 1.1;
 }
 
 .count-unit {
-  margin-top: 6rpx;
-  font-size: 22rpx;
-  color: #999;
+  font-size: 20rpx;
+  color: #8c8c8c;
+  margin-top: 4rpx;
 }
 
-.count-cell.active .count-num {
-  border-color: #e74c3c;
-  background: #fff5f3;
-  color: #e74c3c;
+.count-cell.active {
+  background: #1a1a1a;
+  border-color: #1a1a1a;
+  box-shadow: 0 10rpx 24rpx rgba(26, 26, 26, 0.18);
 }
 
+.count-cell.active .count-num,
 .count-cell.active .count-unit {
-  color: #e74c3c;
+  color: #ffffff;
 }
 
-.custom-row {
-  display: flex;
-  align-items: center;
-  margin-top: 28rpx;
+/* 更多人数 / 步进微调 */
+.custom-box {
+  margin-top: 32rpx;
   padding-top: 28rpx;
   border-top: 1rpx solid #f0f0f0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20rpx;
 }
 
-.custom-label {
-  font-size: 28rpx;
-  color: #666;
-  width: 160rpx;
-  flex-shrink: 0;
+.custom-left {
+  display: flex;
+  flex-direction: column;
+  gap: 6rpx;
 }
 
-.custom-input {
-  flex: 1;
-  height: 72rpx;
-  border: 1rpx solid #eee;
-  border-radius: 12rpx;
-  padding: 0 20rpx;
-  font-size: 28rpx;
-  box-sizing: border-box;
-  background: #fafafa;
-}
-
-.selected-hint {
-  margin-top: 24rpx;
-  text-align: center;
-  font-size: 26rpx;
-  color: #666;
-}
-
-.selected-strong {
-  color: #e74c3c;
+.custom-title {
+  font-size: 27rpx;
   font-weight: 600;
+  color: #1a1a1a;
 }
 
-.footer {
-  margin-top: 12rpx;
+.custom-sub {
+  font-size: 22rpx;
+  color: #999999;
+}
+
+.stepper {
+  display: flex;
+  align-items: center;
+  background: #f6f6f6;
+  border-radius: 999rpx;
+  padding: 6rpx;
+  border: 1rpx solid #e8e8e8;
+}
+
+.step-btn {
+  width: 60rpx;
+  height: 60rpx;
+  border-radius: 50%;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 32rpx;
+  font-weight: 600;
+  color: #1a1a1a;
+  box-shadow: 0 2rpx 8rpx rgba(0, 0, 0, 0.06);
+}
+
+.step-btn--disabled {
+  color: #cccccc;
+  box-shadow: none;
+}
+
+.step-input {
+  width: 104rpx;
+  height: 60rpx;
+  line-height: 60rpx;
+  text-align: center;
+  font-size: 28rpx;
+  font-weight: 700;
+  color: #1a1a1a;
+}
+
+/* 吸底行动栏 */
+.footer-bar {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: #ffffff;
+  border-top: 1rpx solid #f0f0f0;
+  padding: 22rpx 32rpx calc(26rpx + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+  z-index: 20;
 }
 
 .primary-btn {
   width: 100%;
-  background: #e74c3c;
-  color: #fff;
-  font-size: 32rpx;
-  padding: 22rpx 0;
-  border-radius: 44rpx;
+  height: 94rpx;
+  line-height: 94rpx;
+  border-radius: 999rpx;
+  background: #1a1a1a;
+  color: #ffffff;
+  font-size: 30rpx;
+  font-weight: 700;
   border: none;
-  font-weight: 500;
+  box-shadow: 0 12rpx 32rpx rgba(26, 26, 26, 0.16);
 }
 
 .primary-btn::after {
@@ -429,22 +552,20 @@ export default {
 }
 
 .primary-btn-hover {
-  opacity: 0.92;
+  opacity: 0.9;
 }
 
-.primary-btn.disabled,
-.primary-btn[disabled] {
-  background: #e0e0e0 !important;
-  color: #999 !important;
-  opacity: 1;
+.primary-btn.disabled {
+  background: #e6e6e6 !important;
+  color: #a6a6a6 !important;
+  box-shadow: none;
 }
 
 .footer-tip {
   display: block;
-  margin-top: 20rpx;
-  font-size: 22rpx;
-  color: #999;
-  line-height: 1.5;
   text-align: center;
+  font-size: 22rpx;
+  color: #999999;
+  margin-top: 16rpx;
 }
 </style>

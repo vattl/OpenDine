@@ -34,8 +34,11 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import javax.servlet.http.HttpServletRequest;
 import java.util.Set;
+import java.util.Collections;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -54,6 +57,8 @@ import java.util.Objects;
  */
 @Service
 public class CashierCheckoutService {
+
+    private static final Logger log = LoggerFactory.getLogger(CashierCheckoutService.class);
 
     private static final String CASHIER_OPENID = "cashier_system";
     private static final String DINE_IN = "堂食";
@@ -100,12 +105,17 @@ public class CashierCheckoutService {
     private HttpServletRequest httpServletRequest;
     @Autowired(required = false)
     private com.lanf.service.IShopMemberWalletService shopMemberWalletService;
+
+    @Autowired
+    private WalletRefundAuthority walletRefundAuthority;
     @Autowired(required = false)
     private com.lanf.payment.mapper.WechatNativePaymentAttemptMapper nativeAttemptMapper;
     @Autowired(required = false)
     private com.lanf.mapper.DailyCloseSnapshotMapper dailyCloseSnapshotMapper;
     @Autowired(required = false)
     private IDailyStatService dailyStatService;
+    @Autowired(required = false)
+    private com.lanf.payment.channel.wechat.WechatJsapiChannel wechatJsapiChannel;
 
     public static final String PERMISSION_ADMIN_MANAGE = "admin:manage";
 
@@ -123,29 +133,45 @@ public class CashierCheckoutService {
         return false;
     }
 
+    private static final ThreadLocal<Integer> PRE_AUTHORIZED_FORCE_ADMIN_ID = new ThreadLocal<>();
+
+    /**
+     * 供同服务链路（如并桌合单结账）在已完成一次强制结账授权校验后，安全传递预授权管理员 ID，
+     * 禁止从不可信的客户端 JSON 请求体读取 _forcePreAuthorized / _authorizedAdminId。
+     */
+    public R checkoutWithPreAuthorizedForce(Integer shopId, Map<String, Object> body, Integer preAuthorizedAdminId) {
+        if (preAuthorizedAdminId == null) {
+            return checkout(shopId, body);
+        }
+        PRE_AUTHORIZED_FORCE_ADMIN_ID.set(preAuthorizedAdminId);
+        try {
+            return checkout(shopId, body);
+        } finally {
+            PRE_AUTHORIZED_FORCE_ADMIN_ID.remove();
+        }
+    }
+
     /**
      * 校验强制结账所需的 admin:manage 权限。
      * 返回 null 表示校验通过（返回已授权管理员 ID）；返回非空 R 表示权限不足被拦截。
      */
     public R checkForceCheckoutPermission(Integer shopId, Map<String, Object> body, Integer[] authorizedAdminIdOut) {
-        if (body != null && Boolean.TRUE.equals(body.get("_forcePreAuthorized"))) {
+        Integer preAuthorized = PRE_AUTHORIZED_FORCE_ADMIN_ID.get();
+        if (preAuthorized != null) {
             if (authorizedAdminIdOut != null && authorizedAdminIdOut.length > 0) {
-                Object adminIdObj = body.get("_authorizedAdminId");
-                if (adminIdObj instanceof Integer) {
-                    authorizedAdminIdOut[0] = (Integer) adminIdObj;
-                } else if (adminIdObj instanceof Number) {
-                    authorizedAdminIdOut[0] = ((Number) adminIdObj).intValue();
-                }
+                authorizedAdminIdOut[0] = preAuthorized;
             }
             return null;
         }
 
-        Integer operatorId = intVal(body, "operator_id", "operatorId", "admin_id", "adminId");
-        if (operatorId == null && httpServletRequest != null) {
+        Integer operatorId = null;
+        if (httpServletRequest != null) {
             Object attr = httpServletRequest.getAttribute(SysInterceptor.ATTR_ADMIN_ID);
             if (attr instanceof Integer) {
                 operatorId = (Integer) attr;
             }
+        } else {
+            operatorId = intVal(body, "operator_id", "operatorId", "admin_id", "adminId");
         }
 
         // 1. 操作人自身具备超管身份或拥有 admin:manage 权限
@@ -270,9 +296,36 @@ public class CashierCheckoutService {
             return R.error("当前门店未启用支付渠道：" + requestedMethod);
         }
 
+        boolean force = isForceCheckout(body);
+
         // 手工结账属于另一种资金事实。必须先收敛可能已拉起的 JSAPI 支付：
-        // 已成功则阻止手工结账，未支付则关单，未知状态则 fail closed。
-        wechatJsapiPaymentService.prepareForAmountMutation(order);
+        // 已成功则阻止手工结账，未支付则关单，未知状态则 fail closed（force 模式放行并清理）。
+        try {
+            wechatJsapiPaymentService.prepareForAmountMutation(order);
+        } catch (IllegalStateException ex) {
+            if (ex.getMessage() != null && ex.getMessage().contains("已被微信支付")) {
+                R syncResult = wechatJsapiPaymentService.syncPaymentStatus(order);
+                if (syncResult != null && Integer.valueOf(0).equals(syncResult.get("code"))) {
+                    Order reloaded = orderService.getById(order.getId());
+                    if (reloaded == null) { reloaded = order; }
+                    if (reloaded != null && "success".equalsIgnoreCase(reloaded.getTransac_status())) {
+                        log.info("收银结账识别到订单已微信支付成功，自动补全入账并返回成功: orderNo={}", orderNo);
+                        return success(reloaded, true, findPayer(reloaded));
+                    }
+                }
+            }
+            if (force) {
+                log.warn("强制结账放行未收敛的微信支付单: orderNo={}, reason={}", orderNo, ex.getMessage());
+            } else {
+                throw ex;
+            }
+        } catch (Exception ex) {
+            if (force) {
+                log.warn("强制结账放行微信支付收敛异常: orderNo={}, reason={}", orderNo, ex.getMessage());
+            } else {
+                throw new IllegalStateException("微信支付状态核验失败：" + ex.getMessage(), ex);
+            }
+        }
 
         double payable = OrderNetRevenue.netRevenueYuan(order);
         if (!Double.isFinite(payable) || payable < 0d) {
@@ -316,7 +369,6 @@ public class CashierCheckoutService {
             return R.error(changeError);
         }
 
-        boolean force = isForceCheckout(body);
         Integer[] authorizedAdminIdOut = new Integer[1];
         if (force) {
             R permError = checkForceCheckoutPermission(shopId, body, authorizedAdminIdOut);
@@ -413,10 +465,10 @@ public class CashierCheckoutService {
                     UserWalletSplitUtil.fenToYuanBd(giftFen))) {
                 return R.error("余额不足");
             }
-            if (shopMemberWalletService != null) {
-                shopMemberWalletService.deductAndClearBalance(
-                        payer.getId(), shopId, UserWalletSplitUtil.fenToYuanBd(principalFen),
-                        UserWalletSplitUtil.fenToYuanBd(giftFen), orderNo);
+            if (shopMemberWalletService == null || !shopMemberWalletService.deductAndClearBalance(
+                    payer.getId(), shopId, UserWalletSplitUtil.fenToYuanBd(principalFen),
+                    UserWalletSplitUtil.fenToYuanBd(giftFen), orderNo)) {
+                throw new com.lanf.common.ApiException(409, "WALLET_DEDUCT_FAILED", "门店会员钱包余额不足或扣减失败");
             }
             order.setPay_openid(payer.getOpenid());
             order.setBalance_pay_principal(yuan(principalFen));
@@ -451,7 +503,7 @@ public class CashierCheckoutService {
         if (checkoutCashierId != null) {
             order.setCashier_id(checkoutCashierId);
         }
-        if (writeMerchantId) {
+        if (writeMerchantId && !StringUtils.hasText(order.getMerchantId())) {
             order.setMerchantId("1");
         }
         // 不可变资金流水是结算权威：先落流水，再更新订单成功状态；同一事务内任一步失败全部回滚。
@@ -502,6 +554,11 @@ public class CashierCheckoutService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
     public R unCheckout(Integer shopId, String orderNo) {
+        return unCheckout(shopId, orderNo, null, null);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED, rollbackFor = Exception.class)
+    public R unCheckout(Integer shopId, String orderNo, Boolean offlineRefundConfirmed, String reason) {
         if (shopId == null || shopId <= 0) {
             return R.error(4001, "缺少门店上下文");
         }
@@ -514,6 +571,13 @@ public class CashierCheckoutService {
         }
         normalizeLegacyDiningType(order);
         if (!"success".equalsIgnoreCase(order.getTransac_status())) {
+            if(paymentLedgerService==null)throw new IllegalStateException("原支付流水权威未注入");
+            List<PaymentLedger> history=paymentLedgerService.listByOrder(shopId,order.getOrder_no());
+            if(history==null)throw new IllegalStateException("原支付流水查询未返回结果");
+            com.lanf.service.payment.support.FinancialCompletionProof.terminalFacts(order,history);
+            com.lanf.service.payment.support.FinancialCompletionProof.walletRemaining(order,history,0,0,walletRefundAuthority);
+            com.lanf.service.payment.support.FinancialCompletionProof.onlineRemaining(order,history,0,paymentRefundLedger);
+            com.lanf.service.payment.support.FinancialCompletionProof.cashReturned(order,history,drawerSessionService);
             return R.ok().put("alreadyUnChecked", true);
         }
 
@@ -529,12 +593,12 @@ public class CashierCheckoutService {
                 java.time.LocalTime settle = ShopBusinessWindowResolver.resolveSettleTimeOrDefault(shop);
                 LocalDateTime ldt = refDate.toInstant().atZone(ZoneId.of("Asia/Shanghai")).toLocalDateTime();
                 bizDay = ldt.toLocalTime().isBefore(settle) ? ldt.toLocalDate().minusDays(1) : ldt.toLocalDate();
-            }
-
+            }            String orderMerchantKey = StringUtils.hasText(order.getMerchant_key()) ? order.getMerchant_key().trim() : "default";
             boolean isDaySettled = (dailyCloseSnapshotMapper != null && dailyCloseSnapshotMapper.selectCount(
                     new QueryWrapper<com.lanf.entity.DailyCloseSnapshot>()
                             .eq("shop_id", shopId)
                             .eq("business_day", bizDay)
+                            .and(w -> w.eq("merchant_key", orderMerchantKey).or().eq("merchant_key", "ALL"))
                             .eq("state", com.lanf.entity.DailyCloseSnapshot.STATE_CLOSED)) > 0)
                     || (dailyStatService != null && dailyStatService.count(
                     new QueryWrapper<com.lanf.entity.DailyStat>()
@@ -544,63 +608,229 @@ public class CashierCheckoutService {
             if (isDaySettled) {
                 return R.error(40936, "该订单所属营业日已完成日结封账，禁止反结账");
             }
+
+            // 跨营业日护栏：禁止对非当前营业日的历史订单执行反结账，避免新支付台账落入次日日结形成孤立流水
+            LocalDate currentBizDay;
+            LocalDateTime nowShanghai = LocalDateTime.now(ZoneId.of("Asia/Shanghai"));
+            try {
+                currentBizDay = ShopBusinessWindowResolver.operationalBusinessDay(shop, nowShanghai);
+            } catch (Exception ignored) {
+                java.time.LocalTime settle = ShopBusinessWindowResolver.resolveSettleTimeOrDefault(shop);
+                currentBizDay = nowShanghai.toLocalTime().isBefore(settle)
+                        ? nowShanghai.toLocalDate().minusDays(1)
+                        : nowShanghai.toLocalDate();
+            }
+            if (bizDay.isBefore(currentBizDay)) {
+                return R.error(40937, "禁止对历史营业日订单执行反结账（该单归属营业日 "
+                        + bizDay + "，当前营业日 " + currentBizDay + "），请改走退款/冲正流程");
+            }
         }
 
+        if(paymentLedgerService==null||userCouponMapper==null)
+            return R.error("反结账资金或优惠券持久化服务不可用，尚未执行资金动作");
         int principalFen = fen(order.getBalance_pay_principal());
         int giftFen = fen(order.getBalance_pay_gift_wallet());
-        int externalFen = fen(order.getPay_amount_cash())
-                + fen(order.getPay_amount_wechat())
-                + fen(order.getPay_amount_alipay());
-        if (externalFen > 0) {
-            return R.error("订单包含现金或人工扫码实收，须先完成线下退款与账务核对，不能直接反结账");
+        int cashFen = fen(order.getPay_amount_cash());
+        int wechatFen = fen(order.getPay_amount_wechat());
+        int alipayFen = fen(order.getPay_amount_alipay());
+
+        List<PaymentLedger> refundFacts=paymentLedgerService.listByOrder(shopId,order.getOrder_no());
+        if(refundFacts==null) throw new IllegalStateException("原支付流水读取未返回结果");
+        long actualManualRemaining=com.lanf.service.payment.support.FinancialCompletionProof.manualRemaining(order,refundFacts);
+        if(actualManualRemaining>0 && !Boolean.TRUE.equals(offlineRefundConfirmed))
+            throw new com.lanf.common.ApiException(409,"OFFLINE_REFUND_CONFIRMATION_REQUIRED","订单存在真实线下扫码实收，反结账前须确认已线下退还顾客款项");
+        // Mutable order projections cannot erase actual cash or relabel original online money as offline.
+        long actualCashRemaining=com.lanf.service.payment.support.FinancialCompletionProof.cashRemaining(order,refundFacts,drawerSessionService);
+        long actualOnlineRemaining=0;
+        boolean hasOnlineOriginal=false;
+        for(PaymentLedger fact:refundFacts) {
+            if(!PaymentLedger.STATUS_SUCCEEDED.equals(fact.getStatus())) continue;
+            if(PaymentLedger.CHANNEL_WECHAT.equals(fact.getChannel()) && PaymentLedger.ENTRY_TYPE_PAYMENT.equals(fact.getEntry_type())) {
+                if(paymentRefundLedger==null) throw new IllegalStateException("原支付退款权威服务未注入");
+                hasOnlineOriginal=true;
+                try {
+                    if(!PaymentLedger.SOURCE_NATIVE.equals(fact.getSource())
+                            || !PaymentLedger.TRUST_HIGH.equals(fact.getTrust_level()) || fact.getAmount_fen()==null || fact.getAmount_fen()<=0)
+                        throw new IllegalStateException("原微信支付凭据不完整");
+                    int remaining=paymentRefundLedger.verifiedRemainingForUncheckout(shopId,order.getOrder_no(),fact.getProvider_transaction_id());
+                    actualOnlineRemaining=Math.addExact(actualOnlineRemaining,remaining);
+                    if(remaining>0 && !Objects.equals(fact.getProvider_transaction_id(),order.getTransaction_id()))
+                        throw new IllegalStateException("原微信支付剩余款与订单投影或交易身份冲突");
+                } catch (IllegalStateException invalidProof) {
+                    throw new com.lanf.common.ApiException(409,"UNCHECKOUT_FUNDS_REQUIRES_REVIEW","原支付/退款凭证与订单投影不一致，须人工核实: "+invalidProof.getMessage());
+                }
+            }
         }
-        List<PaymentLedger> reversals = paymentLedgerService.recordReversal(
-                order,
-                null,
-                "REV_" + orderNo + "_" + System.currentTimeMillis(),
-                null,
-                "反结账全额冲正"
-        );
+        if(hasOnlineOriginal && actualOnlineRemaining!=wechatFen)
+            throw new com.lanf.common.ApiException(409,"UNCHECKOUT_FUNDS_REQUIRES_REVIEW","原微信支付剩余款与订单投影不一致，须人工核实");
+        if(actualCashRemaining<0) throw new com.lanf.common.ApiException(409,"UNCHECKOUT_FUNDS_REQUIRES_REVIEW","现金原支付与退款流水矛盾，须人工核实");
+        if(actualCashRemaining>0 && !Boolean.TRUE.equals(offlineRefundConfirmed))
+            throw new com.lanf.common.ApiException(409,"OFFLINE_REFUND_CONFIRMATION_REQUIRED","订单存在真实现金实收，反结账前须确认已线下退还顾客款项");
+
+        boolean isWechatOnline = wechatFen > 0 && StringUtils.hasText(order.getTransaction_id())
+                && !order.getTransaction_id().startsWith("BAL_")
+                && !order.getTransaction_id().startsWith("OFFLINE_")
+                && !order.getTransaction_id().startsWith("CASHIER_");
+
+        boolean hasOfflineWechat = (wechatFen > 0 && !isWechatOnline);
+        boolean hasOfflineAlipay = alipayFen > 0;
+        boolean hasOfflineCash = cashFen > 0;
+        boolean hasOfflineFunds = hasOfflineWechat || hasOfflineAlipay || hasOfflineCash;
+
+        if (hasOfflineFunds && !Boolean.TRUE.equals(offlineRefundConfirmed)) {
+            StringBuilder msg = new StringBuilder("订单包含线下实收（");
+            if (hasOfflineCash) msg.append("现金/");
+            if (hasOfflineWechat) msg.append("微信收款码/");
+            if (hasOfflineAlipay) msg.append("支付宝收款码/");
+            if (msg.charAt(msg.length() - 1) == '/') {
+                msg.deleteCharAt(msg.length() - 1);
+            }
+            msg.append("），反结账前须确认已退还顾客款项，请确认后重试");
+            return R.error(msg.toString());
+        }
+
+        // Reuse only the existing default drawer contract; never adopt the service's latest-shop fallback.
+        com.lanf.entity.DrawerSession refundDrawer=null;
+        long ledgerCashRemaining=0;
+        if(refundFacts!=null)for(PaymentLedger fact:refundFacts) {
+            if(!PaymentLedger.CHANNEL_CASH.equals(fact.getChannel())||!PaymentLedger.STATUS_SUCCEEDED.equals(fact.getStatus()))continue;
+            if(fact.getAmount_fen()==null)throw new IllegalStateException("现金流水金额缺失，反结账须核实");
+            if(PaymentLedger.ENTRY_TYPE_PAYMENT.equals(fact.getEntry_type()))ledgerCashRemaining=Math.addExact(ledgerCashRemaining,fact.getAmount_fen());
+            else if(PaymentLedger.ENTRY_TYPE_REFUND.equals(fact.getEntry_type())||PaymentLedger.ENTRY_TYPE_REVERSAL.equals(fact.getEntry_type()))ledgerCashRemaining=Math.addExact(ledgerCashRemaining,fact.getAmount_fen());
+        }
+        if(ledgerCashRemaining<0)throw new IllegalStateException("现金流水累计退款冲突，反结账须核实");
+        if(cashFen>0||ledgerCashRemaining>0) {
+            if(drawerSessionService==null)return R.error("现金退款钱箱服务不可用，尚未执行资金动作");
+            com.lanf.entity.DrawerSession discovered=drawerSessionService.getActiveSession(shopId,null,null);
+            if(discovered==null||discovered.getId()==null||!Objects.equals(shopId,discovered.getShop_id())
+                    ||!StringUtils.hasText(discovered.getTerminal_id())||!StringUtils.hasText(discovered.getDrawer_code()))
+                return R.error("现有默认钱箱会话无法核实，禁止猜测其他钱箱完成退款");
+            List<com.lanf.entity.DrawerSession> sessions=drawerSessionService.list(new QueryWrapper<com.lanf.entity.DrawerSession>()
+                    .eq("shop_id",shopId).eq("terminal_id",discovered.getTerminal_id()).eq("drawer_code",discovered.getDrawer_code())
+                    .in("state",com.lanf.entity.DrawerSession.STATE_OPEN,com.lanf.entity.DrawerSession.STATE_CLOSING).last("FOR UPDATE"));
+            if(sessions==null||sessions.size()!=1||!Objects.equals(discovered.getId(),sessions.get(0).getId()))
+                return R.error("退款钱箱会话并发变化或不唯一，请核实后重试");
+            refundDrawer=sessions.get(0);
+        }
+
+        boolean walletPaymentExists = false;
+        for (PaymentLedger fact : refundFacts) {
+            if (PaymentLedger.ENTRY_TYPE_PAYMENT.equals(fact.getEntry_type())
+                    && (PaymentLedger.CHANNEL_BALANCE_PRINCIPAL.equals(fact.getChannel()) || PaymentLedger.CHANNEL_GIFT.equals(fact.getChannel()))) {
+                walletPaymentExists = true;
+            }
+        }
+        if (principalFen + giftFen > 0 || walletPaymentExists) {
+            if (walletRefundAuthority == null) throw new IllegalStateException("余额原支付来源核实服务不可用");
+            int[] verified = walletRefundAuthority.remaining(order);
+            if (verified[0] != principalFen || verified[1] != giftFen) {
+                throw new com.lanf.common.ApiException(409, "WALLET_REFUND_PROVENANCE_REQUIRES_REVIEW", "订单余额剩余分账与原支付来源凭证不一致，须人工核实");
+            }
+        }
+
+        if (isWechatOnline) {
+            if (wechatJsapiChannel != null) {
+                String refundReason = StringUtils.hasText(reason) ? reason.trim() : "收银反结账自动原路退款";
+                String idempotencyKey = com.lanf.payment.support.PaymentOrderNoUtil.buildOutRefundNo(orderNo,"UNCHECKOUT_"+order.getTransaction_id());
+                R refundResult = wechatJsapiChannel.domesticRefund(order, wechatFen, wechatFen, refundReason, idempotencyKey);
+                if(refundResult==null||!Integer.valueOf(0).equals(refundResult.get("code")))return refundResult!=null?refundResult:R.error("微信退款凭证无法核实，反结账尚未完成");
+                // Existing POS treats any code 0 as final uncheckout. Pending must remain a business error.
+                return R.error(40913,"微信退款尚待确认，反结账尚未完成；请等待自动查单入账后重试")
+                        .put("pending",true).put("out_refund_no",refundResult.get("out_refund_no"));
+            } else {
+                return R.error("微信退款通道未配置，反结账尚未完成");
+            }
+        }
+
         if (principalFen + giftFen > 0) {
-            User payer = findPayer(order);
-            if (payer == null || payer.getId() == null) {
-                throw new IllegalStateException("余额付款用户不存在，无法反结账");
-            }
-            if (!userService.addBalanceAndGift(payer.getId(),
-                    UserWalletSplitUtil.fenToYuanBd(principalFen),
-                    UserWalletSplitUtil.fenToYuanBd(giftFen))) {
-                throw new IllegalStateException("余额退回失败");
+            walletRefundAuthority.refund(order, principalFen, giftFen,
+                    walletRefundAuthority.requestKey(order, "WUN_", 0), resolveBusinessDay(shopId));
+        }
+
+        // Persist current explicit manual confirmation as an original-payment-bound REFUND.
+        // A historical generic REVERSAL never retroactively establishes this fact.
+        if(actualManualRemaining>0) {
+            for(PaymentLedger original:refundFacts) {
+                if(!PaymentLedger.ENTRY_TYPE_PAYMENT.equals(original.getEntry_type())
+                        ||!com.lanf.service.payment.support.FinancialCompletionProof.manualChannel(original.getChannel()))continue;
+                long remaining=original.getAmount_fen();
+                for(PaymentLedger returned:refundFacts)if(Objects.equals(original.getId(),returned.getOriginal_ledger_id()))remaining+=returned.getAmount_fen();
+                if(remaining>0)paymentLedgerService.recordRefund(order,original.getChannel(),Math.toIntExact(remaining),null,
+                        com.lanf.service.payment.support.FinancialCompletionProof.manualRefundKey(original.getId()),resolveBusinessDay(shopId),original.getId(),null);
             }
         }
+
+        String revReason = StringUtils.hasText(reason) ? "反结账全额冲正: " + reason.trim() : "反结账全额冲正";
+        List<PaymentLedger> reversals=paymentLedgerService.recordReversal(order,null,
+                "REV_"+orderNo+"_"+System.currentTimeMillis(),resolveBusinessDay(shopId),revReason);
+        if(reversals==null)throw new IllegalStateException("反结账冲正服务未返回持久化结果");
+        long cashReversed=0;
+        for(PaymentLedger reversal:reversals)if(PaymentLedger.CHANNEL_CASH.equals(reversal.getChannel())) {
+            if(reversal.getId()==null||reversal.getAmount_fen()==null||reversal.getAmount_fen()>=0
+                    ||!Objects.equals(shopId,reversal.getShop_id())||!Objects.equals(orderNo,reversal.getOrder_no())
+                    ||!Objects.equals(order.getId().longValue(),reversal.getOrder_id()))throw new IllegalStateException("现金冲正凭证不一致");
+            cashReversed=Math.addExact(cashReversed,-reversal.getAmount_fen().longValue());
+        }
+        if((cashFen>0||ledgerCashRemaining>0)&&cashReversed!=ledgerCashRemaining)
+            throw new IllegalStateException("现金剩余额度与持久化冲正凭证不一致");
+
 
         order.setTransac_status("unsettled");
         order.setPay_time(null);
         order.setPayment_method(null);
         order.setPay_openid(null);
         order.setTransaction_id(null);
+        order.setRefund_amount(0d);
+        order.setDiscount_amount(0d);
         OrderPayChannelAmounts.clear(order);
         OrderCheckoutChangeHelper.clear(order);
         if (!orderService.updateById(order)) {
             throw new IllegalStateException("订单反结账状态更新失败");
         }
+        if (userCouponMapper != null) {
+            List<UserCoupon> usedCoupons = userCouponMapper.selectList(
+                    new QueryWrapper<UserCoupon>().eq("order_no", order.getOrder_no()));
+            if (usedCoupons != null && !usedCoupons.isEmpty()) {
+                for (UserCoupon uc : usedCoupons) {
+                    // Explicit NULL assignments are required: updateById ignores null entity fields.
+                    if(userCouponMapper.update(null,new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<UserCoupon>()
+                            .eq("id",uc.getId()).eq("order_no",order.getOrder_no())
+                            .set("order_no",null).set("use_time",null).set("status",0))!=1)
+                        throw new IllegalStateException("反结账优惠券释放未持久化");
+                    UserCoupon released=userCouponMapper.selectById(uc.getId());
+                    if(released==null||released.getOrder_no()!=null||released.getUse_time()!=null
+                            ||!Integer.valueOf(0).equals(released.getStatus())||!Objects.equals(uc.getUser_openid(),released.getUser_openid()))
+                        throw new IllegalStateException("反结账优惠券释放状态不一致");
+                    log.info("反结账释放优惠券: order_no={}, user_coupon_id={}", order.getOrder_no(), uc.getId());
+                }
+            }
+        }
         if (drawerSessionService != null && reversals != null) {
             for (PaymentLedger rev : reversals) {
                 if (PaymentLedger.CHANNEL_CASH.equals(rev.getChannel())) {
-                    drawerSessionService.recordCashRefund(
-                            shopId,
-                            null,
-                            null,
-                            order,
-                            rev,
-                            Math.abs(rev.getAmount_fen()),
-                            null,
-                            "反结账现金冲正"
-                    );
+                    if(refundDrawer==null)throw new IllegalStateException("现金冲正缺少已核实钱箱上下文");
+                    int cashRefundFen=Math.toIntExact(-rev.getAmount_fen().longValue());
+                    com.lanf.entity.CashMovement movement=drawerSessionService.recordCashRefund(shopId,
+                            refundDrawer.getTerminal_id(),refundDrawer.getDrawer_code(),order,rev,cashRefundFen,null,"反结账现金冲正");
+                    if(movement==null||movement.getId()==null)throw new IllegalStateException("现金退款流水未持久化");
+                    com.lanf.entity.CashMovement persisted=null;
+                    List<com.lanf.entity.CashMovement> movements=drawerSessionService.listMovements(refundDrawer.getId());
+                    if(movements!=null)for(com.lanf.entity.CashMovement fact:movements)if(movement.getId().equals(fact.getId()))persisted=fact;
+                    if(persisted==null||!Objects.equals(shopId,persisted.getShop_id())||!Objects.equals(refundDrawer.getId(),persisted.getDrawer_session_id())
+                            ||!Objects.equals(order.getId().longValue(),persisted.getOrder_id())||!Objects.equals(orderNo,persisted.getOrder_no())
+                            ||!Objects.equals(rev.getId(),persisted.getPayment_ledger_id())||!Integer.valueOf(-cashRefundFen).equals(persisted.getAmount_fen())
+                            ||!com.lanf.entity.CashMovement.TYPE_CASH_REFUND.equals(persisted.getMovement_type()))
+                        throw new IllegalStateException("现金退款持久化凭证与原订单/钱箱/冲正金额不一致");
+
                 }
             }
         }
         restoreTable(order, shopId);
-        return R.ok().put("restored_balance", yuan(principalFen + giftFen));
+        return R.ok()
+                .put("order_no", orderNo)
+                .put("restored_balance", yuan(principalFen + giftFen))
+                .put("refunded_wechat_online", isWechatOnline ? yuan(wechatFen) : 0d)
+                .put("reversals_count", reversals != null ? reversals.size() : 0);
     }
 
     /**
@@ -626,61 +856,56 @@ public class CashierCheckoutService {
         if (order == null || !"success".equalsIgnoreCase(order.getTransac_status())) {
             return R.error("仅已支付订单可退款");
         }
+        String suppliedRequestId;
+        Integer suppliedAmountFen;
+        try {
+            suppliedAmountFen = walletRefundAmountFen(params);
+            suppliedRequestId = walletRefundRequestId(params);
+        } catch (IllegalArgumentException ex) {
+            return R.error(ex.getMessage());
+        }
+        if (StringUtils.hasText(suppliedRequestId)) {
+            if (walletRefundAuthority == null) throw new IllegalStateException("余额原支付来源核实服务不可用");
+            if (walletRefundAuthority.replay(order, suppliedRequestId, suppliedAmountFen)) {
+                return R.ok().put("alreadyRefunded", true).put("refund_amount", 0d);
+            }
+        }
         int principalRemainingFen = fen(order.getBalance_pay_principal());
         int giftRemainingFen = fen(order.getBalance_pay_gift_wallet());
         int walletRemainingFen = principalRemainingFen + giftRemainingFen;
+        if (walletRefundAuthority == null) throw new IllegalStateException("余额原支付来源核实服务不可用");
+        int[] verified = walletRefundAuthority.remaining(order);
+        if (verified[0] != principalRemainingFen || verified[1] != giftRemainingFen) {
+            throw new com.lanf.common.ApiException(409, "WALLET_REFUND_PROVENANCE_REQUIRES_REVIEW", "订单余额剩余分账与原支付来源凭证不一致，须人工核实");
+        }
         if (walletRemainingFen <= 0) {
             return R.ok().put("alreadyRefunded", true).put("refund_amount", 0d);
         }
-        int requestedFen = walletRemainingFen;
-        Double requested = number(params, "refundAmount", "refund_amount");
-        if (requested != null) {
-            if (!Double.isFinite(requested) || requested <= 0d) {
-                return R.error("退款金额必须大于 0");
-            }
-            requestedFen = (int) Math.round(requested * 100d);
-        }
+        int requestedFen = suppliedAmountFen != null ? suppliedAmountFen : walletRemainingFen;
         if (requestedFen > walletRemainingFen) {
             return R.error("退款金额超过剩余余额支付部分");
         }
         int[] restore = UserWalletSplitUtil.splitRefundFen(
                 requestedFen, principalRemainingFen, giftRemainingFen);
-        User payer = findPayer(order);
-        if (payer == null || payer.getId() == null) {
-            throw new IllegalStateException("余额付款用户不存在，无法退款");
-        }
         int previousRefundedFen = fen(order.getRefund_amount());
-        String requestId = text(params, "request_id", "requestId", "client_request_id", "clientRequestId");
+        String requestId = suppliedRequestId;
         if (!StringUtils.hasText(requestId)) {
-            requestId = "WALLET_REF_" + order.getOrder_no() + "_" + (previousRefundedFen + requestedFen);
+            requestId = walletRefundAuthority.requestKey(order, "WREF_", previousRefundedFen + requestedFen);
         }
         String businessDay = resolveBusinessDay(order.getShop_id());
-        if (restore[0] > 0) {
-            paymentLedgerService.recordRefund(order, PaymentLedger.CHANNEL_BALANCE_PRINCIPAL,
-                    restore[0], null, requestId, businessDay,
-                    findOriginalPaymentId(order, PaymentLedger.CHANNEL_BALANCE_PRINCIPAL), null);
-        }
-        if (restore[1] > 0) {
-            paymentLedgerService.recordRefund(order, PaymentLedger.CHANNEL_GIFT,
-                    restore[1], null, requestId, businessDay,
-                    findOriginalPaymentId(order, PaymentLedger.CHANNEL_GIFT), null);
-        }
-        if (!userService.addBalanceAndGift(payer.getId(),
-                UserWalletSplitUtil.fenToYuanBd(restore[0]),
-                UserWalletSplitUtil.fenToYuanBd(restore[1]))) {
-            throw new IllegalStateException("余额退款入账失败");
+        if (!walletRefundAuthority.refund(order, restore[0], restore[1], requestId, businessDay)) {
+            return R.ok().put("alreadyRefunded", true).put("refund_amount", 0d);
         }
         order.setRefund_amount(yuan(previousRefundedFen + requestedFen));
         OrderPayChannelAmounts.applyBalanceRefundFromSplitFen(order, restore);
         if (!orderService.updateById(order)) {
             throw new IllegalStateException("余额退款订单更新失败");
         }
-        User remaining = userService.getById(payer.getId());
         return R.ok().put("order_no", orderNo)
                 .put("refund_amount", yuan(requestedFen))
                 .put("refund_balance_principal", yuan(restore[0]))
                 .put("refund_balance_gift", yuan(restore[1]))
-                .put("remaining_balance", remaining != null ? nz(remaining.getBalance()) : null);
+                .put("remaining_balance", walletRefundAuthority.balance(order));
     }
 
     /**
@@ -738,6 +963,27 @@ public class CashierCheckoutService {
 
     @Transactional(rollbackFor = Exception.class)
     public R refundCashComponent(Integer shopId, Map<String, Object> body) {
+        return refundCashComponentInternal(shopId, body,
+                intVal(body, "operator_id", "operatorId", "admin_id", "adminId"), null);
+    }
+
+    /** Trusted controller principals are distinct from client request data. */
+    @Transactional(rollbackFor = Exception.class)
+    public R refundCashComponent(Integer shopId, Map<String, Object> body,
+                                 Integer operatorId, Integer approverId) {
+        validateCashRefundActors(operatorId, approverId);
+        return refundCashComponentInternal(shopId, body, operatorId, approverId);
+    }
+
+    private static void validateCashRefundActors(Integer operatorId, Integer approverId) {
+        if (operatorId == null || operatorId <= 0
+                || (approverId != null && (approverId <= 0 || approverId.equals(operatorId)))) {
+            throw new com.lanf.common.ApiException(403, "CASH_REFUND_ACTOR_INVALID", "现金退款经办或审批主体无效");
+        }
+    }
+
+    private R refundCashComponentInternal(Integer shopId, Map<String, Object> body,
+                                         Integer operatorId, Integer approverId) {
         if (shopId == null || shopId <= 0) {
             return R.error(4001, "缺少门店上下文");
         }
@@ -749,38 +995,52 @@ public class CashierCheckoutService {
         if (order == null) {
             return R.error("订单不存在或不属于当前门店");
         }
-        if (!"success".equalsIgnoreCase(order.getTransac_status())) {
-            return R.error("仅已支付订单可人工退款");
+        if(paymentLedgerService==null||drawerSessionService==null)
+            throw new com.lanf.common.ApiException(409,"CASH_REFUND_CAPABILITY_UNAVAILABLE","现金退款账本或钱箱服务不可用，尚未执行退款");
+        final Integer requested;
+        try { requested=walletRefundAmountFen(body); }
+        catch(IllegalArgumentException invalid) { return R.error(invalid.getMessage()); }
+        String requestId=text(body,"request_id","requestId","client_request_id","clientRequestId");
+        List<PaymentLedger> facts=paymentLedgerService.listByOrder(shopId,order.getOrder_no());
+        if(facts==null)throw new IllegalStateException("现金原支付流水读取未返回结果");
+        com.lanf.service.payment.support.FinancialCompletionProof.validateFacts(order,facts);
+        PaymentLedger prior=null;
+        if(StringUtils.hasText(requestId))for(PaymentLedger fact:facts)if(requestId.trim().equals(fact.getRequest_id())
+                && PaymentLedger.CHANNEL_CASH.equals(fact.getChannel())&&PaymentLedger.ENTRY_TYPE_REFUND.equals(fact.getEntry_type())) {
+            if(prior!=null)throw new com.lanf.common.ApiException(409,"CASH_REFUND_REQUEST_CONFLICT","现金退款请求对应多个凭证，须核实");prior=fact;
         }
-        int totalFen = fen(nz(order.getSett_amount()) + nz(order.getService_fee()) - nz(order.getDiscount_amount()));
-        int alreadyRefundedFen = fen(order.getRefund_amount());
-        int remainingFen = Math.max(0, totalFen - alreadyRefundedFen);
-        int cashRemainingFen = fen(order.getPay_amount_cash());
-        if (remainingFen <= 0) return R.error("无可退金额");
-        if (cashRemainingFen <= 0) return R.error("订单无现金渠道可退（现金列已清零），请核对实收");
-
-        int refundFen = Math.min(remainingFen, cashRemainingFen);
-        Double requested = number(body, "refundAmount", "refund_amount");
-        if (requested != null) {
-            if (!Double.isFinite(requested)) return R.error("退款金额格式错误");
-            refundFen = fen(requested);
-        }
-        if (refundFen <= 0 || refundFen > remainingFen) {
-            return R.error("退款金额不合法（需大于0且不超过剩余可退金额）");
-        }
-        if (refundFen > cashRemainingFen) {
-            return R.error("退款金额超过订单现金渠道剩余，请核对实收");
-        }
-
-        String requestId = text(body, "request_id", "requestId", "client_request_id", "clientRequestId");
-        if (!StringUtils.hasText(requestId)) {
-            requestId = "CASH_REF_" + orderNo + "_" + (alreadyRefundedFen + refundFen);
-        }
-        Integer operatorId = intVal(body, "operator_id", "operatorId", "admin_id", "adminId");
-        paymentLedgerService.recordRefund(
-                order, PaymentLedger.CHANNEL_CASH, refundFen, operatorId,
-                requestId, resolveBusinessDay(shopId),
-                findOriginalPaymentId(order, PaymentLedger.CHANNEL_CASH), null);
+        if(prior!=null&&requested!=null&&prior.getAmount_fen()!=-requested)
+            throw new com.lanf.common.ApiException(409,"CASH_REFUND_REQUEST_CONFLICT","相同现金退款请求不能改变金额");
+        long actualRemaining=com.lanf.service.payment.support.FinancialCompletionProof.cashRemaining(order,facts,drawerSessionService);
+        int cashRemainingFen=fen(order.getPay_amount_cash());
+        if(actualRemaining!=cashRemainingFen)
+            throw new com.lanf.common.ApiException(409,"UNCHECKOUT_FUNDS_REQUIRES_REVIEW","现金原支付、实际退款和订单剩余金额不一致，须人工核实");
+        if(prior!=null)return R.ok().put("idempotent",true).put("order_no",orderNo)
+                .put("refund_amount",yuan(-prior.getAmount_fen())).put("refund_total",order.getRefund_amount())
+                .put("cash_remaining",order.getPay_amount_cash()).put("message","原现金退款已入账");
+        if(!"success".equalsIgnoreCase(order.getTransac_status()))return R.error("仅已支付订单可人工退款");
+        int totalFen=fen(nz(order.getSett_amount())+nz(order.getService_fee())-nz(order.getDiscount_amount()));
+        int alreadyRefundedFen=fen(order.getRefund_amount());
+        int remainingFen=Math.max(0,totalFen-alreadyRefundedFen);
+        int refundFen=requested!=null?requested:Math.min(remainingFen,cashRemainingFen);
+        if(refundFen<=0||refundFen>remainingFen||refundFen>cashRemainingFen)return R.error("退款金额不合法或超过现金渠道剩余金额");
+        if(!StringUtils.hasText(requestId))requestId="CASH_REF_"+orderNo+"_"+(alreadyRefundedFen+refundFen);
+        Long originalId=com.lanf.service.payment.support.FinancialCompletionProof.cashOriginal(order,facts,actualRemaining);
+        com.lanf.entity.DrawerSession refundDrawer=lockDefaultCashRefundDrawer(shopId);
+        PaymentLedger receipt=paymentLedgerService.recordRefund(order,PaymentLedger.CHANNEL_CASH,refundFen,operatorId,
+                requestId,resolveBusinessDay(shopId),originalId,null);
+        if(receipt==null||receipt.getId()==null||!Objects.equals(originalId,receipt.getOriginal_ledger_id())
+                ||!Integer.valueOf(-refundFen).equals(receipt.getAmount_fen()))throw new IllegalStateException("现金退款账本未返回原支付绑定凭证");
+        com.lanf.entity.CashMovement movement=approverId == null
+                ? drawerSessionService.recordCashRefund(shopId,refundDrawer.getTerminal_id(),refundDrawer.getDrawer_code(),
+                    order,receipt,refundFen,operatorId,"人工现金退款")
+                : drawerSessionService.recordCashRefund(shopId,refundDrawer.getTerminal_id(),refundDrawer.getDrawer_code(),
+                    order,receipt,refundFen,operatorId,approverId,"人工现金退款");
+        if(movement==null||movement.getId()==null||!Objects.equals(refundDrawer.getId(),movement.getDrawer_session_id())
+                ||!Objects.equals(receipt.getId(),movement.getPayment_ledger_id())||!Objects.equals(shopId,movement.getShop_id())
+                ||!Objects.equals(order.getId().longValue(),movement.getOrder_id())||!Objects.equals(orderNo,movement.getOrder_no())
+                ||!Integer.valueOf(-refundFen).equals(movement.getAmount_fen())
+                ||!com.lanf.entity.CashMovement.TYPE_CASH_REFUND.equals(movement.getMovement_type()))throw new IllegalStateException("现金退款未返回匹配真实钱箱流水");
 
         order.setRefund_amount(yuan(alreadyRefundedFen + refundFen));
         order.setPay_amount_cash(yuan(cashRemainingFen - refundFen));
@@ -800,6 +1060,19 @@ public class CashierCheckoutService {
                 .put("refund_total", order.getRefund_amount())
                 .put("cash_remaining", order.getPay_amount_cash())
                 .put("message", "人工退款已入账");
+    }
+
+    private com.lanf.entity.DrawerSession lockDefaultCashRefundDrawer(Integer shopId) {
+        com.lanf.entity.DrawerSession discovered=drawerSessionService.getActiveSession(shopId,null,null);
+        if(discovered==null||discovered.getId()==null||!Objects.equals(shopId,discovered.getShop_id())
+                ||!"POS-01".equals(discovered.getTerminal_id())||!"DEFAULT".equals(discovered.getDrawer_code()))
+            throw new com.lanf.common.ApiException(409,"CASH_REFUND_DRAWER_UNAVAILABLE","默认钱箱会话无法核实，禁止猜测其他钱箱退款");
+        List<com.lanf.entity.DrawerSession> sessions=drawerSessionService.list(new QueryWrapper<com.lanf.entity.DrawerSession>()
+                .eq("shop_id",shopId).eq("terminal_id",discovered.getTerminal_id()).eq("drawer_code",discovered.getDrawer_code())
+                .in("state",com.lanf.entity.DrawerSession.STATE_OPEN,com.lanf.entity.DrawerSession.STATE_CLOSING).last("FOR UPDATE"));
+        if(sessions==null||sessions.size()!=1||!Objects.equals(discovered.getId(),sessions.get(0).getId()))
+            throw new com.lanf.common.ApiException(409,"CASH_REFUND_DRAWER_UNAVAILABLE","默认退款钱箱并发变化或不唯一，须核实");
+        return sessions.get(0);
     }
 
     private Order lockOrder(String orderNo, Integer shopId) {
@@ -939,13 +1212,18 @@ public class CashierCheckoutService {
         if (!Objects.equals(order.getDineInOrTakeOut(), DINE_IN)) {
             return;
         }
+        if (!StringUtils.hasText(order.getTable_number())) {
+            return;
+        }
         Table table = tableService.getOne(new QueryWrapper<Table>()
-                .eq("number", order.getTable_number()).eq("shop_id", shopId).last("LIMIT 1 FOR UPDATE"));
+                .eq("number", order.getTable_number().trim()).eq("shop_id", shopId).last("LIMIT 1 FOR UPDATE"));
         if (table == null) {
-            throw new IllegalStateException("堂食订单桌台不存在");
+            log.warn("堂食订单桌台不存在，跳过桌台状态更新: orderNo={}, tableNumber={}, shopId={}",
+                    order.getOrder_no(), order.getTable_number(), shopId);
+            return;
         }
         List<Order> remaining = orderService.list(new QueryWrapper<Order>()
-                .eq("shop_id", shopId).eq("table_number", order.getTable_number())
+                .eq("shop_id", shopId).eq("table_number", order.getTable_number().trim())
                 .eq("transac_status", "unsettled").orderByAsc("id"));
         if (remaining.isEmpty()) {
             table.setStatus(2);
@@ -967,13 +1245,18 @@ public class CashierCheckoutService {
         if (!Objects.equals(order.getDineInOrTakeOut(), DINE_IN)) {
             return;
         }
+        if (!StringUtils.hasText(order.getTable_number())) {
+            return;
+        }
         Table table = tableService.getOne(new QueryWrapper<Table>()
-                .eq("number", order.getTable_number()).eq("shop_id", shopId).last("LIMIT 1 FOR UPDATE"));
+                .eq("number", order.getTable_number().trim()).eq("shop_id", shopId).last("LIMIT 1 FOR UPDATE"));
         if (table == null) {
-            throw new IllegalStateException("堂食订单桌台不存在");
+            log.warn("堂食订单桌台不存在，跳过桌台状态恢复: orderNo={}, tableNumber={}, shopId={}",
+                    order.getOrder_no(), order.getTable_number(), shopId);
+            return;
         }
         List<Order> unsettled = orderService.list(new QueryWrapper<Order>()
-                .eq("shop_id", shopId).eq("table_number", order.getTable_number())
+                .eq("shop_id", shopId).eq("table_number", order.getTable_number().trim())
                 .eq("transac_status", "unsettled").orderByAsc("id"));
         table.setStatus(1);
         table.setOut_time(null);
@@ -1126,7 +1409,11 @@ public class CashierCheckoutService {
 
         String requestId = text(body, "request_id", "requestId");
         if (!StringUtils.hasText(requestId)) {
-            requestId = "REQ_" + order.getOrder_no() + "_" + (order.getPay_time() != null ? order.getPay_time().getTime() : System.currentTimeMillis());
+            if (httpServletRequest != null && StringUtils.hasText(httpServletRequest.getHeader("X-Client-Request-Id"))) {
+                requestId = httpServletRequest.getHeader("X-Client-Request-Id").trim();
+            } else {
+                requestId = balanceFen + giftFen > 0 ? "WSET_" + java.util.UUID.randomUUID() : "REQ_" + order.getOrder_no();
+            }
         }
         Integer operatorId = intVal(body, "operator_id", "operatorId", "admin_id", "adminId");
         String terminalId = text(body, "terminal_id", "terminalId");
@@ -1168,6 +1455,11 @@ public class CashierCheckoutService {
                 channelAmountsFen,
                 order.getTransaction_id()
         );
+
+        if (balanceFen + giftFen > 0) {
+            if (walletRefundAuthority == null) throw new IllegalStateException("余额原支付来源核实服务不可用");
+            walletRefundAuthority.sealPayments(order, ledgers);
+        }
 
         if (drawerSessionService != null && channelAmountsFen.containsKey(PaymentLedger.CHANNEL_CASH)) {
             int cashAmtFen = channelAmountsFen.get(PaymentLedger.CHANNEL_CASH);
@@ -1217,5 +1509,56 @@ public class CashierCheckoutService {
         } catch (NumberFormatException ex) {
             return null;
         }
+    }
+    private static Integer walletRefundAmountFen(Map<String, Object> body) {
+        if (body == null || (!body.containsKey("refundAmount") && !body.containsKey("refund_amount"))) {
+            return null;
+        }
+        Integer amount = null;
+        for (String key : new String[]{"refundAmount", "refund_amount"}) {
+            if (!body.containsKey(key)) continue;
+            Object value = body.get(key);
+            if (!(value instanceof Number) && !(value instanceof String)) {
+                throw new IllegalArgumentException("退款金额必须为正数或有效数值文本且精确到分，不能传入空值");
+            }
+            String decimalText = value.toString().trim();
+            if (decimalText.isEmpty()) {
+                throw new IllegalArgumentException("退款金额不能是空文本");
+            }
+            final int parsed;
+            try {
+                BigDecimal yuanAmount = new BigDecimal(decimalText);
+                if (yuanAmount.signum() <= 0 || yuanAmount.compareTo(BigDecimal.valueOf(Integer.MAX_VALUE, 2)) > 0) {
+                    throw new ArithmeticException("amount outside supported range");
+                }
+                parsed = yuanAmount.setScale(2, java.math.RoundingMode.UNNECESSARY)
+                        .movePointRight(2).intValueExact();
+            } catch (NumberFormatException | ArithmeticException ex) {
+                throw new IllegalArgumentException("退款金额必须为正数、精确到分且在有效金额范围内");
+            }
+            if (amount != null && amount != parsed) {
+                throw new IllegalArgumentException("refundAmount 与 refund_amount 退款金额不一致");
+            }
+            amount = parsed;
+        }
+        return amount;
+    }
+    private static String walletRefundRequestId(Map<String, Object> body) {
+        if (body == null) return null;
+        String requestId = null;
+        for (String alias : new String[]{"request_id", "requestId", "client_request_id", "clientRequestId", "idempotency_key", "idempotencyKey"}) {
+            Object raw = body.get(alias);
+            if (raw == null) continue;
+            String value = raw.toString().trim();
+            if (value.isEmpty()) continue;
+            if (value.length() > 64) {
+                throw new IllegalArgumentException("退款请求标识超过有效长度");
+            }
+            if (requestId != null && !requestId.equals(value)) {
+                throw new IllegalArgumentException("退款请求标识别名不一致");
+            }
+            requestId = value;
+        }
+        return requestId;
     }
 }

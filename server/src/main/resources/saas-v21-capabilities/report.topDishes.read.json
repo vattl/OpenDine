@@ -1,0 +1,54 @@
+{
+  "actionId": "report.topDishes.read",
+  "version": 1,
+  "description": "查询当前门店指定日期区间的菜品销量与销售额排行（支持热销榜 TOP N 或低销量排行）",
+  "risk": "READ",
+  "permission": "report:view",
+  "entitlement": "ai.chat.use",
+  "roles": [
+    "OWNER",
+    "MANAGER"
+  ],
+  "preconditions": [
+    "POS_MAPPED_STORE"
+  ],
+  "executorKey": "merchantReadQueryService",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "fromDate": {
+        "type": "string",
+        "format": "date",
+        "minLength": 10,
+        "maxLength": 10
+      },
+      "toDate": {
+        "type": "string",
+        "format": "date",
+        "minLength": 10,
+        "maxLength": 10
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 20
+      },
+      "sortBy": {
+        "type": "string",
+        "enum": [
+          "sales",
+          "quantity"
+        ]
+      },
+      "order": {
+        "type": "string",
+        "enum": [
+          "desc",
+          "asc"
+        ]
+      }
+    },
+    "required": []
+  }
+}

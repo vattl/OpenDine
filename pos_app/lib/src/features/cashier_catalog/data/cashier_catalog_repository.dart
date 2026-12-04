@@ -54,6 +54,9 @@ abstract interface class CashierCatalogSortingRepository {
   /// 1-based 目标显示位置（0 等价移到首位，越界由后端收敛到首/末位）。
   Future<void> reorderCategory({required int id, required int targetIndex});
 
+  /// 批量更新分类全量顺序（WI-083）：[categoryIds] 为期望的全部有序分类 ID 列表。
+  Future<void> reorderCategories(List<int> categoryIds);
+
   /// 拖拽更新菜品排序（v1.2.283 契约）：[targetIndex] 为当前门店、该菜品
   /// 生效分类内的 1-based 目标显示位置；仅重排生效分类内的 `t_dish_shop.sorting_override`。
   Future<void> reorderDish({required int id, required int targetIndex});

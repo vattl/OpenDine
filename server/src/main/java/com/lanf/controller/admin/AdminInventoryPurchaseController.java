@@ -1,6 +1,11 @@
 package com.lanf.controller.admin;
 
+import com.lanf.inventory.service.PurchaseIds;
 import com.lanf.common.ApiException;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.ObjectReader;
 import com.lanf.entity.R;
 import com.lanf.inventory.service.InventoryService;
 import com.lanf.inventory.web.InventoryWebSupport;
@@ -44,43 +49,55 @@ public class AdminInventoryPurchaseController {
         return r;
     }
 
+    private static final ObjectReader PURCHASE_JSON = new ObjectMapper()
+            .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .readerFor(new TypeReference<Map<String,Object>>() {});
+
+    private Map<String,Object> readCommand(byte[] raw) {
+        try {
+            Map<String,Object> body = PURCHASE_JSON.readValue(raw);
+            if (body != null) return body;
+        } catch (java.io.IOException invalid) {
+            throw new ApiException(400, InventoryService.CODE_VALIDATION, "Invalid purchase JSON");
+        }
+        throw new ApiException(400, InventoryService.CODE_VALIDATION, "Purchase body is required");
+    }
+
     @PostMapping
-    public R create(@RequestBody Map<String, Object> body) {
+    public R createHttp(@RequestBody byte[] raw) {
+        return create(readCommand(raw));
+    }
+
+    public R create(Map<String, Object> body) {
         int shopId = support.requireShopId(currentRequest);
         Integer adminId = support.currentAdminId(currentRequest);
         Map<String, Object> item = inventoryService.createPurchase(shopId, body, adminId);
-        audit("purchase_create", "purchase:" + item.get("id"), snapshot(null, (String) item.get("status")));
+        if (!Boolean.TRUE.equals(item.get("replayed"))) {
+            audit("purchase_create", "purchase:" + item.get("id"), snapshot(null, (String) item.get("status")));
+        }
         R r = new R();
         r.putAll(item);
         return r;
     }
 
     @PutMapping
-    public R update(@RequestBody Map<String, Object> body) {
+    public R updateHttp(@RequestBody byte[] raw) {
+        return update(readCommand(raw));
+    }
+
+    public R update(Map<String, Object> body) {
         int shopId = support.requireShopId(currentRequest);
         Integer adminId = support.currentAdminId(currentRequest);
-        Long id = requireId(body);
+        long id = PurchaseIds.require(body, Long.MAX_VALUE, "id");
         Map<String, Object> item = inventoryService.updatePurchase(shopId, id, body, adminId);
-        audit("purchase_action", "purchase:" + id,
-                snapshot(String.valueOf(body.get("action")), (String) item.get("status")));
+        if (!Boolean.TRUE.equals(item.get("replayed"))) {
+            audit("purchase_action", "purchase:" + id,
+                    snapshot(String.valueOf(body.get("action")), (String) item.get("status")));
+        }
         R r = new R();
         r.putAll(item);
         return r;
-    }
-
-    private Long requireId(Map<String, Object> body) {
-        Object o = body == null ? null : body.get("id");
-        if (o instanceof Number) {
-            return ((Number) o).longValue();
-        }
-        if (o instanceof String && !((String) o).trim().isEmpty()) {
-            try {
-                return Long.parseLong(((String) o).trim());
-            } catch (NumberFormatException e) {
-                // fallthrough
-            }
-        }
-        throw new ApiException(400, "INVENTORY_VALIDATION_FAILED", "缺少采购单 id");
     }
 
     private Map<String, Object> snapshot(String action, String status) {

@@ -12,14 +12,13 @@ import 'cashier_settings_delivery_page.dart';
 import 'cashier_settings_inventory_page.dart';
 import 'cashier_settings_marketing_page.dart';
 import 'cashier_settings_coupon_page.dart';
-import 'cashier_settings_report_page.dart';
+
 import 'cashier_settings_log_page.dart';
 import 'cashier_settings_kds_page.dart';
 import 'cashier_settings_notification_page.dart';
 import 'cashier_settings_printer_page.dart';
 import 'cashier_settings_prototype_pages.dart';
 import 'cashier_settings_shared.dart';
-import 'cashier_settings_store_page.dart';
 import 'cashier_settings_version_page.dart';
 import '../../receivable_management/presentation/receivable_management_page.dart';
 import '../../cashier_shell/presentation/cashier_tokens.dart';
@@ -34,6 +33,7 @@ class SettingsDetailPage extends StatefulWidget {
     required this.onBack,
     this.client,
     this.permissions = const {},
+    this.isSuperAdmin = false,
     this.currentShopId,
     this.onPasswordChanged,
     this.kdsRuntime,
@@ -48,6 +48,7 @@ class SettingsDetailPage extends StatefulWidget {
   /// 接口调试目的地所需的客户端与权限（原「更多」页迁移而来）。
   final AdminApiClient? client;
   final Set<String> permissions;
+  final bool isSuperAdmin;
   final int? currentShopId;
   final VoidCallback? onPasswordChanged;
   final CashierKdsRuntime? kdsRuntime;
@@ -89,7 +90,22 @@ class SettingsDetailPageState extends State<SettingsDetailPage> {
 
   @override
   Widget build(BuildContext context) {
-    final sections = widget.destination.sections;
+    final sections = widget.destination.visibleSections(
+      widget.permissions,
+      isSuperAdmin: widget.isSuperAdmin,
+    );
+    if (sections.isEmpty) {
+      return const Center(
+        child: SettingsEmptyState(
+          title: '暂无可用功能',
+          description: '您没有该模块的管理权限，请联系超级管理员配置。',
+        ),
+      );
+    }
+    final selectedSection =
+        (_selectedSection >= 0 && _selectedSection < sections.length)
+            ? _selectedSection
+            : 0;
     // The workspace retains inactive tabs using Offstage + TickerMode.
     final active = TickerMode.of(context);
     return PopScope(
@@ -138,18 +154,18 @@ class SettingsDetailPageState extends State<SettingsDetailPage> {
                 ),
           _SettingsTopNavigation(
                   sections: sections,
-                  selectedIndex: _selectedSection,
+                  selectedIndex: selectedSection,
                   onSelected: _selectSection,
                 ),
                 const Divider(height: 1),
                 Expanded(child: KeyedSubtree(
               key: ValueKey(
-                '${widget.destination.name}-${widget.currentShopId}-${sections[_selectedSection].id}',
+                '${widget.destination.name}-${widget.currentShopId}-${sections[selectedSection].id}',
               ),
               child: Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 1440),
-                  child: _sectionBody(sections[_selectedSection]),
+                  child: _sectionBody(sections[selectedSection]),
             ),
               ),
         ),
@@ -159,14 +175,53 @@ class SettingsDetailPageState extends State<SettingsDetailPage> {
     );
   }
 
+  Widget _buildMigratedToAdminBanner(String label) {
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: Card(
+          margin: const EdgeInsets.all(24),
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 64,
+                  height: 64,
+                  decoration: BoxDecoration(
+                    color: const Color(0xffad1919).withValues(alpha: 0.1),
+                    shape: BoxShape.circle,
+                  ),
+                  child: const Icon(
+                    Icons.admin_panel_settings_outlined,
+                    color: Color(0xffad1919),
+                    size: 32,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Text(
+                  '「$label」已迁移至数字化运营管理后台',
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 12),
+                const Text(
+                  '为保障门店收银稳定性与数字化权限边界，店铺信息、SaaS工作台、员工权限、系统审计日志、版本策略与消息通知已统一部署于数字化运营管理后台（admin_panel）。收银端聚焦于前台点餐、结账、后厨协同与本地打印。',
+                  style: TextStyle(fontSize: 14, color: Color(0xff666666), height: 1.5),
+                  textAlign: TextAlign.center,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _sectionBody(SettingsSectionSpec section) {
     if (widget.destination == SettingsDestination.store) {
-      return CashierSettingsStorePage(
-        key: ValueKey('store-section-${section.id}'),
-        repository: widget.repository,
-        section: section,
-        onDirtyChanged: (dirty) => _isPageDirty = dirty,
-      );
+      return _buildMigratedToAdminBanner('店铺信息与门店配置');
     }
     if (widget.destination == SettingsDestination.printer) {
       return CashierSettingsPrinterPage(
@@ -179,17 +234,12 @@ class SettingsDetailPageState extends State<SettingsDetailPage> {
       return CashierPaymentConfigPage(
         repository: widget.paymentRepository,
         permissions: widget.permissions,
+        isSuperAdmin: widget.isSuperAdmin,
         onDirtyChanged: (dirty) => _isPageDirty = dirty,
       );
     }
     if (widget.destination == SettingsDestination.employee) {
-      return CashierSettingsAccessEvaluatePage(
-        repository: widget.repository,
-        section: section,
-        approvalRepository: widget.client == null
-            ? null
-            : AccessApprovalRepository(widget.client!),
-      );
+      return _buildMigratedToAdminBanner('员工与权限');
     }
     if (widget.destination == SettingsDestination.marketing) {
       return CashierSettingsMarketingPage(
@@ -239,32 +289,13 @@ class SettingsDetailPageState extends State<SettingsDetailPage> {
       );
     }
     if (widget.destination == SettingsDestination.report) {
-      return CashierSettingsReportPage(
-        key: ValueKey('report-section-${section.id}'),
-        client: widget.client,
-        section: section,
-        storeName: widget.storeName,
-        currentShopId: widget.currentShopId,
-      );
+      return _buildMigratedToAdminBanner('营业数据报表已移至收银端主侧栏「报表」模块');
     }
     if (widget.destination == SettingsDestination.log) {
-      return CashierSettingsLogPage(
-        key: ValueKey('log-section-${section.id}'),
-        client: widget.client,
-        section: section,
-        storeName: widget.storeName,
-        currentShopId: widget.currentShopId,
-        permissions: widget.permissions,
-      );
+      return _buildMigratedToAdminBanner('系统审计日志');
     }
     if (widget.destination == SettingsDestination.version) {
-      return CashierSettingsVersionPage(
-        key: ValueKey('version-section-${section.id}'),
-        client: widget.client,
-        section: section,
-        permissions: widget.permissions,
-        currentShopId: widget.currentShopId,
-      );
+      return _buildMigratedToAdminBanner('版本发布与策略');
     }
     if (widget.destination == SettingsDestination.receivable) {
       return ReceivableManagementPage(
@@ -277,14 +308,10 @@ class SettingsDetailPageState extends State<SettingsDetailPage> {
       );
     }
     if (widget.destination == SettingsDestination.notification) {
-      return CashierSettingsNotificationPage(
-        key: ValueKey('notification-section-${section.id}'),
-        repository: widget.repository,
-        section: section,
-        client: widget.client,
-        currentShopId: widget.currentShopId,
-        onDirtyChanged: (dirty) => _isPageDirty = dirty,
-      );
+      return _buildMigratedToAdminBanner('通知消息');
+    }
+    if (widget.destination == SettingsDestination.saasWorkspace) {
+      return _buildMigratedToAdminBanner('SaaS 工作台与订阅计费');
     }
     if (widget.destination == SettingsDestination.apiConsole) {
       return ApiDebugConsolePage();

@@ -1,6 +1,6 @@
-import 'package:admin_panel_flutter/src/features/pos/data/pos_repository.dart';
-import 'package:admin_panel_flutter/src/features/pos/domain/pos_models.dart';
-import 'package:admin_panel_flutter/src/features/pos/presentation/pos_receipt_print_dialog.dart';
+import 'package:pos_app/src/features/pos/data/pos_repository.dart';
+import 'package:pos_app/src/features/pos/domain/pos_models.dart';
+import 'package:pos_app/src/features/pos/presentation/pos_receipt_print_dialog.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

@@ -3,6 +3,9 @@
     <view class="balance-card">
       <view class="balance-label">当前余额（元）</view>
       <view class="balance-value">{{ displayBalance }}</view>
+      <view v-if="hasBalanceBreakdown" class="balance-split">
+        本金 ¥{{ displayPrincipalBalance }} · 赠金 ¥{{ displayGiftBalance }}
+      </view>
       <view class="balance-tip">充值金额实时到账后可用于门店余额支付</view>
     </view>
 
@@ -20,7 +23,7 @@
           <text v-if="tier.gift > 0" class="amount-cell-gift">送¥{{ tier.gift }}</text>
         </view>
       </view>
-      <view class="custom-row">
+      <view class="custom-row" v-if="customEnabled">
         <text class="custom-label">其他金额</text>
         <input
           class="custom-input"
@@ -57,13 +60,19 @@
           class="history-row"
         >
           <view class="history-main">
-            <text class="history-amount">+{{ formatHistoryAmount(row) }}</text>
-            <text class="history-meta">{{ historyChannelText(row.channel) }} · {{ historyStatusText(row.status) }}</text>
+            <text class="history-amount" :class="{ 'history-amount--deduct': isDeductRow(row) }">{{ formatSignedAmount(row) }}</text>
+            <text class="history-meta">{{ historyChannelText(row) }} · {{ historyStatusText(row.status) }}</text>
+            <text v-if="row.remark" class="history-remark">{{ row.remark }}</text>
           </view>
           <text class="history-time">{{ formatHistoryTime(row) }}</text>
         </view>
       </view>
     </view>
+    <inline-auth-sheet
+      ref="authSheet"
+      @login-success="onForceLoginSuccess"
+      @success="onForceLoginSuccess"
+    />
   </view>
 </template>
 
@@ -71,11 +80,16 @@
 import { requestUtil } from "../../utils/requestUtil.js";
 import { formatBalanceForDisplay } from "../../utils/formatBalance.js";
 import {
+  fetchRechargeTiersConfig,
   rechargeCreateAndGetPayParams,
   RECHARGE_AMOUNT_MIN,
   RECHARGE_AMOUNT_MAX,
   RECHARGE_GIFT_TIERS,
   giftForRechargeAmountYuan,
+  isDeductHistoryRow,
+  formatHistorySignedAmount,
+  historyChannelLabel,
+  canSubmitRechargeAmount,
 } from "../../utils/rechargePay.js";
 import {
   fetchPaymentCapabilities,
@@ -93,14 +107,20 @@ export default {
   data() {
     return {
       presetTiers: RECHARGE_GIFT_TIERS,
+      minYuan: RECHARGE_AMOUNT_MIN,
+      maxYuan: RECHARGE_AMOUNT_MAX,
+      customEnabled: true,
       selectedPreset: 200,
       useCustom: false,
       customInput: "",
       balanceYuan: null,
+      principalBalanceYuan: null,
+      giftBalanceYuan: null,
       paying: false,
       historyList: [],
       historyLoading: false,
       paymentCapabilities: null,
+      showForceLoginSheet: false,
     };
   },
   computed: {
@@ -117,15 +137,29 @@ export default {
       return "微信支付充值";
     },
     amountPlaceholder() {
-      return `${RECHARGE_AMOUNT_MIN}～${RECHARGE_AMOUNT_MAX}`;
+      return `${this.minYuan}～${this.maxYuan}`;
     },
     displayBalance() {
       const b = this.balanceYuan;
       if (b == null || !Number.isFinite(Number(b))) return "0";
       return formatBalanceForDisplay(b);
     },
+    hasBalanceBreakdown() {
+      return (
+        this.principalBalanceYuan != null &&
+        Number.isFinite(Number(this.principalBalanceYuan)) &&
+        this.giftBalanceYuan != null &&
+        Number.isFinite(Number(this.giftBalanceYuan))
+      );
+    },
+    displayPrincipalBalance() {
+      return formatBalanceForDisplay(this.principalBalanceYuan || 0);
+    },
+    displayGiftBalance() {
+      return formatBalanceForDisplay(this.giftBalanceYuan || 0);
+    },
     payAmountYuan() {
-      if (this.useCustom) {
+      if (this.useCustom && this.customEnabled) {
         const v = parseFloat(String(this.customInput || "").trim());
         return Number.isFinite(v) ? v : 0;
       }
@@ -137,33 +171,85 @@ export default {
       return (Math.round(y * 100) / 100).toFixed(2);
     },
     expectedGiftYuan() {
-      return giftForRechargeAmountYuan(this.payAmountYuan);
+      return giftForRechargeAmountYuan(this.payAmountYuan, this.presetTiers);
     },
     expectedGiftText() {
       const g = this.expectedGiftYuan;
       return (Math.round(g * 100) / 100).toFixed(2);
     },
     canSubmit() {
-      const y = this.payAmountYuan;
       if (!isWechatPayAvailable(this.paymentCapabilities)) return false;
-      return y >= RECHARGE_AMOUNT_MIN && y <= RECHARGE_AMOUNT_MAX && !this.paying;
+      return canSubmitRechargeAmount(
+        this.payAmountYuan,
+        this.paymentCapabilities,
+        this.paying,
+        this.minYuan,
+        this.maxYuan
+      );
     },
   },
   async onShow() {
+    this.showForceLoginSheet = false;
     try {
       this.paymentCapabilities = await fetchPaymentCapabilities();
     } catch (e) {
       this.paymentCapabilities = null;
     }
-    this.refreshBalance();
-    this.loadRechargeHistory();
+    this.loadRechargeTiersConfig();
+    const isLogged = app && typeof app.isExplicitlyLoggedIn === "function"
+      ? app.isExplicitlyLoggedIn()
+      : Boolean(app && app.globalData && app.globalData.isLogin && app.globalData.openid);
+    if (isLogged) {
+      this.refreshBalance();
+      this.loadRechargeHistory();
+    } else {
+      this.balanceYuan = 0;
+      this.principalBalanceYuan = null;
+      this.giftBalanceYuan = null;
+      this.historyList = [];
+    }
   },
   onPullDownRefresh() {
-    Promise.all([this.refreshBalance(), this.loadRechargeHistory()]).finally(() => {
+    Promise.all([
+      this.loadRechargeTiersConfig(),
+      this.refreshBalance(),
+      this.loadRechargeHistory(),
+    ]).finally(() => {
       wx.stopPullDownRefresh();
     });
   },
   methods: {
+    async onForceLoginSuccess() {
+      this.showForceLoginSheet = false;
+      try {
+        this.paymentCapabilities = await fetchPaymentCapabilities();
+      } catch (e) {
+        this.paymentCapabilities = null;
+      }
+      this.loadRechargeTiersConfig();
+      this.refreshBalance();
+      this.loadRechargeHistory();
+    },
+    async loadRechargeTiersConfig() {
+      const cfg = await fetchRechargeTiersConfig();
+      if (!cfg) return;
+      this.minYuan = cfg.minYuan;
+      this.maxYuan = cfg.maxYuan;
+      this.customEnabled = cfg.customEnabled !== false;
+      this.presetTiers = Array.isArray(cfg.tiers) && cfg.tiers.length > 0
+        ? cfg.tiers
+        : RECHARGE_GIFT_TIERS;
+      if (!this.customEnabled && this.useCustom) {
+        this.useCustom = false;
+        this.customInput = "";
+      }
+      const exists = this.presetTiers.some(
+        (t) => Math.abs(Number(t.amount) - Number(this.selectedPreset)) < 1e-6
+      );
+      if (!exists && this.presetTiers.length > 0) {
+        this.selectedPreset = this.presetTiers[0].amount;
+      }
+    },
     pickPreset(n) {
       this.selectedPreset = n;
       this.useCustom = false;
@@ -175,21 +261,17 @@ export default {
     onCustomInput() {
       this.useCustom = true;
     },
-    formatHistoryAmount(item) {
-      if (!item) return "0";
-      const total = item.total_amount != null ? Number(item.total_amount) : NaN;
-      if (Number.isFinite(total)) return formatBalanceForDisplay(total);
-      const r = Number(item.recharge_amount || 0);
-      const g = Number(item.gift_amount || 0);
-      return formatBalanceForDisplay(r + g);
+    isDeductRow(item) {
+      return isDeductHistoryRow(item);
     },
-    historyChannelText(ch) {
-      if (ch === "wechat") return "微信";
-      if (ch === "admin") return "门店";
-      return ch ? String(ch) : "-";
+    formatSignedAmount(item) {
+      return formatHistorySignedAmount(item);
+    },
+    historyChannelText(row) {
+      return historyChannelLabel(row);
     },
     historyStatusText(s) {
-      const m = { pending: "待支付", success: "成功", cancelled: "已取消" };
+      const m = { pending: "待支付", success: "已到账", cancelled: "已取消" };
       return m[s] || (s ? String(s) : "-");
     },
     formatHistoryTime(row) {
@@ -209,6 +291,10 @@ export default {
           const raw = res.data.balance;
           const n = raw == null || raw === "" ? 0 : Number(raw);
           this.balanceYuan = Number.isFinite(n) ? Math.round(n * 100) / 100 : 0;
+          const pRaw = res.data.principal_balance != null ? res.data.principal_balance : res.data.principalBalance;
+          const gRaw = res.data.gift_balance != null ? res.data.gift_balance : res.data.giftBalance;
+          this.principalBalanceYuan = pRaw != null && Number.isFinite(Number(pRaw)) ? Math.round(Number(pRaw) * 100) / 100 : null;
+          this.giftBalanceYuan = gRaw != null && Number.isFinite(Number(gRaw)) ? Math.round(Number(gRaw) * 100) / 100 : null;
         }
       } catch (e) {
         this.balanceYuan = null;
@@ -270,31 +356,52 @@ export default {
         this.historyLoading = false;
       }
     },
-    async submitRecharge() {
+    submitRecharge() {
       if (!this.canSubmit) {
         if (this.rechargePayBlockedMsg) {
           wx.showToast({ title: this.rechargePayBlockedMsg, icon: "none", duration: 3000 });
         }
         return;
       }
-      const openid = app.globalData.openid || wx.getStorageSync("openid");
-      if (!openid) {
-        wx.showToast({ title: "请先登录", icon: "none" });
-        return;
-      }
       const amount = this.payAmountYuan;
-      if (amount < RECHARGE_AMOUNT_MIN || amount > RECHARGE_AMOUNT_MAX) {
+      if (amount < this.minYuan || amount > this.maxYuan) {
         wx.showToast({
-          title: `请输入 ${RECHARGE_AMOUNT_MIN}～${RECHARGE_AMOUNT_MAX} 元`,
+          title: `请输入 ${this.minYuan}～${this.maxYuan} 元`,
           icon: "none",
         });
         return;
       }
+      if (this.$refs.authSheet && typeof this.$refs.authSheet.runSubmitAuth === "function") {
+        this.$refs.authSheet.runSubmitAuth(
+          async () => {
+            await this.refreshBalance();
+            await this._doSubmitRecharge(amount);
+          },
+          {
+            loginTitle: "请先微信登录后储值",
+            phoneTitle: "绑定手机号开通储值账户",
+            phoneDesc: "会员储值余额需绑定手机号以保障资金安全与门店核销。",
+            allowSkipPhone: false,
+          }
+        );
+        return;
+      }
+      this._doSubmitRecharge(amount);
+    },
+    async _doSubmitRecharge(amount) {
+      const openid = app.globalData.openid || wx.getStorageSync("openid");
+      if (!openid) return;
       this.paying = true;
       const balanceSnapshot = this.balanceYuan;
       wx.showLoading({ title: "创建订单...", mask: true });
       try {
-        const response = await rechargeCreateAndGetPayParams({ openid, amountYuan: amount });
+        const response = await rechargeCreateAndGetPayParams({
+          openid,
+          amountYuan: amount,
+          tiers: this.presetTiers,
+          minYuan: this.minYuan,
+          maxYuan: this.maxYuan,
+        });
         wx.hideLoading();
         if (!response || response.code !== 0 || !response.payParams) {
           const msg =
@@ -335,6 +442,7 @@ export default {
         const em = e && e.message ? String(e.message) : "";
         if (em.includes("cancel") || em.includes("取消")) {
           wx.showToast({ title: "已取消支付", icon: "none" });
+          await this.loadRechargeHistory();
         } else if (em) {
           wx.showToast({ title: em.length > 40 ? "支付未完成" : em, icon: "none" });
         }
@@ -372,11 +480,24 @@ export default {
   margin-top: 12rpx;
   letter-spacing: 1rpx;
 }
+.balance-split {
+  font-size: 24rpx;
+  opacity: 0.92;
+  margin-top: 8rpx;
+}
 .balance-tip {
   font-size: 22rpx;
   opacity: 0.85;
   margin-top: 16rpx;
   line-height: 1.5;
+}
+.history-amount--deduct {
+  color: #c0392b;
+}
+.history-remark {
+  font-size: 22rpx;
+  color: #888;
+  margin-top: 4rpx;
 }
 .section {
   background: #fff;

@@ -28,7 +28,7 @@
         </view>
       </view>
       <view class="empty-record" v-else-if="!inviteListLoading">
-        <text class="empty-record-text">暂无邀请记录</text>
+        <text class="empty-record-text">{{ provenInvitesOnly ? '暂无可确认归属当前微信的邀请记录' : '暂无邀请记录' }}</text>
       </view>
       <view class="record-load-footer" v-if="inviteRecords.length > 0">
         <text v-if="inviteListLoading">加载中…</text>
@@ -74,7 +74,7 @@
       </view>
 
       <view class="empty-record" v-if="!rewardLoading && cashbackRows.length === 0 && rewardRecords.length === 0">
-        <text class="empty-record-text">暂无奖励发放记录</text>
+        <text class="empty-record-text">{{ provenRewardsOnly ? '暂无可确认归属当前微信的奖励记录' : '暂无奖励发放记录' }}</text>
       </view>
     </view>
   </view>
@@ -90,6 +90,8 @@ export default {
   data() {
     return {
       activeTab: "invite",
+      provenInvitesOnly: false,
+      provenRewardsOnly: false,
       inviteRecords: [],
       inviteNextPage: 1,
       invitePageSize: 15,
@@ -110,9 +112,13 @@ export default {
     },
   },
   onLoad() {
-    if (!app.globalData.isLogin) {
-      wx.showToast({ title: "请先登录", icon: "none" });
-      wx.navigateBack();
+    const isLogged = typeof app.isExplicitlyLoggedIn === "function"
+      ? app.isExplicitlyLoggedIn()
+      : Boolean(app.globalData.isLogin && app.globalData.openid);
+    if (!isLogged) {
+      this.inviteRecords = [];
+      this.rewardRecords = [];
+      this.inviteHasMore = false;
       return;
     }
     this.getInviteRecords(true);
@@ -268,6 +274,7 @@ export default {
           method: "post",
           showErrorMsg: false,
         });
+        this.provenInvitesOnly = res.code === 0 && res.coverage && res.coverage.state === 'PROVEN_ONLY';
         if (res.code !== 0) {
           if (reset) this.inviteRecords = [];
           return;
@@ -352,6 +359,7 @@ export default {
           method: "post",
           showErrorMsg: false,
         });
+        this.provenRewardsOnly = res && res.code === 0 && res.coverage && res.coverage.state === 'PROVEN_ONLY';
         if (res && res.code === 0) {
           const raw =
             (res.data && (Array.isArray(res.data) ? res.data : res.data.records || res.data.list)) ||

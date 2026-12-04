@@ -87,6 +87,8 @@ class KdsWebSocketService {
     return result;
   }
 
+  int _connectEpoch = 0;
+
   bool get isConnected => _channel != null;
 
   void connect() {
@@ -99,6 +101,7 @@ class KdsWebSocketService {
   }
 
   Future<void> _connectInternal() async {
+    final epoch = ++_connectEpoch;
     final base = getBaseUrl();
     final shopId = getShopId();
     final screenTag = getScreenTag();
@@ -141,8 +144,11 @@ class KdsWebSocketService {
         legacyQueryToken: false,
       );
       await channel.ready.timeout(const Duration(seconds: 15));
-      if (_disposed) {
-        KdsWsLogger.disconnected(reason: 'disposed during handshake');
+      if (_disposed || epoch != _connectEpoch) {
+        KdsWsLogger.disconnected(
+            reason: _disposed
+                ? 'disposed during handshake'
+                : 'superseded during handshake');
         await channel.sink.close();
         return;
       }
@@ -152,9 +158,17 @@ class KdsWebSocketService {
       KdsWsLogger.connected(uri);
 
       _pingTimer = Timer.periodic(pingInterval, (_) {
+        if (_channel == null) return;
         KdsWsLogger.ping();
-        _channel?.sink.add('ping');
-        _pongTimer ??= Timer(pongTimeout, _handlePongTimeout);
+        try {
+          _channel?.sink.add('ping');
+          _pongTimer ??= Timer(pongTimeout, _handlePongTimeout);
+        } catch (err) {
+          KdsWsLogger.streamError(err);
+          _clearActiveSocket();
+          _emitConnected(false);
+          _scheduleReconnect();
+        }
       });
 
       _sub = _channel!.stream.listen(
@@ -162,6 +176,7 @@ class KdsWebSocketService {
         onDone: () {
           final code = _channel?.closeCode;
           final reason = _channel?.closeReason;
+          _clearActiveSocket();
           final detail = [
             if (code != null) 'code: $code',
             if (reason != null && reason.isNotEmpty) 'reason: $reason',
@@ -184,6 +199,7 @@ class KdsWebSocketService {
         },
         onError: (err) {
           KdsWsLogger.streamError(err);
+          _clearActiveSocket();
           _emitConnected(false);
           _scheduleReconnect();
         },
@@ -320,7 +336,18 @@ class KdsWebSocketService {
     _scheduleReconnect();
   }
 
+  void _clearActiveSocket() {
+    _pingTimer?.cancel();
+    _pingTimer = null;
+    _pongTimer?.cancel();
+    _pongTimer = null;
+    _sub?.cancel();
+    _sub = null;
+    _channel = null;
+  }
+
   void disconnect({bool reconnect = true}) {
+    _connectEpoch++;
     if (_channel != null) {
       KdsWsLogger.disconnected(reason: reconnect ? 'reconnecting' : 'manual');
     }

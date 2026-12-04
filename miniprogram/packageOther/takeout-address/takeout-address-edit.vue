@@ -116,6 +116,7 @@
       <button class="save" :loading="saving" :disabled="!hasMapLocation" @click="save">保存地址</button>
     </view>
     <view class="safe-bottom"></view>
+    <inline-auth-sheet ref="authSheet" />
   </view>
 </template>
 
@@ -162,19 +163,16 @@ export default {
     };
   },
   onLoad(options) {
-    if (!isLoggedIn()) {
-      wx.showToast({ title: '请先登录', icon: 'none' });
-      wx.navigateBack({ delta: 1 });
-      return;
-    }
     const raw = options && options.id;
     if (raw != null && String(raw).trim() !== '') {
       this.id = Number(raw);
     }
     const user = app.globalData.userInfo || wx.getStorageSync('userInfo') || {};
-    if (user.phone && !this.form.contact_phone) this.form.contact_phone = String(user.phone).trim();
+    if (user.phone && user.phone !== '未绑定手机' && !this.form.contact_phone) {
+      this.form.contact_phone = String(user.phone).trim();
+    }
     if (user.nickName && !this.form.contact_name) this.form.contact_name = String(user.nickName).slice(0, 16);
-    if (this.id) this.loadOne();
+    if (this.id && isLoggedIn()) this.loadOne();
   },
   onReady() {
     if (typeof wx !== 'undefined' && typeof wx.createMapContext === 'function') {
@@ -435,16 +433,27 @@ export default {
         wx.showToast({ title: '请填写门牌号或楼层补充', icon: 'none' });
         return;
       }
-      if (!isLoggedIn()) {
-        wx.showToast({ title: '请先登录', icon: 'none' });
-        return;
-      }
       if (detail.length > 255) {
         wx.showToast({ title: '地址补充内容过长，请精简后再保存', icon: 'none', duration: 2800 });
         return;
       }
       if (!(await this.confirmAddressQuality())) return;
+      if (this.$refs.authSheet && typeof this.$refs.authSheet.runSubmitAuth === 'function') {
+        this.$refs.authSheet.runSubmitAuth(
+          () => this._doSaveAddress(phone, door, detail, coordinate),
+          {
+            loginTitle: '请先微信登录后保存地址',
+            phoneTitle: '绑定手机号同步收货信息',
+            skipPhoneText: '暂不绑定，继续保存地址',
+          }
+        );
+        return;
+      }
+      await this._doSaveAddress(phone, door, detail, coordinate);
+    },
+    async _doSaveAddress(phone, door, detail, coordinate) {
       const openid = app.globalData.openid || wx.getStorageSync('openid');
+      if (!openid) return;
       this.saving = true;
       try {
         const body = {

@@ -283,6 +283,7 @@ class PaymentMerchant {
     this.readOnly = false,
     this.appId = '',
     this.mchId = '',
+    this.feeRate = 0.006,
     this.notifyUrl = '',
     this.hasApiV3Key = false,
     this.hasApiV2Key = false,
@@ -307,6 +308,7 @@ class PaymentMerchant {
     readOnly: _bool(_first(json, const ['readOnly', 'read_only'])),
     appId: _string(_first(json, const ['appId', 'app_id'])),
     mchId: _string(_first(json, const ['mchId', 'mch_id'])),
+    feeRate: _double(_first(json, const ['feeRate', 'fee_rate'])) != 0.0 ? _double(_first(json, const ['feeRate', 'fee_rate'])) : 0.006,
     notifyUrl: _string(_first(json, const ['notifyUrl', 'notify_url'])),
     hasApiV3Key: _bool(_first(json, const ['hasApiV3Key', 'has_api_v3_key'])) ||
         _string(json['apiV3KeyMasked']).isNotEmpty,
@@ -342,6 +344,7 @@ class PaymentMerchant {
   final bool readOnly;
   final String appId;
   final String mchId;
+  final double feeRate;
   final String notifyUrl;
   final bool hasApiV3Key;
   final bool hasApiV2Key;
@@ -396,6 +399,7 @@ class PaymentMerchantForm {
     this.enabled = true,
     this.appId = '',
     this.mchId = '',
+    this.feeRate = 0.006,
     this.notifyUrl = '',
     this.refundNotifyUrl = '',
     this.hasApiV3Key = false,
@@ -438,6 +442,7 @@ class PaymentMerchantForm {
     enabled: json.containsKey('enabled') ? _bool(json['enabled']) : true,
     appId: _string(_first(json, const ['appId', 'app_id'])),
     mchId: _string(_first(json, const ['mchId', 'mch_id'])),
+    feeRate: _double(_first(json, const ['feeRate', 'fee_rate'])) != 0.0 ? _double(_first(json, const ['feeRate', 'fee_rate'])) : 0.006,
     notifyUrl: _string(_first(json, const ['notifyUrl', 'notify_url'])),
     refundNotifyUrl: _string(
       _first(json, const ['refundNotifyUrl', 'refund_notify_url']),
@@ -509,6 +514,7 @@ class PaymentMerchantForm {
   final bool enabled;
   final String appId;
   final String mchId;
+  final double feeRate;
   final String notifyUrl;
   final String refundNotifyUrl;
   final bool hasApiV3Key;
@@ -545,6 +551,7 @@ class PaymentMerchantForm {
     bool? enabled,
     String? appId,
     String? mchId,
+    double? feeRate,
     String? notifyUrl,
     String? refundNotifyUrl,
     bool? hasApiV3Key,
@@ -578,6 +585,7 @@ class PaymentMerchantForm {
     enabled: enabled ?? this.enabled,
     appId: appId ?? this.appId,
     mchId: mchId ?? this.mchId,
+    feeRate: feeRate ?? this.feeRate,
     notifyUrl: notifyUrl ?? this.notifyUrl,
     refundNotifyUrl: refundNotifyUrl ?? this.refundNotifyUrl,
     hasApiV3Key: hasApiV3Key ?? this.hasApiV3Key,
@@ -613,6 +621,7 @@ class PaymentMerchantForm {
     'enabled': enabled,
     'appId': appId.trim(),
     'mchId': mchId.trim(),
+    'feeRate': feeRate,
     'notifyUrl': notifyUrl.trim(),
     'refundNotifyUrl': refundNotifyUrl.trim(),
     if (apiV3Key.trim().isNotEmpty) 'apiV3Key': apiV3Key.trim(),
@@ -957,6 +966,7 @@ class TimeRangeCondition {
 class PaymentRoutingConditions {
   const PaymentRoutingConditions({
     this.diningTypes = const [],
+    this.platforms = const [],
     this.minPaidYuan,
     this.maxPaidYuan,
     this.goodsMatch,
@@ -969,6 +979,9 @@ class PaymentRoutingConditions {
     return PaymentRoutingConditions(
       diningTypes: _strings(
         _first(json, const ['diningTypes', 'dining_types']),
+      ),
+      platforms: _strings(
+        _first(json, const ['platforms', 'platform']),
       ),
       minPaidYuan: _nullableDouble(
         _first(json, const ['minPaidYuan', 'min_paid_yuan']),
@@ -986,6 +999,7 @@ class PaymentRoutingConditions {
   }
 
   final List<String> diningTypes;
+  final List<String> platforms;
   final double? minPaidYuan;
   final double? maxPaidYuan;
   final GoodsMatchCondition? goodsMatch;
@@ -994,6 +1008,7 @@ class PaymentRoutingConditions {
   Map<String, Object?> toJson() {
     final map = <String, Object?>{};
     if (diningTypes.isNotEmpty) map['diningTypes'] = diningTypes;
+    if (platforms.isNotEmpty) map['platforms'] = platforms;
     if (minPaidYuan != null) map['minPaidYuan'] = minPaidYuan;
     if (maxPaidYuan != null) map['maxPaidYuan'] = maxPaidYuan;
     if (goodsMatch != null) map['goodsMatch'] = goodsMatch!.toJson();

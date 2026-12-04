@@ -237,12 +237,10 @@ public class ReceivableService {
         if (shopId == null || start == null || end == null) return ReceivableWindowSummary.empty();
         String normalizedMerchant = normalizeMerchant(merchantId);
         Map<String, Object> row = ledgerMapper.summarizeWindow(normalizedMerchant, shopId, start, end);
-        // Merchant-scoped accounts may contain claims from several stores. Summing account balances
-        // would duplicate the chain-wide amount in every store's Z report, so store outstanding is
-        // derived from store-owned claims instead.
-        Long outstanding = claimMapper.sumOutstandingByShop(normalizedMerchant, shopId);
+        // Immutable signed facts reconstruct store-owned outstanding at this window's exclusive end.
+        // Current claims include later collections/write-offs and must not rewrite historical reports.
         return new ReceivableWindowSummary(num(row, "charged_fen"), num(row, "collected_fen"),
-                num(row, "writeoff_fen"), num(row, "reversed_fen"), nz(outstanding),
+                num(row, "writeoff_fen"), num(row, "reversed_fen"), num(row, "outstanding_fen"),
                 num(row, "cutoff_ledger_id"));
     }
 

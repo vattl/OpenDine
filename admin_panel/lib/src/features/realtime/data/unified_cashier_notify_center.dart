@@ -71,14 +71,18 @@ class UnifiedCashierNotifyCenter extends ChangeNotifier {
         queryParameters: {
           'client_type': 'CASHIER',
           'shop_id': '$shopId',
-          if (token.isNotEmpty) 'token': token,
           'device_id': deviceId,
           'last_seq_id': '$_lastSeqId',
         },
       );
 
-      final socket =
-          await WebSocket.connect(uri.toString()).timeout(const Duration(seconds: 8));
+      final headers = <String, dynamic>{
+        if (token.isNotEmpty) 'Authorization': 'Bearer $token',
+        'X-Shop-Id': '$shopId',
+        'X-Device-Id': deviceId,
+      };
+      final socket = await WebSocket.connect(uri.toString(), headers: headers)
+          .timeout(const Duration(seconds: 8));
       _socket = socket;
       _connected = true;
       notifyListeners();
@@ -104,8 +108,9 @@ class UnifiedCashierNotifyCenter extends ChangeNotifier {
       final json = jsonDecode(raw);
       if (json is! Map<String, dynamic>) return;
 
-      final frameType = json['frame_type'] as String? ?? 'EVENT';
-      if (frameType == 'PONG') return;
+      final frameType =
+          (json['frame_type'] ?? json['frameType'] ?? 'EVENT').toString().toUpperCase();
+      if (frameType != 'EVENT') return;
 
       final envelope = UnifiedCashierNotification.fromJson(json);
       if (envelope.seqId > _lastSeqId) {
@@ -133,20 +138,33 @@ class UnifiedCashierNotifyCenter extends ChangeNotifier {
       return;
     }
 
-    // 加入收件箱
-    _inbox.insert(0, item);
-    if (_inbox.length > 50) {
-      _inbox.removeLast();
+    // 过滤纯终端缓存刷新信号帧（如 KDS_DELIVERY_AVAILABLE / SHOP_BUSINESS_CHANGED）
+    if (item.isSilentSync || item.messageId.isEmpty) {
+      return;
+    }
+
+    // 按 messageId 去重写入收件箱
+    final existingIdx =
+        _inbox.indexWhere((m) => m.messageId == item.messageId);
+    if (existingIdx >= 0) {
+      _inbox[existingIdx] = item;
+    } else {
+      _inbox.insert(0, item);
+      if (_inbox.length > 50) {
+        _inbox.removeLast();
+      }
     }
 
     // P0 紧急告警（出餐超时/退单强提醒）放入常驻待办
-    if (item.priority == 'P0') {
+    if (item.priority == 'P0' && !item.isRead) {
       _activeP0Alerts.removeWhere((a) => a.messageId == item.messageId);
       _activeP0Alerts.insert(0, item);
     }
 
     notifyListeners();
-    onNotificationReceived?.call(item);
+    if (existingIdx < 0) {
+      onNotificationReceived?.call(item);
+    }
   }
 
   /// 断线重连或手动拉取增量通知 (GET /cashier/notifications/sync)
@@ -162,12 +180,16 @@ class UnifiedCashierNotifyCenter extends ChangeNotifier {
         },
       );
       if (res is Map) {
-        final data = res['data'] as Map<String, dynamic>? ?? res.cast<String, dynamic>();
+        final data = res['data'] is Map
+            ? Map<String, dynamic>.from(res['data'] as Map)
+            : Map<String, dynamic>.from(res);
         final items = data['items'];
         if (items is List) {
           for (final raw in items) {
-            if (raw is Map<String, dynamic>) {
-              final ntf = UnifiedCashierNotification.fromJson(raw);
+            if (raw is Map) {
+              final ntf = UnifiedCashierNotification.fromJson(
+                Map<String, dynamic>.from(raw),
+              );
               if (ntf.seqId > _lastSeqId) {
                 _lastSeqId = ntf.seqId;
               }
@@ -179,11 +201,22 @@ class UnifiedCashierNotifyCenter extends ChangeNotifier {
     } catch (_) {}
   }
 
-  /// 一键已知晓消警并触发同店所有 POS 广播消警 (POST /cashier/notifications/ack)
-  Future<void> acknowledge(String messageId) async {
-    _activeP0Alerts.removeWhere((a) => a.messageId == messageId);
+  /// 单条确认已读并触发同店所有终端广播消警 (POST /cashier/notifications/ack)
+  Future<void> acknowledge(String messageId) => acknowledgeAll([messageId]);
+
+  /// 批量确认已读并触发同店所有终端广播消警 (POST /cashier/notifications/ack)
+  Future<void> acknowledgeAll(List<String> messageIds) async {
+    final cleanIds = messageIds
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+    if (cleanIds.isEmpty) return;
+
+    final idSet = cleanIds.toSet();
+    _activeP0Alerts.removeWhere((a) => idSet.contains(a.messageId));
     for (final m in _inbox) {
-      if (m.messageId == messageId) {
+      if (idSet.contains(m.messageId)) {
         m.isRead = true;
       }
     }
@@ -194,7 +227,7 @@ class UnifiedCashierNotifyCenter extends ChangeNotifier {
         cashierNotificationsAckEndpoint,
         body: {
           'shop_id': shopId,
-          'message_ids': [messageId],
+          'message_ids': cleanIds,
         },
       );
     } catch (_) {}

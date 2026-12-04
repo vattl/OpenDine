@@ -121,10 +121,19 @@ class _FakeBillRepo implements CashierBillRepository {
   Future<void> unCheckout({
     required String orderNo,
     required String reason,
+    bool offlineRefundConfirmed = false,
     String? approvalToken,
   }) async {
     unCheckedOrders.add(orderNo);
   }
+
+  @override
+  Future<void> toggleTestMark({
+    required int orderId,
+    required bool targetIsTest,
+    bool rollbackMemberAssets = true,
+    String? remark,
+  }) async {}
 
   @override
   Future<void> deleteBill(

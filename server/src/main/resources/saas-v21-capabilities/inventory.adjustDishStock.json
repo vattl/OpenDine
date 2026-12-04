@@ -1,0 +1,59 @@
+{
+  "actionId": "inventory.adjustDishStock",
+  "version": 1,
+  "description": "预览当前门店的菜品库存调整",
+  "risk": "MEDIUM",
+  "permission": "inventory:manage",
+  "entitlement": "ai.chat.use",
+  "roles": [
+    "OWNER",
+    "MANAGER"
+  ],
+  "preconditions": [
+    "POS_MAPPED_STORE",
+    "USER_CONFIRMATION",
+    "REVALIDATE_DOMAIN"
+  ],
+  "executorKey": "v21DishStockAdjustment",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "dishId": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      },
+      "expectedStock": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647
+      },
+      "lastLogId": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 9007199254740991
+      },
+      "delta": {
+        "type": "integer",
+        "minimum": -100000,
+        "maximum": 100000,
+        "not": {
+          "const": 0
+        }
+      },
+      "reason": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 160
+      }
+    },
+    "required": [
+      "dishId",
+      "expectedStock",
+      "lastLogId",
+      "delta",
+      "reason"
+    ]
+  }
+}

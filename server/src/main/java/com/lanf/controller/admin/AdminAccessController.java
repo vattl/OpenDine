@@ -34,6 +34,8 @@ public class AdminAccessController {
     private AccessService accessService;
     @Autowired
     private com.lanf.access.service.ApprovalService approvalService;
+    @Autowired(required = false)
+    private com.lanf.access.service.SensitiveApprovalConfigService sensitiveApprovalConfigService;
     @Autowired
     private SecurityAuditService securityAuditService;
     @Autowired
@@ -199,6 +201,34 @@ public class AdminAccessController {
         accessService.assignPolicyToRole(roleId, policyId, shopId, currentAdminId());
         audit("policy_assign", "role:" + roleId + "-policy:" + policyId);
         return R.ok("策略绑定成功");
+    }
+
+    // ---------------- 敏感功能二次授权与时效窗口配置 (WI-157) ----------------
+
+    @GetMapping("/sensitive-approval-config")
+    public R getSensitiveApprovalConfig(@RequestParam(required = false) Integer shopId) {
+        if (sensitiveApprovalConfigService == null) {
+            throw new ApiException(503, "SENSITIVE_APPROVAL_CONFIG_UNAVAILABLE", "敏感授权配置服务不可用");
+        }
+        return R.ok().put("data", sensitiveApprovalConfigService.getConfig(shopId));
+    }
+
+    @PutMapping("/sensitive-approval-config")
+    public R saveSensitiveApprovalConfig(@RequestParam(required = false) Integer shopId,
+                                         @RequestBody(required = false) Map<String, Object> body) {
+        if (sensitiveApprovalConfigService == null) {
+            throw new ApiException(503, "SENSITIVE_APPROVAL_CONFIG_UNAVAILABLE", "敏感授权配置服务不可用");
+        }
+        Integer effectiveShopId = shopId;
+        if (effectiveShopId == null && body != null && body.get("shopId") instanceof Number) {
+            effectiveShopId = ((Number) body.get("shopId")).intValue();
+        }
+        com.lanf.access.service.SensitiveApprovalConfigService.SensitiveApprovalConfig saved =
+                sensitiveApprovalConfigService.saveConfig(effectiveShopId, body);
+        audit("sensitive_approval_config_update",
+                "shop:" + (effectiveShopId != null && effectiveShopId > 0 ? effectiveShopId : 0)
+                        + ",windowSeconds:" + saved.getWindowSeconds());
+        return R.ok("敏感功能二次授权配置已保存").put("data", saved);
     }
 
     // ---------------- 审批记录 ----------------

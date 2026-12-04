@@ -12,8 +12,8 @@ class UserQuery {
     this.minAmount,
     this.maxAmount,
     this.amountSort,
-    // D023：用户列表展示消费/邀请/券统计列，恒需全量聚合，默认显式传 true。
-    this.includeStats = true,
+    // 性能优化：默认轻量分页（仅查 t_user），仅在显式开启或按消费金额筛选/排序时聚合订单统计。
+    this.includeStats = false,
   });
 
   final int pageNum;
@@ -67,10 +67,15 @@ class UserQuery {
   }
 
   Map<String, Object?> toRequestBody() {
+    final needStats = includeStats ||
+        minAmount != null ||
+        maxAmount != null ||
+        amountSort == 'asc' ||
+        amountSort == 'desc';
     return compactBody({
       'pageNum': pageNum,
       'pageSize': pageSize > 100 ? 100 : pageSize,
-      'includeStats': includeStats,
+      'includeStats': needStats,
       'query': query.trim(),
       'phone': phone.trim(),
       'userType': userType,

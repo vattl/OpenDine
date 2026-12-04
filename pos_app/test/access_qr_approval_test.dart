@@ -1,13 +1,13 @@
 import 'dart:convert';
 
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/core/api_contract.dart';
-import 'package:admin_panel_flutter/src/core/http_transport.dart';
-import 'package:admin_panel_flutter/src/features/auth/data/access_approval_repository.dart';
-import 'package:admin_panel_flutter/src/features/auth/domain/access_approval_models.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/domain/cashier_settings.dart';
-import 'package:admin_panel_flutter/src/features/cashier_shell/presentation/cashier_approval_dialog.dart';
-import 'package:admin_panel_flutter/src/core/terminal_device_service.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/core/api_contract.dart';
+import 'package:pos_app/src/core/http_transport.dart';
+import 'package:pos_app/src/features/auth/data/access_approval_repository.dart';
+import 'package:pos_app/src/features/auth/domain/access_approval_models.dart';
+import 'package:pos_app/src/features/cashier_settings/domain/cashier_settings.dart';
+import 'package:pos_app/src/features/cashier_shell/presentation/cashier_approval_dialog.dart';
+import 'package:pos_app/src/core/terminal_device_service.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

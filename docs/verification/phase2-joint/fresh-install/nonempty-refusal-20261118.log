@@ -1,0 +1,3 @@
+Stage: verify empty MySQL 8 database and acquire bootstrap lock
+Target database is not empty; initialization refused before writing anything.
+Bootstrap FAILED (IllegalStateException). Check the last stage above. Existing/partially initialized databases are never overwritten.

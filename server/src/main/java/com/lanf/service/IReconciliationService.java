@@ -19,11 +19,16 @@ public interface IReconciliationService {
 
     /**
      * 获取指定营业日的三层对账全景概览
-     * Layer 1: 订单 vs 内部支付台账
-     * Layer 2: 内部支付台账 vs 渠道对账单（若未导入账单强制标记 UNIMPORTED，绝不可显示已对平）
-     * Layer 3: 渠道账单 vs 手续费与结算净额
      */
     Map<String, Object> getReconciliationOverview(Integer shopId, String statDate);
+
+    /**
+     * 获取指定营业日区间 [startDate, endDate]（或单日 statDate）的三层对账全景概览
+     */
+    default Map<String, Object> getReconciliationOverview(Integer shopId, String statDate, String startDate, String endDate) {
+        String fallback = (statDate != null && !statDate.trim().isEmpty()) ? statDate : startDate;
+        return getReconciliationOverview(shopId, fallback);
+    }
 
     /**
      * 查询渠道账单导入批次列表
@@ -31,9 +36,26 @@ public interface IReconciliationService {
     List<ChannelStatementBatch> getBatches(Integer shopId, String statDate, String channel);
 
     /**
+     * 按营业日区间查询渠道账单导入批次列表
+     */
+    default List<ChannelStatementBatch> getBatches(Integer shopId, String statDate, String startDate, String endDate, String channel) {
+        String fallback = (statDate != null && !statDate.trim().isEmpty()) ? statDate : startDate;
+        return getBatches(shopId, fallback, channel);
+    }
+
+    /**
      * 查询对账差异处理单列表
      */
     List<ReconciliationCase> getCases(Integer shopId, String statDate, String status, String discrepancyType);
+
+    /**
+     * 按营业日区间查询对账差异处理单列表
+     */
+    default List<ReconciliationCase> getCases(Integer shopId, String statDate, String startDate, String endDate,
+                                              String status, String discrepancyType) {
+        String fallback = (statDate != null && !statDate.trim().isEmpty()) ? statDate : startDate;
+        return getCases(shopId, fallback, status, discrepancyType);
+    }
 
     /**
      * 处理/解决对账差异单

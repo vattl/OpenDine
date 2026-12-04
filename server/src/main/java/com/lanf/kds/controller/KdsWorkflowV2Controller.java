@@ -43,6 +43,8 @@ public class KdsWorkflowV2Controller {
     private HttpServletRequest request;
     @Autowired(required = false)
     private KdsMetricsService metricsService;
+    @Autowired(required = false)
+    private com.lanf.kds.service.CashierOfflineSyncService offlineSyncService;
 
     /**
      * 全量冷启动引导
@@ -313,6 +315,58 @@ public class KdsWorkflowV2Controller {
             log.error("[kds/v2] diagnostics/metrics failed", e);
             if (response != null) response.setStatus(500);
             return R.error(e.getMessage() != null ? e.getMessage() : "metrics 获取失败");
+        }
+    }
+
+    /**
+     * KDS-CA-2.0：云端恢复后按 client_line_uuid 权威映射并幂等重放离线划菜命令。
+     * POST /kds/v2/commands/replay-offline
+     */
+    @PostMapping("/commands/replay-offline")
+    public R replayOfflineCommands(@RequestBody Map<String, Object> body, HttpServletResponse response) {
+        try {
+            KdsDevice device = deviceAuth.requireDevice(request);
+            if (offlineSyncService == null) {
+                if (response != null) response.setStatus(503);
+                return R.error(503, "离线重放服务未启用");
+            }
+            if (body == null || !(body.get("commands") instanceof java.util.List)) {
+                if (response != null) response.setStatus(400);
+                return R.error(4000, "commands 必须为数组");
+            }
+            @SuppressWarnings("unchecked")
+            java.util.List<Map<String, Object>> commands =
+                    (java.util.List<Map<String, Object>>) body.get("commands");
+            return R.ok(offlineSyncService.replayOfflineKdsCommands(device, commands));
+        } catch (IllegalStateException e) {
+            if (response != null) response.setStatus(401);
+            return R.error(401, e.getMessage());
+        } catch (Exception e) {
+            log.error("[kds/v2] replay-offline failed", e);
+            if (response != null) response.setStatus(500);
+            return R.error(e.getMessage() != null ? e.getMessage() : "replay-offline 失败");
+        }
+    }
+
+    /**
+     * KDS-CA-2.0：查询离线菜品行 UUID 与云端正式明细 ID 映射。
+     * GET /kds/v2/offline/mappings
+     */
+    @GetMapping("/offline/mappings")
+    public R offlineMappings(@RequestParam(defaultValue = "200") int limit, HttpServletResponse response) {
+        try {
+            KdsDevice device = deviceAuth.requireDevice(request);
+            if (offlineSyncService == null) {
+                return R.ok().put("mappings", java.util.Collections.emptyList());
+            }
+            return R.ok(offlineSyncService.listLineMappings(device.getShop_id(), limit));
+        } catch (IllegalStateException e) {
+            if (response != null) response.setStatus(401);
+            return R.error(401, e.getMessage());
+        } catch (Exception e) {
+            log.error("[kds/v2] offline/mappings failed", e);
+            if (response != null) response.setStatus(500);
+            return R.error(e.getMessage() != null ? e.getMessage() : "offline/mappings 失败");
         }
     }
 }

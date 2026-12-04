@@ -1,8 +1,26 @@
 <template>
   <view class="page-container" :style="cssVars">
-    <!-- 固定的顶部店名和消息通知区域 -->
-    <view class="fixed-header">
-      <view class="top-name">
+    <!-- 固定顶部自定义导航 + 门店信息 + 堂食/打包切换 + 门店动态 -->
+    <view class="fixed-header" :style="{ paddingTop: navTopPx + 'px' }">
+      <!-- 自定义顶部导航行：对齐微信胶囊 -->
+      <view class="custom-nav-row" :style="{ height: navHeightPx + 'px', paddingRight: navRightGapPx + 'px' }">
+        <view class="nav-left-pill" @click="goToAiOrder">
+          <view class="menu-line-icon menu-icon-ai"></view>
+          <text class="nav-left-pill-text">AI 帮点</text>
+        </view>
+        <view class="nav-right-actions">
+          <view
+            class="nav-search-btn"
+            :class="{ 'nav-search-btn--active': showDishSearch }"
+            @click="toggleDishSearch"
+          >
+            <view class="menu-line-icon menu-icon-search"></view>
+          </view>
+        </view>
+      </view>
+
+      <!-- 门店名称 + 距离 + 堂食/打包分段胶囊 -->
+      <view class="store-header-row">
         <view
           class="shop-entry"
           :class="{ 'shop-entry--switchable': canSwitchShop }"
@@ -10,227 +28,340 @@
         >
           <view class="shop-entry-top">
             <text class="shop-entry-title">{{ displayMenuShopTitle }}</text>
+            <text v-if="canSwitchShop" class="shop-entry-chevron">›</text>
           </view>
-          <view
-            v-if="canSwitchShop"
-            class="shop-switch-hint"
-          >
-            <text v-if="shopKmPrefix" class="shop-km-prefix">{{ shopKmPrefix }}</text>
-            <text class="shop-switch-action">切换门店</text>
+          <view class="shop-dist-row" v-if="canSwitchShop || shopKmLineSingle">
+            <view class="menu-line-icon menu-icon-pin"></view>
+            <text v-if="canSwitchShop && shopKmPrefix" class="shop-km-text">{{ shopKmPrefix }}</text>
+            <text v-if="canSwitchShop" class="shop-switch-action">切换门店</text>
+            <text v-else-if="shopKmLineSingle" class="shop-km-text">{{ shopKmLineSingle }}</text>
           </view>
-          <text
-            v-else-if="!canSwitchShop && shopKmLineSingle"
-            class="shop-single-km"
-          >{{ shopKmLineSingle }}</text>
         </view>
-        <view class="top-name-options">
-          <view 
-            class="top-notice-option" 
-            :class="{ 'top-notice-option-active': dineInOrTakeOut === '堂食' }"
+
+        <view class="mode-segment">
+          <view
+            class="seg-item"
+            :class="{ 'seg-item--active': dineInOrTakeOut === '堂食' }"
             @click="confirmDiningType('堂食')"
           >堂食</view>
-          <view 
-            class="top-notice-option" 
-            :class="{ 'top-notice-option-active': dineInOrTakeOut === '打包' }"
+          <view
+            class="seg-item"
+            :class="{ 'seg-item--active': dineInOrTakeOut === '打包' }"
             @click="confirmDiningType('打包')"
           >打包</view>
         </view>
       </view>
-	  
-      <view class="top-notice" @click="openAnnouncementSheet">
-        <view class="top-notice-text-wrap">
-          <text class="top-notice-text">门店动态信息</text>
+
+      <!-- 门店动态与标签条 -->
+      <view class="promo-strip" @click="openAnnouncementSheet">
+        <view class="promo-tags">
+          <text class="promo-tag">门店公告</text>
+          <text class="promo-tag" v-if="currentShopBusinessHours">{{ currentShopBusinessHours }}</text>
+          <text class="promo-tag" v-else>{{ announcementBarText }}</text>
         </view>
-        <view class="top-notice-show">点击查看 ></view>
+        <text class="promo-more">点击查看 ∨</text>
+      </view>
+
+      <!-- 前端本地菜品搜索条 -->
+      <view class="search-drawer" v-if="showDishSearch">
+        <view class="search-input-box">
+          <view class="menu-line-icon menu-icon-search-sm"></view>
+          <input
+            class="search-input"
+            type="text"
+            v-model="dishSearchKeyword"
+            placeholder="搜索菜品名称，如：油边、鸡翅、套餐"
+            confirm-type="search"
+          />
+          <text
+            v-if="dishSearchKeyword"
+            class="search-clear"
+            @click.stop="clearDishSearch"
+          >清空</text>
+        </view>
       </view>
     </view>
 
-    <!-- 外层滚动容器：仅负责轮播区滚动，点餐区通过sticky吸顶 -->
-    <scroll-view 
-      class="main-scroll" 
+    <!-- 外层滚动容器：轮播区 + 点餐区 -->
+    <scroll-view
+      class="main-scroll"
+      :style="{ paddingTop: headerHeightPx + 'px' }"
       scroll-y
       ref="outerScroll"
-	  :scroll-into-view="scroll_into"
+      :scroll-into-view="scroll_into"
       @scroll="onMainScroll"
       :scroll-with-animation="true"
     >
-      <!-- 轮播区 -->
-      <view class="swiper-container" id="carousel-top">
-        <OrangeSwiper
-          :key="'menu-carousel-' + menuCarouselShopId"
-          ref="menuCarousel"
-          @swiperDataChange="handleSwiperDataChange"
-        ></OrangeSwiper>
+      <!-- 轮播区（紧凑圆角横幅） -->
+      <view
+        class="swiper-container"
+        :class="{ 'swiper-container--empty': !hasMenuBanner }"
+        id="carousel-top"
+        v-if="!dishSearchKeyword"
+      >
+        <view class="swiper-inner-card">
+          <OrangeSwiper
+            :key="'menu-carousel-' + menuCarouselShopId"
+            ref="menuCarousel"
+            @swiperDataChange="handleSwiperDataChange"
+          ></OrangeSwiper>
+        </view>
       </view>
-      
-      <!-- 点餐区：使用sticky吸顶，核心优化区域 -->
-      <view class="commodity-wrapper" ref="commodityWrapper">
+
+      <!-- 点餐区：左右分栏 -->
+      <view
+        class="commodity-wrapper"
+        :class="{ 'commodity-wrapper--no-banner': !hasMenuBanner }"
+        :style="{ top: headerHeightPx + 'px' }"
+        ref="commodityWrapper"
+      >
         <view class="commodity">
           <!-- 左侧分类导航：吸顶时隐藏，由页面级 fixed 层显示 -->
-          <view class="order-left sticky-sidebar" :class="{ 'order-left-hidden': leftSidebarFixed }">
-            <scroll-view 
-              scroll-y="true" 
-              class="scroll-Hei" 
-              :scroll-with-animation="true" 
+          <view
+            v-if="!dishSearchKeyword"
+            class="order-left sticky-sidebar"
+            :class="{ 'order-left-hidden': leftSidebarFixed }"
+            :style="{ height: orderViewHeightPx + 'px' }"
+          >
+            <scroll-view
+              scroll-y="true"
+              class="scroll-Hei"
+              :scroll-with-animation="true"
               enhanced
               show-scrollbar="false"
-			  
             >
-              <block v-for="(item,index) in itemize" :key="index">
-                <view 
-                  class="itemize-text" 
-                  :class="{active: index == trigger}" 
+              <block v-for="(item,index) in displayItemize" :key="index">
+                <view
+                  class="itemize-text"
+                  :class="{ active: index == trigger, 'itemize-text--recommend': item.isRecommend }"
                   @click="itemIze(index,item.cid)"
                 >
-                  <text>{{item.value}}</text>
-                  <text v-if="item.sele_quantity > 0">{{item.sele_quantity}}</text>
+                  <text v-if="item.isRecommend" class="itemize-rec-dot">★</text>
+                  <text class="itemize-label">{{ item.value }}</text>
+                  <text class="itemize-badge" v-if="item.sele_quantity > 0">{{ item.sele_quantity }}</text>
                 </view>
               </block>
             </scroll-view>
           </view>
 
           <!-- 右侧商品列表 -->
-          <view class="order-right">
-            
-              <block v-for="(item,index) in goods" :key="index">
-                <view :id="item.cid" class="rig-height">
-                  <view class="classif">{{item.label}}</view>
-                  <view 
-                    class="classif-goods" 
-                    v-for="(itemgood,good_index) in item.dishList" 
-                    :key="good_index"
-                    @click="dishOnShelf(itemgood) ? openComboOrDish(index,good_index,item.cid,itemgood) : showNotOnSaleTip()"
-                    :class="{ 'not-on-sale': !dishCanOrder(itemgood) }"
-                  >
-                    <view class="goods-image">
-                      <image
-                        v-if="itemgood.image"
-                        :src="dishImageUrlList(itemgood.image)"
-                        mode="aspectFill"
-                        class="real-img"
-                        lazy-load
-                      ></image>
-                      <image
-                        v-else
-                        :src="staticUrl('images/default-avatar.png')"
-                        mode="aspectFill"
-                        class="placeholder-img"
-                      ></image>
-                    </view>
-                    
-                    <view class="goods-Price">
-                      <view class="goods-name">
-                        <text class="Bold">{{itemgood.name}}</text>
-                        <text class="Thinning">已售 {{itemgood.monthlysale}}</text>
+          <view class="order-right" :class="{ 'order-right--full': !!dishSearchKeyword }">
+            <view v-if="dishSearchKeyword && filteredGoods.length === 0" class="search-empty">
+              <text class="search-empty-title">未找到“{{ dishSearchKeyword }}”相关菜品</text>
+              <text class="search-empty-reset" @click="clearDishSearch">查看全部菜品</text>
+            </view>
+
+            <block v-for="(item,index) in filteredGoods" :key="index">
+              <view :id="item.cid" class="rig-height">
+                <view class="classif">{{ item.label }}</view>
+                <view
+                  class="classif-goods"
+                  v-for="(itemgood,good_index) in item.dishList"
+                  :key="good_index"
+                  @click="dishOnShelf(itemgood) ? openComboOrDish(itemgood._catIndex != null ? itemgood._catIndex : index, itemgood._dishIndex != null ? itemgood._dishIndex : good_index, itemgood._cid || item.cid, itemgood) : showNotOnSaleTip()"
+                  :class="{ 'not-on-sale': !dishCanOrder(itemgood) }"
+                >
+                  <view class="goods-image">
+                    <image
+                      v-if="itemgood.image"
+                      :src="dishImageUrlList(itemgood.image)"
+                      mode="aspectFill"
+                      class="real-img"
+                      lazy-load
+                    ></image>
+                    <image
+                      v-else
+                      :src="staticUrl('images/default-avatar.png')"
+                      mode="aspectFill"
+                      class="placeholder-img"
+                    ></image>
+                    <text v-if="isComboDish(itemgood)" class="dish-combo-chip">套餐</text>
+                  </view>
+
+                  <view class="goods-Price">
+                    <view class="goods-name">
+                      <text class="Bold">{{ itemgood.name }}</text>
+                      <view class="dish-rec-tags" v-if="itemgood._recommendReason || itemgood._recommendAdminTag || itemgood.recommend_tag">
+                        <text v-if="itemgood._recommendReason" class="dish-rec-tag dish-rec-tag--history">{{ itemgood._recommendReason }}</text>
+                        <text v-if="itemgood._recommendAdminTag || itemgood.recommend_tag" class="dish-rec-tag dish-rec-tag--admin">{{ itemgood._recommendAdminTag || itemgood.recommend_tag }}</text>
                       </view>
+                      <text class="Thinning">已售 {{ itemgood.monthlysale || 0 }}</text>
+                    </view>
+                    <view class="dish-foot-row">
                       <view class="unit-price">
                         <text class="Symbol">¥</text>
-                        <text class="Unitprice">{{itemgood.unitprice}}</text>
-                        <text class="unit">/{{itemgood.unit}}</text>
+                        <text class="Unitprice">{{ itemgood.unitprice }}</text>
+                        <text class="unit">/{{ itemgood.unit }}</text>
                       </view>
-                    </view>
-                    
-                    <view class="quantity">
-                      <view class="quantity-badge" v-if="itemgood.quantity > 0">
-                        <text>{{ itemgood.quantity }}</text>
+
+                      <view class="quantity">
+                        <view class="quantity-badge" v-if="itemgood.quantity > 0">
+                          <text>{{ itemgood.quantity }}</text>
+                        </view>
+                        <view v-if="dishCanOrder(itemgood)">
+                          <button
+                            class="spec-btn"
+                            @click.stop="openComboOrDish(itemgood._catIndex != null ? itemgood._catIndex : index, itemgood._dishIndex != null ? itemgood._dishIndex : good_index, itemgood._cid || item.cid, itemgood)"
+                          >
+                            {{ isComboDish(itemgood) ? '选套餐' : '选规格' }}
+                          </button>
+                        </view>
+                        <view v-else-if="dishSoldOut(itemgood)" class="spec-soldout-tag">已售罄</view>
                       </view>
-                      <view v-if="dishCanOrder(itemgood)">
-                        <button 
-                          class="spec-btn" 
-                          @click.stop="openComboOrDish(index,good_index,item.cid,itemgood)"
-                        >
-                          {{ isComboDish(itemgood) ? '选套餐' : '选规格' }}
-                        </button>
-                      </view>
-                      <view v-else-if="dishSoldOut(itemgood)" class="spec-soldout-tag">已售罄</view>
                     </view>
                   </view>
                 </view>
-              </block>
-              <!-- 底部留白 -->
-              <view style="height: 400rpx;"></view>
-            
+              </view>
+            </block>
+            <!-- 底部留白 -->
+            <view style="height: 360rpx;"></view>
           </view>
         </view>
       </view>
     </scroll-view>
 
     <!-- 吸顶时显示的左侧分类（放在 scroll-view 外，fixed 才生效） -->
-    <view 
-      v-if="leftSidebarFixed" 
+    <view
+      v-if="leftSidebarFixed && !dishSearchKeyword"
       class="left-sidebar-fixed-layer"
+      :style="{ top: headerHeightPx + 'px', height: orderViewHeightPx + 'px' }"
     >
-      <scroll-view 
-        scroll-y 
+      <scroll-view
+        scroll-y
         class="scroll-Hei fixed-sidebar-scroll"
         :scroll-with-animation="true"
         show-scrollbar="false"
       >
-        <block v-for="(item, index) in itemize" :key="index">
-          <view 
-            class="itemize-text" 
-            :class="{ active: index == trigger }" 
+        <block v-for="(item, index) in displayItemize" :key="index">
+          <view
+            class="itemize-text"
+            :class="{ active: index == trigger, 'itemize-text--recommend': item.isRecommend }"
             @click="itemIze(index, item.cid)"
           >
-            <text>{{ item.value }}</text>
-            <text v-if="item.sele_quantity > 0">{{ item.sele_quantity }}</text>
+            <text v-if="item.isRecommend" class="itemize-rec-dot">★</text>
+            <text class="itemize-label">{{ item.value }}</text>
+            <text class="itemize-badge" v-if="item.sele_quantity > 0">{{ item.sele_quantity }}</text>
           </view>
         </block>
       </scroll-view>
     </view>
 
-    <!-- 非营业：底部红条与顶部一致，点击复用门店公告（GET /announcement/list 实时拉取，营业时间由后台公告维护） -->
+    <!-- 非营业：底部深色半透明条（对齐参考图），点击复用门店公告 -->
     <view
       class="place-order-Business place-order-Business--notice"
       v-if="isNonBusinessHours"
       @tap="openAnnouncementSheet"
     >
       <view class="Business-notice-main">
-        <text class="Business-notice-title">未营业</text>
-        <text class="Business-notice-sub">点击查看门店营业时间</text>
-      </view>
-    </view>
-    
-    <!-- 底部操作栏 -->
-    <view class="order-bottom" v-if="!isNonBusinessHours">
-      <view class="Shopping" style="width: 115rpx;">
-        <view class="Shopping-left" @click="pop_Shopping">
-          <image :src="staticUrl('tab/gouwuche.png')" mode="widthFix"></image>
-        </view>
-        <view class="Shopping-number" v-if="total_quantity > 0">{{total_quantity}}</view>
-      </view>
-      <view class="Shopping-title" v-if="total_quantity > 0">已点{{total_quantity}}份菜品</view>
-      
-      <view class="place-order" @click="goToConfirmOrder" v-if="!needScanTable" >
-        <button :disabled="total_quantity === 0">
-          {{order_no ? '加菜' : '选好了'}}
-        </button>
-      </view>
-      <view class="place-order" @click="scanCode" v-if="needScanTable">
-        <button plain="true">
-          扫台号
-        </button>
+        <text class="Business-notice-title">
+          {{ currentShopBusinessHours ? ('营业时间: ' + currentShopBusinessHours + ' · 点击查看门店动态') : '当前未营业 · 点击查看门店营业时间' }}
+        </text>
       </view>
     </view>
 
+    <!-- 底部悬浮深色购物车胶囊（营业中） -->
+    <view class="order-bottom-wrap" v-if="!isNonBusinessHours">
+      <view class="table-cart-live-bar" v-if="dineInOrTakeOut === '堂食' && table_number && !order_no">
+        <view class="table-cart-live-dot"></view>
+        <text class="table-cart-live-text">
+          {{ tableCartOnlineCount > 1 ? (table_number + '号桌同桌点餐中 · ' + tableCartOnlineCount + '人实时同步') : (table_number + '号桌 · 扫同桌码即可一起点') }}
+        </text>
+      </view>
+      <view class="order-bottom-pill">
+        <view class="cart-pill-left" @click="pop_Shopping">
+          <view class="cart-bag-box">
+            <view class="menu-line-icon menu-icon-bag"></view>
+            <view class="cart-bag-badge" v-if="total_quantity > 0">{{ total_quantity }}</view>
+          </view>
+          <view class="cart-price-col">
+            <text class="cart-price-main" v-if="total_quantity > 0">¥{{ cartTotalPriceDisplay }}</text>
+            <text class="cart-price-empty" v-else>暂未选购菜品</text>
+            <text class="cart-price-sub" v-if="total_quantity > 0">已点 {{ total_quantity }} 份菜品</text>
+          </view>
+        </view>
+
+        <view class="place-order" @click="goToConfirmOrder" v-if="!needScanTable">
+          <button
+            class="cart-submit-btn"
+            :class="{ 'cart-submit-btn--disabled': total_quantity === 0 }"
+            :disabled="total_quantity === 0"
+          >
+            {{ order_no ? '加菜' : '选好了' }}
+          </button>
+        </view>
+        <view class="place-order" @click="scanCode" v-if="needScanTable">
+          <button class="cart-submit-btn cart-submit-btn--scan" plain="true">
+            扫台号
+          </button>
+        </view>
+      </view>
+    </view>
 
     <global-activity-popup ref="globalActivityPopup" />
+    <global-loading />
 
-    <!-- 距离过远提示：红色强调，避免误关 -->
+    <!-- 距离过远提示：红色强调 + 地图标记 + 突出城市名 + 倒计时防误触 -->
     <view class="far-shop-modal-root" v-if="showFarShopModal">
       <view class="far-shop-modal-mask"></view>
       <view class="far-shop-modal-panel" @click.stop>
-        <view class="far-shop-modal-title">距离过远提醒</view>
-        <view class="far-shop-modal-text">
-          当前门店
-          <text class="far-shop-modal-shop-name">「{{ displayMenuShopTitle || '未识别门店' }}」</text>
-          距离较远（约{{ farShopKmText }}公里），请确认门店后再下单
-        </view>
-        <view class="far-shop-modal-actions">
-          <view class="far-shop-btn far-shop-btn-confirm" @click="handleFarShopModalConfirm">继续下单</view>
-          <view class="far-shop-btn far-shop-btn-cancel" @click="handleFarShopModalCancel">
-            {{ canSwitchShop ? '切换门店' : '取消' }}
+        <view class="far-shop-modal-title">⚠️ 距离较远 / 跨区域下单提示</view>
+
+        <!-- 突出城市名横幅 -->
+        <view class="far-shop-city-banner">
+          <view class="far-shop-city-badge">
+            <text class="far-shop-city-badge-icon">📍</text>
+            <text class="far-shop-city-badge-text">选定门店所属城市</text>
           </view>
+          <view class="far-shop-city-name">【{{ currentShopCityText }}】</view>
+          <view class="far-shop-dist-row">
+            距您当前位置约 <text class="far-shop-dist-strong">{{ farShopKmText }}</text> 公里
+          </view>
+        </view>
+
+        <!-- 门店详细名称与地址 -->
+        <view class="far-shop-meta-box">
+          <view class="far-shop-meta-row">
+            <text class="far-shop-meta-label">选定门店：</text>
+            <text class="far-shop-meta-val far-shop-meta-shop">{{ displayMenuShopTitle }}</text>
+          </view>
+          <view class="far-shop-meta-row" v-if="currentShopAddress && currentShopAddress !== '暂未提供'">
+            <text class="far-shop-meta-label">详细地址：</text>
+            <text class="far-shop-meta-val">{{ currentShopAddress }}</text>
+          </view>
+        </view>
+
+        <!-- 地图标记 -->
+        <view class="far-shop-map-wrap" v-if="hasFarShopMapCoords">
+          <map
+            id="far-shop-map"
+            class="far-shop-map"
+            :latitude="farShopMapCenter.lat"
+            :longitude="farShopMapCenter.lng"
+            :scale="farShopMapScale"
+            :markers="farShopMapMarkers"
+            :include-points="farShopIncludePoints"
+            :show-location="false"
+            :enable-scroll="true"
+            :enable-zoom="true"
+          ></map>
+        </view>
+
+        <view class="far-shop-notice-text">
+          系统检测到您距离该门店较远，请仔细核对所在城市与门店，避免跨城选错造成损失！
+        </view>
+
+        <view class="far-shop-modal-actions">
+          <button class="far-shop-btn far-shop-btn-cancel" @click="handleFarShopModalCancel">
+            {{ canSwitchShop ? '切换正确门店' : '取消' }}
+          </button>
+          <button
+            class="far-shop-btn far-shop-btn-confirm"
+            :class="{ 'far-shop-btn-disabled': !farShopCanConfirm }"
+            :disabled="!farShopCanConfirm"
+            @click="handleFarShopModalConfirm"
+          >
+            {{ farShopCanConfirm ? '确认并继续下单' : '继续下单 (' + farShopCountdown + 's)' }}
+          </button>
         </view>
       </view>
     </view>
@@ -274,6 +405,10 @@
         </scroll-view>
       </view>
     </view>
+    <inline-auth-sheet
+      ref="authSheet"
+      @login-success="onForceLoginSuccess"
+    />
   </view>
 </template>
 
@@ -303,6 +438,7 @@ import {
   stopMenuCatalogSocket,
   isMenuCatalogSocketConnected,
 } from '../../utils/menuCatalogSocket.js';
+import { tableCartClient } from '../../utils/tableCartSocket.js';
 import {
   getCurrentShopId,
   getCurrentShopSnapshot,
@@ -317,7 +453,7 @@ import {
   buildShopBusinessHoursLabel,
   buildShopTakeoutHoursLabel,
 } from '../../utils/shopContext.js';
-import { distanceUserToShopKm } from '../../utils/geoDistance.js';
+import { distanceUserToShopKm, extractShopCity } from '../../utils/geoDistance.js';
 import { dishSoldOut, dishCanOrder, dishOnShelf, normalizeSoldOut } from '../../utils/dishSale.js';
 import { isComboDish, recalcComboCartLineTotal } from '../../utils/comboMeal.js';
 import { staticUrl } from "../../utils/staticAssetUrl.js";
@@ -342,6 +478,7 @@ export default {
       itemize: [],      // 类目
       trigger: 0,       // 类目选中的值
       goods: [],        // 所有菜品
+      frequentDishes: [], // 当前用户在本店历史常点菜品（/order/frequentDishes）
       heightset: [],    // 存储右边每一个分类菜品的高度
       tophei: 0,        // 滚动时距离顶部的高度
       scroll_into: '',
@@ -356,15 +493,24 @@ export default {
       isSubmitting: false, // 提交状态
       isReview: false,
       table_number: '',
+      unsettledOrderNo: '',
+      tableCartOnlineCount: 1,
+      _applyingRemoteTableCart: false,
+      showForceLoginSheet: false,
       showDiningModal: false,
       currentIndex: 0,
       autoPlayInterval: 3000,  // 自动轮播间隔(毫秒)
       systemInfo: {}, // 系统信息
-      cssVars: {}, // 动态CSS变量
+      cssVars: '', // 动态CSS变量字符串（兼容小程序内联style）
+      navTopPx: 44,
+      navHeightPx: 32,
+      navRightGapPx: 100,
+      headerHeightPx: 168,
+      orderViewHeightPx: 480,
       swiperChildData: {
         topCarouselList: null,
         bottomCarouselList: null,
-        isEmpty: false
+        isEmpty: true
       },
 	  scrollAutoTriggered: false,
 	  swiperRealHeight: 0, 
@@ -410,12 +556,272 @@ export default {
       /** 距离过远确认弹窗 */
       showFarShopModal: false,
       farShopKmText: '',
+      farShopCountdown: 3,
+      farShopCanConfirm: false,
+      _farShopTimer: null,
+      userLocation: null,
+      showDishSearch: false,
+      dishSearchKeyword: '',
     }
   },
   computed: {
+    hasMenuBanner() {
+      if (this.dishSearchKeyword) return false;
+      const d = this.swiperChildData;
+      if (!d || d.isEmpty) return false;
+      const topLen = Array.isArray(d.topCarouselList) ? d.topCarouselList.length : 0;
+      const bottomLen = Array.isArray(d.bottomCarouselList) ? d.bottomCarouselList.length : 0;
+      return topLen > 0 || bottomLen > 0;
+    },
+    hasFarShopMapCoords() {
+      const lat = Number(this.currentShopLatitude);
+      const lng = Number(this.currentShopLongitude);
+      return Number.isFinite(lat) && Number.isFinite(lng) && lat > 0 && lng > 0;
+    },
+    currentShopCityText() {
+      return extractShopCity(this.currentShopAddress, this.displayMenuShopTitle);
+    },
+    farShopMapCenter() {
+      const sLat = Number(this.currentShopLatitude);
+      const sLng = Number(this.currentShopLongitude);
+      const u = this.userLocation;
+      if (u && Number.isFinite(Number(u.latitude)) && Number.isFinite(Number(u.longitude))) {
+        const uLat = Number(u.latitude);
+        const uLng = Number(u.longitude);
+        return {
+          lat: (sLat + uLat) / 2,
+          lng: (sLng + uLng) / 2,
+        };
+      }
+      return {
+        lat: sLat || 22.762779,
+        lng: sLng || 112.973348,
+      };
+    },
+    farShopMapMarkers() {
+      if (!this.hasFarShopMapCoords) return [];
+      const sLat = Number(this.currentShopLatitude);
+      const sLng = Number(this.currentShopLongitude);
+      const markers = [
+        {
+          id: 1,
+          latitude: sLat,
+          longitude: sLng,
+          width: 32,
+          height: 32,
+          callout: {
+            content: "📍 选定门店：" + this.displayMenuShopTitle + "\n【" + this.currentShopCityText + "】",
+            color: "#cf1322",
+            fontSize: 12,
+            borderRadius: 6,
+            bgColor: "#ffffff",
+            padding: 8,
+            display: "ALWAYS",
+            textAlign: "center",
+          },
+        },
+      ];
+      const u = this.userLocation;
+      if (u && Number.isFinite(Number(u.latitude)) && Number.isFinite(Number(u.longitude))) {
+        const kmText = this.farShopKmText ? "距店约 " + this.farShopKmText + " km" : "您的位置";
+        markers.push({
+          id: 2,
+          latitude: Number(u.latitude),
+          longitude: Number(u.longitude),
+          width: 28,
+          height: 28,
+          callout: {
+            content: "👤 您的当前位置\n（" + kmText + "）",
+            color: "#1890ff",
+            fontSize: 11,
+            borderRadius: 6,
+            bgColor: "#ffffff",
+            padding: 6,
+            display: "ALWAYS",
+            textAlign: "center",
+          },
+        });
+      }
+      return markers;
+    },
+    farShopIncludePoints() {
+      if (!this.hasFarShopMapCoords) return [];
+      const sLat = Number(this.currentShopLatitude);
+      const sLng = Number(this.currentShopLongitude);
+      const points = [{ latitude: sLat, longitude: sLng }];
+      const u = this.userLocation;
+      if (u && Number.isFinite(Number(u.latitude)) && Number.isFinite(Number(u.longitude))) {
+        points.push({ latitude: Number(u.latitude), longitude: Number(u.longitude) });
+      }
+      return points;
+    },
+    farShopMapScale() {
+      const km = Number(this.farShopKmText || this.kmToCurrentShop || 0);
+      if (km > 100) return 6;
+      if (km > 50) return 8;
+      if (km > 20) return 10;
+      if (km > 5) return 12;
+      return 14;
+    },
     displayMenuShopTitle() {
       const n = (this.menuHeaderShopName || '').trim();
       return n || '老肥油边王(松源海鲜街)';
+    },
+    cartTotalPriceDisplay() {
+      const list = Array.isArray(this.shopping_card) ? this.shopping_card : [];
+      const sum = list.reduce((acc, item) => {
+        const lineTotal = Number(item && item.total_price);
+        if (Number.isFinite(lineTotal) && lineTotal > 0) return acc + lineTotal;
+        const up = Number(item && item.unitprice) || 0;
+        const qty = Number(item && item.quantity) || 0;
+        return acc + up * qty;
+      }, 0);
+      return (Math.round(sum * 100) / 100).toFixed(2);
+    },
+    recommendCategory() {
+      const list = Array.isArray(this.goods) ? this.goods : [];
+      if (!list.length) return null;
+      const byId = new Map();
+      const byName = new Map();
+      const adminTagged = [];
+      list.forEach((cat, ci) => {
+        const dishes = Array.isArray(cat.dishList) ? cat.dishList : [];
+        dishes.forEach((d, di) => {
+          if (!d || !this.dishOnShelf(d)) return;
+          const entry = { dish: d, ci, di, cid: cat.cid };
+          if (d.id != null && !byId.has(Number(d.id))) {
+            byId.set(Number(d.id), entry);
+          }
+          const nm = String(d.name || '').trim();
+          if (nm && !byName.has(nm)) {
+            byName.set(nm, entry);
+          }
+          const rtag = String(d.recommend_tag || '').trim();
+          if (rtag) {
+            adminTagged.push({ ...entry, rtag });
+          }
+        });
+      });
+
+      const MAX_FREQUENT_ITEMS = 5;
+      const MAX_TOTAL_RECOMMEND = 8;
+      const seenIds = new Set();
+      const recItems = [];
+      const freqList = Array.isArray(this.frequentDishes) ? this.frequentDishes : [];
+      const resolvedFreq = [];
+      freqList.forEach(f => {
+        if (!f) return;
+        let hit = null;
+        if (f.dish_id != null && byId.has(Number(f.dish_id))) {
+          hit = byId.get(Number(f.dish_id));
+        } else if (f.dish_name && byName.has(String(f.dish_name).trim())) {
+          hit = byName.get(String(f.dish_name).trim());
+        }
+        if (!hit) return;
+        const uid = hit.dish.id != null ? `id:${hit.dish.id}` : `name:${hit.dish.name}`;
+        if (seenIds.has(uid)) return;
+        seenIds.add(uid);
+        resolvedFreq.push({
+          hit,
+          cnt: Number(f.order_count || 0),
+        });
+      });
+
+      // 优先展示复购 >= 2 次的常点菜；若不足 3 道再最多补 2 道单次点过的菜，历史常点总上限 5 道
+      const repeatItems = resolvedFreq.filter(x => x.cnt >= 2).slice(0, MAX_FREQUENT_ITEMS);
+      const onceQuota = repeatItems.length < 3 ? Math.min(2, MAX_FREQUENT_ITEMS - repeatItems.length) : 0;
+      const onceItems = onceQuota > 0
+        ? resolvedFreq.filter(x => x.cnt < 2).slice(0, onceQuota)
+        : [];
+      const chosenFreq = [...repeatItems, ...onceItems];
+      const chosenIds = new Set();
+      chosenFreq.forEach(({ hit, cnt }) => {
+        const uid = hit.dish.id != null ? `id:${hit.dish.id}` : `name:${hit.dish.name}`;
+        chosenIds.add(uid);
+        const rtag = String(hit.dish.recommend_tag || '').trim();
+        recItems.push({
+          ...hit.dish,
+          _catIndex: hit.ci,
+          _dishIndex: hit.di,
+          _cid: hit.cid,
+          _recommendReason: cnt >= 2 ? `点过 ${cnt} 次` : '之前点过',
+          _recommendAdminTag: rtag,
+        });
+      });
+
+      adminTagged.forEach(hit => {
+        const uid = hit.dish.id != null ? `id:${hit.dish.id}` : `name:${hit.dish.name}`;
+        if (chosenIds.has(uid)) return;
+        chosenIds.add(uid);
+        recItems.push({
+          ...hit.dish,
+          _catIndex: hit.ci,
+          _dishIndex: hit.di,
+          _cid: hit.cid,
+          _recommendReason: '',
+          _recommendAdminTag: hit.rtag,
+        });
+      });
+
+      // 合并总数上限 8 道（若后台推荐菜本身超过 8 道则保留全部后台推荐菜，仅裁剪历史常点）
+      let finalItems = recItems;
+      if (recItems.length > MAX_TOTAL_RECOMMEND) {
+        const adminOnly = recItems.filter(d => d._recommendAdminTag);
+        const freqOnly = recItems.filter(d => !d._recommendAdminTag);
+        const keepFreq = Math.max(0, MAX_TOTAL_RECOMMEND - adminOnly.length);
+        finalItems = [...freqOnly.slice(0, keepFreq), ...adminOnly];
+      }
+
+      if (!finalItems.length) return null;
+      return {
+        cid: 'cat_recommend',
+        label: '为你推荐',
+        isRecommend: true,
+        dishList: finalItems,
+      };
+    },
+    displayItemize() {
+      const base = Array.isArray(this.itemize) ? this.itemize : [];
+      if (!this.recommendCategory) return base;
+      return [
+        {
+          cid: 'cat_recommend',
+          value: '推荐',
+          sele_quantity: 0,
+          isRecommend: true,
+        },
+        ...base,
+      ];
+    },
+    filteredGoods() {
+      const list = Array.isArray(this.goods) ? this.goods : [];
+      const kw = String(this.dishSearchKeyword || '').trim().toLowerCase();
+      if (!kw) {
+        return this.recommendCategory ? [this.recommendCategory, ...list] : list;
+      }
+      const out = [];
+      list.forEach((cat, ci) => {
+        const dishes = Array.isArray(cat.dishList) ? cat.dishList : [];
+        const matched = [];
+        dishes.forEach((d, di) => {
+          const name = String((d && d.name) || '').toLowerCase();
+          if (name.includes(kw)) {
+            matched.push({
+              ...d,
+              _catIndex: ci,
+              _dishIndex: di,
+              _cid: cat.cid,
+            });
+          }
+        });
+        if (matched.length > 0) {
+          out.push({
+            ...cat,
+            dishList: matched,
+          });
+        }
+      });
+      return out;
     },
     total_quantity() {
       return this.shopping_card.reduce((sum, item) => sum + item.quantity, 0);
@@ -460,6 +866,116 @@ export default {
     },
   },
   methods: {
+    joinDining() {
+      wx.showToast({
+        title: '同桌伙伴直接扫同一桌台码即可一起点',
+        icon: 'none'
+      });
+    },
+    isTableCartSyncActive() {
+      return this.dineInOrTakeOut === '堂食' && !!String(this.table_number || '').trim() && !this.order_no;
+    },
+    initTableCartSync() {
+      if (!this.isTableCartSyncActive()) {
+        this.stopTableCartSync();
+        return;
+      }
+      const sid = Number(getCurrentShopId()) || 1;
+      const tn = String(this.table_number).trim();
+      const nick = (app && app.globalData && app.globalData.userInfo && app.globalData.userInfo.name) || '';
+      tableCartClient.connect({
+        shopId: sid,
+        tableNumber: tn,
+        nickname: nick,
+        onPresence: (cnt) => {
+          this.tableCartOnlineCount = Math.max(1, Number(cnt) || 1);
+        },
+        onSnapshot: (snapshot) => {
+          if (!snapshot) return;
+          const remoteItems = Array.isArray(snapshot.items) ? snapshot.items : [];
+          if (remoteItems.length > 0 || Number(snapshot.version || 0) > 0) {
+            this.applyRemoteTableCart(remoteItems);
+          } else if (Array.isArray(this.shopping_card) && this.shopping_card.length > 0) {
+            // 本机已有预选菜品且服务端该桌购物车为空，反向同步给同桌
+            this.pushTableCartIfNeeded(true);
+          }
+        },
+        onCartUpdated: (snapshot) => {
+          if (!snapshot) return;
+          const remoteItems = Array.isArray(snapshot.items) ? snapshot.items : [];
+          this.applyRemoteTableCart(remoteItems);
+        },
+        onOrderSubmitted: (data) => {
+          const orderNo = data && data.order_no ? String(data.order_no) : '';
+          this._applyingRemoteTableCart = true;
+          try {
+            this.empty_data();
+          } finally {
+            this._applyingRemoteTableCart = false;
+          }
+          wx.showToast({ title: '同桌伙伴已提交订单', icon: 'none' });
+          const tnEncoded = encodeURIComponent(String(this.table_number || '').trim());
+          const orderPart = orderNo ? `&order_no=${encodeURIComponent(orderNo)}` : '';
+          setTimeout(() => {
+            wx.reLaunch({
+              url: `/packageOther/order-details/details?table_number=${tnEncoded}${orderPart}`
+            });
+          }, 300);
+        },
+      });
+    },
+    stopTableCartSync() {
+      tableCartClient.disconnect();
+      this.tableCartOnlineCount = 1;
+    },
+    applyRemoteTableCart(remoteItems) {
+      this._applyingRemoteTableCart = true;
+      try {
+        // 先归零菜单列表与分类角标，再按远端快照重算，确保删菜与清空实时同步
+        if (Array.isArray(this.itemize)) {
+          this.itemize.forEach((cat) => this.$set(cat, 'sele_quantity', 0));
+        }
+        if (Array.isArray(this.goods)) {
+          this.goods.forEach((cat) => {
+            if (cat && Array.isArray(cat.dishList)) {
+              cat.dishList.forEach((d) => this.$set(d, 'quantity', 0));
+            }
+          });
+        }
+        const list = Array.isArray(remoteItems) ? remoteItems : [];
+        // 按当前菜单索引修正 index / good_index / cid，兼容不同手机端分类位置
+        const remapped = list.map((it) => {
+          if (it && it.id != null && typeof this.findDishInGoodsById === 'function') {
+            const hit = this.findDishInGoodsById(it.id);
+            if (hit) {
+              return {
+                ...it,
+                index: hit.catIndex,
+                good_index: hit.dishIndex,
+                cid: hit.cid != null ? hit.cid : it.cid,
+              };
+            }
+          }
+          return it;
+        });
+        this.shopping_card = remapped;
+        if (remapped.length > 0) {
+          wx.setStorageSync('shopping_cart', remapped);
+          this.updateCar();
+        } else {
+          wx.removeStorageSync('shopping_cart');
+          this.pop_Shopping(false);
+        }
+      } finally {
+        this._applyingRemoteTableCart = false;
+      }
+    },
+    pushTableCartIfNeeded(immediate = false) {
+      if (this._applyingRemoteTableCart || !this.isTableCartSyncActive()) {
+        return;
+      }
+      tableCartClient.pushCart(this.shopping_card || [], { immediate });
+    },
     staticUrl,
     announcementItemKey(a, idx) {
       return a && a.id != null ? `ann-${a.id}` : `ann-i-${idx}`;
@@ -635,7 +1151,9 @@ export default {
           const lat = Number(res && res.latitude);
           const lng = Number(res && res.longitude);
           if (Number.isFinite(lat) && Number.isFinite(lng)) {
-            resolve({ latitude: lat, longitude: lng });
+            const loc = { latitude: lat, longitude: lng };
+            this.userLocation = loc;
+            resolve(loc);
             return true;
           }
           return false;
@@ -704,6 +1222,7 @@ export default {
 
         this.shopListCount = shops.length;
         const userLoc = await this.fetchUserLocationForMenu();
+        if (userLoc) this.userLocation = userLoc;
         const manualPick = !!wx.getStorageSync(MENU_SHOP_MANUAL_KEY);
         const qrBound = isShopBoundFromQr();
         syncLocalShopFromOpenList(shops);
@@ -748,40 +1267,105 @@ export default {
     },
     // 接收轮播组件的基础数据
     handleSwiperDataChange(emitData) {
-      this.swiperChildData = emitData;
-      // 如果轮播为空，重新计算高度
-      if (emitData.isEmpty) {
-        this.calculateCssVars();
+      this.swiperChildData = emitData || { topCarouselList: [], bottomCarouselList: [], isEmpty: true };
+      if (!this.hasMenuBanner) {
+        this.swiperRealHeight = 0;
+      } else {
+        this.getSwiperRealHeight();
       }
+      this.calculateCssVars();
     },
     
-    // 计算并设置CSS变量（核心：高度补偿）
+    goToAiOrder() {
+      wx.navigateTo({
+        url: '/packageOther/ai-order-chat/ai-order-chat',
+      });
+    },
+    toggleDishSearch() {
+      this.showDishSearch = !this.showDishSearch;
+      if (!this.showDishSearch) {
+        this.dishSearchKeyword = '';
+      }
+      this.calculateCssVars();
+    },
+    clearDishSearch() {
+      this.dishSearchKeyword = '';
+    },
+    // 计算并设置头部安全区与精确高度（兼容微信胶囊、灵动岛与动态搜索条）
     calculateCssVars() {
-      const { windowHeight } = this.systemInfo;
-      // 固定头部高度（rpx转px）
-      const headerHeightPx = 150 * (windowHeight / 750);
-      // 底部操作栏高度（rpx转px）
-      const bottomHeightPx = 120 * (windowHeight / 750);
-      // 点餐区可用高度 = 视口高度 - 头部高度 - 底部高度
-      const orderViewHeight = windowHeight - headerHeightPx - bottomHeightPx;
-	  
-      
-      // 设置CSS变量
-      this.cssVars = {
-        '--window-height': `${windowHeight}px`,
-        '--header-height': `${headerHeightPx}px`,
-        '--bottom-height': `${bottomHeightPx}px`,
-        '--order-view-height': `${orderViewHeight}px`,
-      };
+      let sys = this.systemInfo && this.systemInfo.windowHeight ? this.systemInfo : null;
+      if (!sys) {
+        try {
+          if (typeof wx !== 'undefined' && typeof wx.getWindowInfo === 'function') {
+            sys = wx.getWindowInfo();
+          } else {
+            sys = uni.getSystemInfoSync();
+          }
+        } catch (e) {
+          sys = {};
+        }
+      }
+      const windowHeight = Number(sys && sys.windowHeight) || 667;
+      const windowWidth = Number(sys && sys.windowWidth) || 375;
+      const statusBarHeight = Number(sys && sys.statusBarHeight) || 44;
+      let menuBtn = null;
+      try {
+        if (typeof wx !== 'undefined' && typeof wx.getMenuButtonBoundingClientRect === 'function') {
+          menuBtn = wx.getMenuButtonBoundingClientRect();
+        }
+      } catch (e) {
+        menuBtn = null;
+      }
+      const navTopPx = menuBtn && menuBtn.top > 0 ? Math.round(menuBtn.top) : (statusBarHeight + 6);
+      const navHeightPx = menuBtn && menuBtn.height > 0 ? Math.round(menuBtn.height) : 32;
+      const navRightGapPx = menuBtn && menuBtn.left > 0
+        ? Math.max(96, Math.round(windowWidth - menuBtn.left + 10))
+        : 100;
+      const navBottomPx = menuBtn && menuBtn.bottom > 0 ? Math.round(menuBtn.bottom + 8) : (navTopPx + navHeightPx + 8);
+      const searchExtraPx = this.showDishSearch ? 46 : 0;
+      const estimatedHeaderPx = Math.round(navBottomPx + 90 + searchExtraPx);
+      const bottomHeightPx = 68;
+
+      this.navTopPx = navTopPx;
+      this.navHeightPx = navHeightPx;
+      this.navRightGapPx = navRightGapPx;
+      this.applyHeaderHeightMetrics(windowHeight, estimatedHeaderPx, bottomHeightPx);
+
+      // 渲染完成后按真实 .fixed-header 高度校准，彻底杜绝任何机型上的重叠
+      this.$nextTick(() => {
+        try {
+          const query = uni.createSelectorQuery().in(this);
+          query.select('.fixed-header').boundingClientRect(rect => {
+            if (rect && rect.height > 60) {
+              this.applyHeaderHeightMetrics(windowHeight, Math.ceil(rect.height), bottomHeightPx);
+            }
+          }).exec();
+        } catch (e) {
+          // ignore selector error
+        }
+      });
+    },
+    applyHeaderHeightMetrics(windowHeight, headerHeightPx, bottomHeightPx) {
+      const orderViewHeight = Math.max(200, Math.round(windowHeight - headerHeightPx - bottomHeightPx));
+      this.headerHeightPx = headerHeightPx;
+      this.orderViewHeightPx = orderViewHeight;
+      this.cssVars =
+        `--window-height:${windowHeight}px;` +
+        `--nav-top:${this.navTopPx}px;` +
+        `--nav-height:${this.navHeightPx}px;` +
+        `--nav-right-gap:${this.navRightGapPx}px;` +
+        `--header-height:${headerHeightPx}px;` +
+        `--bottom-height:${bottomHeightPx}px;` +
+        `--order-view-height:${orderViewHeight}px;`;
     },
 	
 	// 主区域滚动监听 - 左侧吸顶固定（吸顶层在 scroll-view 外，fixed 才生效）
 	onMainScroll(e) {
 	  const scrollTop = e.detail.scrollTop;
 	  this.outerScrollTop = scrollTop;
-	  // 吸顶阈值：轮播区高度，若未取到则用约 200px 兜底
-	  const threshold = this.swiperRealHeight > 0 ? this.swiperRealHeight : 200;
-	  this.leftSidebarFixed = scrollTop >= threshold;
+	  // 无轮播时阈值为 0，滚动即吸顶；有轮播时取轮播真实高度
+	  const threshold = this.hasMenuBanner ? (this.swiperRealHeight > 0 ? this.swiperRealHeight : 200) : 0;
+	  this.leftSidebarFixed = scrollTop > threshold;
 	  if (scrollTop < threshold) {
 	    this.trigger = 0;
 	    this.isOuterScrollAtTop = true;
@@ -839,9 +1423,6 @@ export default {
         if (app.globalData) {
           app.globalData.isReviewMode = review;
           app.globalData.isReviewModeUpdatedAt = Date.now();
-        }
-        if (review && typeof app.guardToQueueIfReview === "function") {
-          app.guardToQueueIfReview({ skipFetch: true });
         }
       } catch (e) {
         console.warn('checkBusinessHours', e);
@@ -921,6 +1502,22 @@ export default {
       }
     },
     
+    checkExplicitLogin() {
+      if (app && typeof app.isExplicitlyLoggedIn === 'function') {
+        return Boolean(app.isExplicitlyLoggedIn());
+      }
+      return Boolean(app && app.globalData && app.globalData.isLogin && app.globalData.openid && wx.getStorageSync('user_token'));
+    },
+    async onForceLoginSuccess() {
+      this.showForceLoginSheet = false;
+      this.loadFrequentDishes();
+      if (this.table_number && !this.order_no) {
+        await this.checkOrderStatus();
+        if (this.OrderStatus) return;
+      } else {
+        this.initTableCartSync();
+      }
+    },
     // 扫码
     scanCode() {
       app.scanCode({
@@ -966,7 +1563,7 @@ export default {
 		setTimeout(() => {
           this.scroll_into = '';
         }, 200);
-        
+
     },
     
     // 增加菜品
@@ -979,30 +1576,59 @@ export default {
         this.showSoldOutTip();
         return;
       }
-      
+
+      const hit = itemgood && itemgood.id != null ? this.findDishInGoodsById(itemgood.id) : null;
+      const realIndex = hit ? hit.catIndex : index;
+      const realGoodIndex = hit ? hit.dishIndex : good_index;
+      const realCid = hit ? hit.cid : cid;
+      const targetDish =
+        hit && hit.dish
+          ? hit.dish
+          : this.goods[realIndex] && this.goods[realIndex].dishList
+          ? this.goods[realIndex].dishList[realGoodIndex]
+          : null;
+
       const { quantity, new_quantity, image, name, unitprice, unit, id, onsale, selectedSpicy, sold_out } = itemgood;
-      const QU = new_quantity;
-      
-      this.$set(this.goods[index].dishList[good_index], 'quantity', quantity);
-      this.$set(this.goods[index].dishList[good_index], 'selectedSpicy', selectedSpicy);
-      const arr = { image, name, unitprice, quantity: QU, unit, total_price: unitprice * QU, id, cid, index, good_index, onsale, sold_out: normalizeSoldOut(sold_out), selectedSpicy };
+      const QU = Number(new_quantity) > 0 ? Number(new_quantity) : 1;
+      const nextQty = Number.isFinite(Number(quantity)) && Number(quantity) > 0
+        ? Number(quantity)
+        : (Number(targetDish && targetDish.quantity) || 0) + QU;
+
+      if (targetDish) {
+        this.$set(targetDish, 'quantity', nextQty);
+        this.$set(targetDish, 'selectedSpicy', selectedSpicy);
+      }
+      const arr = { image, name, unitprice, quantity: QU, unit, total_price: unitprice * QU, id, cid: realCid, index: realIndex, good_index: realGoodIndex, onsale, sold_out: normalizeSoldOut(sold_out), selectedSpicy };
       this.shopping_Cart(arr);
     },
     
     // 减少菜品
     reduce(index, good_index, cid, itemgood) {
+      const hit = itemgood && itemgood.id != null ? this.findDishInGoodsById(itemgood.id) : null;
+      const realIndex = hit ? hit.catIndex : index;
+      const realGoodIndex = hit ? hit.dishIndex : good_index;
+      const realCid = hit ? hit.cid : cid;
+      const targetDish =
+        hit && hit.dish
+          ? hit.dish
+          : this.goods[realIndex] && this.goods[realIndex].dishList
+          ? this.goods[realIndex].dishList[realGoodIndex]
+          : null;
+
       const { quantity, new_quantity, image, name, unitprice, unit, id, onsale, selectedSpicy, sold_out } = itemgood;
       if (quantity <= 0) return;
       
       const QU = quantity;
-      this.$set(this.goods[index].dishList[good_index], 'quantity', QU);
-      this.$set(this.goods[index].dishList[good_index], 'selectedSpicy', selectedSpicy);
+      if (targetDish) {
+        this.$set(targetDish, 'quantity', QU);
+        this.$set(targetDish, 'selectedSpicy', selectedSpicy);
+      }
       
       if (QU === 0) {
         this.qunint_of_goods();
         this.removeFromShoppingCart(id);
       } else {
-        const arr = { image, name, unitprice, quantity: QU, unit, total_price: unitprice * QU, id, cid, index, good_index, onsale, sold_out: normalizeSoldOut(sold_out), selectedSpicy };
+        const arr = { image, name, unitprice, quantity: QU, unit, total_price: unitprice * QU, id, cid: realCid, index: realIndex, good_index: realGoodIndex, onsale, sold_out: normalizeSoldOut(sold_out), selectedSpicy };
         this.shopping_Cart(arr);
       }
     },
@@ -1073,6 +1699,7 @@ export default {
       if (itemIndex !== -1) {
         this.shopping_card.splice(itemIndex, 1);
         this.qunint_of_goods();
+        this.pushTableCartIfNeeded();
       }
     },
     
@@ -1107,6 +1734,7 @@ export default {
             wx.setStorageSync('shopping_cart', this.shopping_card);
             this.sortShoppingCart();
             this.updateCar();
+            this.pushTableCartIfNeeded();
           });
           return;
         }
@@ -1134,6 +1762,7 @@ export default {
       wx.setStorageSync('shopping_cart', this.shopping_card);
       this.sortShoppingCart();
       this.updateCar();
+      this.pushTableCartIfNeeded();
     },
     
     // 排序购物车
@@ -1141,11 +1770,11 @@ export default {
       this.shopping_card.sort((a, b) => {
         const cidA = parseInt(a.index, 10);
         const cidB = parseInt(b.index, 10);
-        
+
         if (cidA !== cidB) {
           return cidA - cidB;
         }
-        
+
         const indexA = parseInt(a.good_index, 10);
         const indexB = parseInt(b.good_index, 10);
         return indexA - indexB;
@@ -1193,6 +1822,7 @@ export default {
         }
         wx.setStorageSync('shopping_cart', this.shopping_card);
         this.updateCar();
+        this.pushTableCartIfNeeded();
         return;
       }
 
@@ -1217,6 +1847,7 @@ export default {
         this.qunint_of_goods();
       }
       wx.setStorageSync('shopping_cart', this.shopping_card);
+      this.pushTableCartIfNeeded();
     },
     
     // 清空购物车
@@ -1230,27 +1861,33 @@ export default {
         });
       });
       this.pop_Shopping(false);
+      this.pushTableCartIfNeeded(true);
     },
     
     /** 套餐进选规格页，普通菜进弹窗 */
     openComboOrDish(index, good_index, cid, itemgood) {
-      if (!dishOnShelf(itemgood)) {
+      const hit = itemgood && itemgood.id != null ? this.findDishInGoodsById(itemgood.id) : null;
+      const realIndex = hit ? hit.catIndex : index;
+      const realGoodIndex = hit ? hit.dishIndex : good_index;
+      const realCid = hit ? hit.cid : cid;
+      const realDish = hit && hit.dish ? hit.dish : itemgood;
+      if (!dishOnShelf(realDish)) {
         this.showNotOnSaleTip();
         return;
       }
-      if (isComboDish(itemgood)) {
+      if (isComboDish(realDish)) {
         let dishSnap = "";
         try {
           dishSnap = encodeURIComponent(
             JSON.stringify({
-              id: itemgood.id,
-              name: itemgood.name,
-              unit: itemgood.unit,
-              image: itemgood.image,
-              unitprice: itemgood.unitprice,
-              onsale: itemgood.onsale,
-              sold_out: itemgood.sold_out,
-              specification: itemgood.specification || "",
+              id: realDish.id,
+              name: realDish.name,
+              unit: realDish.unit,
+              image: realDish.image,
+              unitprice: realDish.unitprice,
+              onsale: realDish.onsale,
+              sold_out: realDish.sold_out,
+              specification: realDish.specification || "",
             })
           );
         } catch (e) {
@@ -1258,29 +1895,34 @@ export default {
         }
         wx.navigateTo({
           url:
-            `/packageOther/combo-select/combo-select?dishId=${itemgood.id}` +
-            `&catIndex=${index}&dishIndex=${good_index}` +
-            `&cid=${encodeURIComponent(cid || "")}` +
+            `/packageOther/combo-select/combo-select?dishId=${realDish.id}` +
+            `&catIndex=${realIndex}&dishIndex=${realGoodIndex}` +
+            `&cid=${encodeURIComponent(realCid || "")}` +
             (dishSnap ? `&dishSnap=${dishSnap}` : ""),
         });
         return;
       }
-      this.popup_item(true, index, good_index, cid, itemgood);
+      this.popup_item(true, realIndex, realGoodIndex, realCid, realDish);
     },
 
     // 商品弹窗
     popup_item(value = true, index, good_index, cid, itemgood) {
       if (value) {
-        if (!dishOnShelf(itemgood)) {
+        const hit = itemgood && itemgood.id != null ? this.findDishInGoodsById(itemgood.id) : null;
+        const realIndex = hit ? hit.catIndex : index;
+        const realGoodIndex = hit ? hit.dishIndex : good_index;
+        const realCid = hit ? hit.cid : cid;
+        const realDish = hit && hit.dish ? hit.dish : itemgood;
+        if (!dishOnShelf(realDish)) {
           this.showNotOnSaleTip();
           return;
         }
-        if (isComboDish(itemgood)) {
-          this.openComboOrDish(index, good_index, cid, itemgood);
+        if (isComboDish(realDish)) {
+          this.openComboOrDish(realIndex, realGoodIndex, realCid, realDish);
           return;
         }
-        itemgood.new_quantity = 1;
-        this.pro_details = { index, good_index, cid, itemgood };
+        this.$set(realDish, 'new_quantity', 1);
+        this.pro_details = { index: realIndex, good_index: realGoodIndex, cid: realCid, itemgood: realDish };
       }
       this.popupitem = value;
     },
@@ -1650,18 +2292,49 @@ export default {
     },
     _applyDishList(list) {
       if (!list || list.length === 0) return;
-      list.forEach(cat => {
-        (cat.dishList || []).forEach(d => {
+      list.forEach((cat, ci) => {
+        (cat.dishList || []).forEach((d, di) => {
           d.sold_out = normalizeSoldOut(d.sold_out);
+          d._catIndex = ci;
+          d._dishIndex = di;
+          d._cid = cat.cid;
         });
       });
       this.itemize = list;
       this.goods = list;
       this.pruneShoppingCartOffShelf({ toastIfRemoved: false });
       this.syncPopupWithLatestGoods();
+      this.loadFrequentDishes();
       this.$nextTick(() => {
         setTimeout(() => this.goods_height(), 0);
       });
+    },
+    async loadFrequentDishes() {
+      try {
+        const appInst = getApp();
+        const token = (appInst && appInst.globalData && appInst.globalData.token) || uni.getStorageSync('token') || '';
+        if (!token) {
+          this.frequentDishes = [];
+          return;
+        }
+        const res = await requestUtil({
+          url: '/order/frequentDishes',
+          method: 'get',
+          data: { limit: 6 },
+          showLoading: false,
+        });
+        if (res && res.code === 0 && Array.isArray(res.list)) {
+          this.frequentDishes = res.list;
+          this.$nextTick(() => {
+            setTimeout(() => this.goods_height(), 0);
+          });
+        } else {
+          this.frequentDishes = [];
+        }
+      } catch (e) {
+        // 未登录或网络抖动时静默降级，仅展示后台推荐标签菜品
+        this.frequentDishes = [];
+      }
     },
 
     
@@ -1676,7 +2349,7 @@ export default {
           },
           method: "get"
         });
-        
+
         const currentDishes = res.goods_list;
         if (currentDishes && currentDishes.length > 0) {
           currentDishes.forEach(dish => {
@@ -1743,17 +2416,55 @@ export default {
     confirmFarShopProceed(kmText) {
       this.farShopKmText = String(kmText || '');
       this.showFarShopModal = true;
+      this.farShopCountdown = 3;
+      this.farShopCanConfirm = false;
+
+      // 确保获取最新用户定位以绘制地图双点标记
+      if (!this.userLocation) {
+        this.fetchUserLocationForMenu()
+          .then((loc) => {
+            if (loc) this.userLocation = loc;
+          })
+          .catch(() => {});
+      }
+
+      this.clearFarShopTimer();
+      this._farShopTimer = setInterval(() => {
+        if (this.farShopCountdown > 1) {
+          this.farShopCountdown--;
+        } else {
+          this.farShopCountdown = 0;
+          this.farShopCanConfirm = true;
+          this.clearFarShopTimer();
+        }
+      }, 1000);
+
       return new Promise((resolve) => {
         this._farShopModalResolver = resolve;
       });
     },
+    clearFarShopTimer() {
+      if (this._farShopTimer) {
+        clearInterval(this._farShopTimer);
+        this._farShopTimer = null;
+      }
+    },
     handleFarShopModalCancel() {
+      this.clearFarShopTimer();
       this.showFarShopModal = false;
       const resolve = this._farShopModalResolver;
       this._farShopModalResolver = null;
       if (typeof resolve === 'function') resolve(false);
     },
     handleFarShopModalConfirm() {
+      if (!this.farShopCanConfirm) {
+        wx.showToast({
+          title: "请仔细核对门店城市(" + this.farShopCountdown + "s)",
+          icon: "none",
+        });
+        return;
+      }
+      this.clearFarShopTimer();
       this.showFarShopModal = false;
       const resolve = this._farShopModalResolver;
       this._farShopModalResolver = null;
@@ -1825,21 +2536,48 @@ export default {
       this.dishEs();
     },
     
-    // 检查订单
+    // 检查订单（已登录时走 /order/table/checkin 自动登记同桌；未登录时不静默登录，保留显式登录弹窗）
     async checkOrder() {
       this.isLoading = true;
-      let res = { goods_list: [] };
-      
+      this.unsettledOrderNo = "";
       try {
-        if (this.table_number) {
-          res = await requestUtil({
+        if (this.table_number && !this.order_no) {
+          const isLoggedIn = !!(app && app.globalData && app.globalData.isLogin && app.globalData.openid && wx.getStorageSync("user_token"));
+          if (!isLoggedIn) {
+            this.OrderStatus = false;
+            return;
+          }
+          try {
+            const checkinRes = await requestUtil({
+              url: "/order/table/checkin",
+              data: { table_number: this.table_number },
+              method: "post"
+            });
+            const payload = (checkinRes && checkinRes.data) || checkinRes || {};
+            if (checkinRes && checkinRes.code === 0) {
+              if (payload.hasUnsettledOrder) {
+                this.OrderStatus = true;
+                this.unsettledOrderNo = payload.order_no ? String(payload.order_no) : "";
+                return;
+              }
+              this.OrderStatus = false;
+              return;
+            }
+          } catch (_) {
+            // 兼容旧后端：回退到 /order/get?from_table_scan=1
+          }
+          const res = await requestUtil({
             url: "/order/get",
-            data: { table_number: this.table_number, transac_status: "unsettled" ,order_no:this.order_no || ''},
+            data: { table_number: this.table_number, transac_status: "unsettled", from_table_scan: "1" },
             method: "get"
           });
+          const list = res && res.goods_list;
+          const menu = res && res.menu;
+          this.OrderStatus = Array.isArray(list) ? list.length > 0 : !!(menu && menu.order_no);
+          this.unsettledOrderNo = menu && menu.order_no ? String(menu.order_no) : "";
+        } else {
+          this.OrderStatus = false;
         }
-        const list = res && res.goods_list;
-        this.OrderStatus = Array.isArray(list) ? list.length > 0 : false;
       } catch (e) {
         this.OrderStatus = false;
       } finally {
@@ -1849,13 +2587,19 @@ export default {
     
     // 检查订单状态
     async checkOrderStatus() {
+      if (this.order_no) return;
       try {
         await this.checkOrder();
-        
+
         if (this.OrderStatus) {
+          const orderPart = this.unsettledOrderNo
+            ? "&order_no=" + encodeURIComponent(this.unsettledOrderNo)
+            : "";
           wx.reLaunch({
-            url: "/packageOther/order-details/details?table_number=" + this.table_number
+            url: "/packageOther/order-details/details?table_number=" + encodeURIComponent(this.table_number) + orderPart
           });
+        } else {
+          this.initTableCartSync();
         }
       } catch (e) {
         wx.showToast({ title: "检查订单失败", icon: "none" });
@@ -2005,10 +2749,6 @@ export default {
 
   
   async onShow() {
-    if (typeof app.guardToQueueIfReview === "function") {
-      const redirected = await app.guardToQueueIfReview();
-      if (redirected) return;
-    }
     this.dishStatusPageVisible = true;
     this.refreshMenuHeaderShop();
     // 从 AI 点餐等返回时：storage 已更新但内存 shopping_card 仍为切走前的状态，须同步
@@ -2027,6 +2767,7 @@ export default {
       onBusinessChanged: (msg) => this.applyBusinessChangedFromSocket(msg),
       onAnnouncementChanged: () => this.loadShopAnnouncements(true),
     });
+    this.initTableCartSync();
     this.startDishStatusPoller();
     this._dishStatusShowRefreshTimer = setTimeout(() => {
       this._dishStatusShowRefreshTimer = null;
@@ -2035,19 +2776,23 @@ export default {
   },
 
   onHide() {
+    this.clearFarShopTimer();
     this.showFarShopModal = false;
     this._farShopModalResolver = null;
     this.dishStatusPageVisible = false;
     stopMenuCatalogSocket();
+    this.stopTableCartSync();
     this.stopDishStatusPoller();
     this.stopAnnouncementTicker();
   },
 
   // 页面卸载
   onUnload() {
+    this.clearFarShopTimer();
     this.showFarShopModal = false;
     this._farShopModalResolver = null;
     stopMenuCatalogSocket();
+    this.stopTableCartSync();
     this.stopDishStatusPoller();
     this.stopAnnouncementTicker();
     // 统一用 uni 移除监听
@@ -2056,11 +2801,6 @@ export default {
   
   // 页面加载（仅做首屏必要逻辑，其余延后；onLoad 建议 < PAGE_LOAD_TARGET_MS，即 500ms）
   async onLoad(options) {
-    if (typeof app.guardToQueueIfReview === "function") {
-      const redirected = await app.guardToQueueIfReview({ force: true });
-      if (redirected) return;
-    }
-
     const shopRedirected = await this.ensureShopSelectedForEntry(options || {});
     if (shopRedirected) return;
 
@@ -2120,7 +2860,9 @@ export default {
     const isDineIn = this.dineInOrTakeOut === "堂食";
     const hasTableNumber = !!this.table_number;
     if (isDineIn && hasTableNumber && !(options && options.order_no)) {
-      this.checkOrderStatus();
+      if (this.checkExplicitLogin()) {
+        this.checkOrderStatus();
+      }
     }
     this.baseUrl = getBaseUrl();
     this.loadPageData(options);
@@ -2153,6 +2895,30 @@ export default {
 }
 
 /* 固定头部样式 */
+.table-cart-live-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10rpx;
+  margin: 0 auto 10rpx;
+  padding: 6rpx 20rpx;
+  border-radius: 999rpx;
+  background: rgba(24, 24, 27, 0.86);
+  backdrop-filter: blur(8px);
+}
+.table-cart-live-dot {
+  width: 12rpx;
+  height: 12rpx;
+  border-radius: 50%;
+  background: #22c55e;
+  flex-shrink: 0;
+}
+.table-cart-live-text {
+  font-size: 22rpx;
+  color: #f4f4f5;
+  line-height: 1.3;
+}
+
 .fixed-header {
   position: fixed;
   top: 0;
@@ -2160,9 +2926,8 @@ export default {
   right: 0;
   background-color: #ffffff;
   z-index: 9998;
-  
   box-shadow: 0 2rpx 10rpx rgba(0,0,0,0.05);
-  height: var(--header-height);
+  height: auto;
   box-sizing: border-box;
 }
 
@@ -2190,13 +2955,11 @@ export default {
 
 /* 点餐区：核心sticky吸顶 */
 .commodity-wrapper {
-  position: sticky; /* 新增：关键吸顶属性 */
-  top: var(--header-height); /* 吸顶位置对齐头部 */
+  position: sticky;
+  top: var(--header-height);
   z-index: 995;
   background: #fff;
   width: 100%;
-  will-change: position;
-  transform: translateZ(0);
   box-sizing: border-box;
 }
 
@@ -2273,8 +3036,8 @@ export default {
   color: transparent;
 }
 
-/* 距离过远提示弹窗：红色强调 */
-.far-shop-modal-root{
+/* 距离过远提示弹窗：红色强调 + 地图标记 + 突出城市名 + 倒计时防误触 */
+.far-shop-modal-root {
   position: fixed;
   left: 0;
   right: 0;
@@ -2285,69 +3048,163 @@ export default {
   align-items: center;
   justify-content: center;
 }
-.far-shop-modal-mask{
+.far-shop-modal-mask {
   position: absolute;
   left: 0;
   right: 0;
   top: 0;
   bottom: 0;
-  background: rgba(0, 0, 0, 0.58);
+  background: rgba(0, 0, 0, 0.65);
 }
-.far-shop-modal-panel{
+.far-shop-modal-panel {
   position: relative;
-  width: 78%;
-  max-width: 620rpx;
-  background: #fff;
-  border-radius: 20rpx;
-  padding: 32rpx 28rpx 26rpx;
+  width: 88%;
+  max-width: 660rpx;
+  max-height: 88vh;
+  background: #ffffff;
+  border-radius: 24rpx;
+  padding: 32rpx 28rpx 28rpx;
   box-sizing: border-box;
-  border: 2rpx solid #ffd6d6;
-  box-shadow: 0 12rpx 36rpx rgba(211, 6, 6, 0.18);
-}
-.far-shop-modal-title{
-  text-align: center;
-  color: #d30606;
-  font-size: 34rpx;
-  font-weight: 700;
-  margin-bottom: 16rpx;
-}
-.far-shop-modal-text{
-  color: #d30606;
-  background: #fff2f2;
-  border-radius: 12rpx;
-  font-size: 28rpx;
-  line-height: 1.55;
-  padding: 18rpx 20rpx;
-  margin-bottom: 24rpx;
-}
-.far-shop-modal-shop-name{
-  color: #b40000;
-  font-weight: 700;
-  font-size: 30rpx;
-}
-.far-shop-modal-actions{
+  border: 2rpx solid #ffccc7;
+  box-shadow: 0 16rpx 48rpx rgba(207, 19, 34, 0.22);
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 18rpx;
+  flex-direction: column;
+  overflow-y: auto;
 }
-.far-shop-btn{
+.far-shop-modal-title {
+  text-align: center;
+  color: #cf1322;
+  font-size: 32rpx;
+  font-weight: 800;
+  margin-bottom: 18rpx;
+}
+.far-shop-city-banner {
+  background: linear-gradient(135deg, #fff1f0 0%, #ffe8e6 100%);
+  border: 2rpx solid #ffa39e;
+  border-radius: 16rpx;
+  padding: 18rpx 20rpx;
+  text-align: center;
+  margin-bottom: 16rpx;
+  box-shadow: 0 4rpx 12rpx rgba(255, 77, 79, 0.08);
+}
+.far-shop-city-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6rpx;
+  background: rgba(207, 19, 34, 0.1);
+  border-radius: 20rpx;
+  padding: 4rpx 16rpx;
+  margin-bottom: 8rpx;
+}
+.far-shop-city-badge-icon {
+  font-size: 22rpx;
+}
+.far-shop-city-badge-text {
+  font-size: 22rpx;
+  color: #cf1322;
+  font-weight: 600;
+}
+.far-shop-city-name {
+  font-size: 40rpx;
+  font-weight: 900;
+  color: #cf1322;
+  letter-spacing: 2rpx;
+  margin: 4rpx 0 8rpx;
+  line-height: 1.3;
+}
+.far-shop-dist-row {
+  font-size: 26rpx;
+  color: #820014;
+}
+.far-shop-dist-strong {
+  font-size: 32rpx;
+  font-weight: 800;
+  color: #cf1322;
+}
+.far-shop-meta-box {
+  background: #fafafa;
+  border: 1rpx solid #f0f0f0;
+  border-radius: 12rpx;
+  padding: 12rpx 16rpx;
+  margin-bottom: 16rpx;
+  font-size: 24rpx;
+  line-height: 1.5;
+}
+.far-shop-meta-row {
+  display: flex;
+  margin-bottom: 4rpx;
+}
+.far-shop-meta-row:last-child {
+  margin-bottom: 0;
+}
+.far-shop-meta-label {
+  color: #8c8c8c;
+  flex-shrink: 0;
+}
+.far-shop-meta-val {
+  color: #262626;
+  word-break: break-all;
+}
+.far-shop-meta-shop {
+  font-weight: 700;
+  color: #262626;
+}
+.far-shop-map-wrap {
+  width: 100%;
+  height: 260rpx;
+  border-radius: 14rpx;
+  overflow: hidden;
+  margin-bottom: 14rpx;
+  border: 1rpx solid #ffd6d6;
+}
+.far-shop-map {
+  width: 100%;
+  height: 100%;
+}
+.far-shop-notice-text {
+  font-size: 23rpx;
+  color: #cf1322;
+  line-height: 1.45;
+  text-align: center;
+  margin-bottom: 20rpx;
+}
+.far-shop-modal-actions {
+  display: flex;
+  gap: 16rpx;
+  margin-top: auto;
+}
+.far-shop-btn {
   flex: 1;
-  height: 76rpx;
-  line-height: 76rpx;
+  height: 80rpx;
+  line-height: 80rpx;
   text-align: center;
   font-size: 28rpx;
   border-radius: 12rpx;
+  padding: 0;
+  border: none;
+  outline: none;
+  margin: 0;
 }
-.far-shop-btn-cancel{
-  background: #fff4f4;
-  color: #c04f4f;
-  border: 1rpx solid #f0bcbc;
+.far-shop-btn::after {
+  border: none;
 }
-.far-shop-btn-confirm{
+.far-shop-btn-cancel {
+  background: #f5f5f5;
+  color: #595959;
+  border: 1rpx solid #d9d9d9;
+  font-weight: 600;
+}
+.far-shop-btn-confirm {
   background: #d30606;
   color: #ffffff;
-  font-weight: 600;
+  font-weight: 700;
+}
+.far-shop-btn-disabled {
+  background: #e8e8e8 !important;
+  color: #bfbfbf !important;
+  border: 1rpx solid #d9d9d9 !important;
+  font-weight: normal !important;
 }
 
 /* 数量徽章样式 */
@@ -3048,4 +3905,645 @@ export default {
   border-radius: 5rpx 0 5rpx 0;
   z-index: 1;
 }
+
+/* ==================== 点餐页 UI 重构样式（极简黑白高对比） ==================== */
+.page-container {
+  background-color: #ffffff;
+}
+
+.fixed-header {
+  background-color: #ffffff;
+  box-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.04);
+  padding: var(--nav-top, 24px) 24rpx 14rpx;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  box-sizing: border-box;
+}
+
+.custom-nav-row {
+  height: var(--nav-height, 32px);
+  padding-right: var(--nav-right-gap, 98px);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14rpx;
+  box-sizing: border-box;
+}
+
+.nav-left-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8rpx;
+  height: 58rpx;
+  padding: 0 22rpx;
+  border-radius: 999rpx;
+  border: 1rpx solid #e6e6e6;
+  background: #ffffff;
+}
+
+.nav-left-pill:active {
+  background: #f5f5f5;
+}
+
+.nav-left-pill-text {
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #1a1a1a;
+}
+
+.nav-right-actions {
+  display: flex;
+  align-items: center;
+}
+
+.nav-search-btn {
+  width: 58rpx;
+  height: 58rpx;
+  border-radius: 50%;
+  border: 1rpx solid #e6e6e6;
+  background: #ffffff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.nav-search-btn--active {
+  background: #f2f2f2;
+  border-color: #1a1a1a;
+}
+
+.store-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.shop-entry {
+  flex: 1;
+  min-width: 0;
+}
+
+.shop-entry-top {
+  display: flex;
+  align-items: center;
+  gap: 6rpx;
+}
+
+.shop-entry-title {
+  font-size: 34rpx;
+  font-weight: 700;
+  color: #1a1a1a;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shop-entry-chevron {
+  font-size: 32rpx;
+  color: #666666;
+  line-height: 1;
+}
+
+.shop-dist-row {
+  display: flex;
+  align-items: center;
+  gap: 6rpx;
+  margin-top: 6rpx;
+}
+
+.shop-km-text {
+  font-size: 23rpx;
+  color: #8c8c8c;
+}
+
+.shop-switch-action {
+  font-size: 23rpx;
+  color: #595959;
+  font-weight: 500;
+}
+
+/* 堂食 / 打包 分段胶囊（加高加粗、高对比易点击） */
+.mode-segment {
+  background: #efefef;
+  border: 1.5rpx solid #e2e2e2;
+  border-radius: 999rpx;
+  padding: 6rpx;
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  box-shadow: inset 0 1rpx 4rpx rgba(0, 0, 0, 0.04);
+}
+
+.seg-item {
+  min-width: 96rpx;
+  height: 60rpx;
+  line-height: 60rpx;
+  padding: 0 26rpx;
+  text-align: center;
+  font-size: 28rpx;
+  color: #595959;
+  border-radius: 999rpx;
+  font-weight: 600;
+  box-sizing: border-box;
+  transition: all 0.15s ease;
+}
+
+.seg-item--active {
+  background: #1a1a1a;
+  color: #ffffff;
+  font-weight: 700;
+  box-shadow: 0 4rpx 12rpx rgba(26, 26, 26, 0.22);
+}
+
+/* 门店公告紧凑标签条 */
+.promo-strip {
+  margin-top: 14rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12rpx;
+}
+
+.promo-tags {
+  display: flex;
+  align-items: center;
+  gap: 10rpx;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.promo-tag {
+  font-size: 20rpx;
+  color: #333333;
+  border: 1rpx solid #dcdcdc;
+  border-radius: 6rpx;
+  padding: 2rpx 12rpx;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 340rpx;
+}
+
+.promo-more {
+  font-size: 22rpx;
+  color: #666666;
+  flex-shrink: 0;
+}
+
+/* 前端菜品搜索抽屉 */
+.search-drawer {
+  margin-top: 12rpx;
+}
+
+.search-input-box {
+  height: 68rpx;
+  background: #f5f5f5;
+  border-radius: 999rpx;
+  padding: 0 22rpx;
+  display: flex;
+  align-items: center;
+  gap: 12rpx;
+}
+
+.search-input {
+  flex: 1;
+  font-size: 25rpx;
+  color: #1a1a1a;
+}
+
+.search-clear {
+  font-size: 23rpx;
+  color: #666666;
+  padding: 6rpx 10rpx;
+}
+
+/* 轮播区圆角容器 */
+.swiper-container {
+  padding: 16rpx 24rpx 14rpx;
+  background: #ffffff;
+}
+
+.swiper-container--empty {
+  padding: 0;
+}
+
+.swiper-inner-card {
+  border-radius: 20rpx;
+  overflow: hidden;
+}
+
+/* 左右分栏升级 */
+.commodity-wrapper {
+  border-top: 1rpx solid #f2f2f2;
+}
+
+.commodity-wrapper--no-banner {
+  padding-top: 20rpx;
+}
+
+.order-left,
+.left-sidebar-fixed-layer {
+  width: 172rpx;
+  background-color: #f7f7f7;
+}
+
+.itemize-text {
+  position: relative;
+  padding: 30rpx 14rpx;
+  font-size: 24rpx;
+  color: #666666;
+  justify-content: center;
+}
+
+.itemize-text.active {
+  background-color: #ffffff;
+  color: #1a1a1a !important;
+  font-weight: 700;
+}
+
+.itemize-text.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 24rpx;
+  bottom: 24rpx;
+  width: 6rpx;
+  border-radius: 0 6rpx 6rpx 0;
+  background: #1a1a1a;
+}
+
+.itemize-label {
+  flex: 1;
+  text-align: center;
+  line-height: 1.3;
+}
+
+.itemize-text--recommend {
+  gap: 6rpx;
+}
+
+.itemize-rec-dot {
+  font-size: 20rpx;
+  color: #d9383a;
+  line-height: 1;
+}
+
+.dish-rec-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8rpx;
+  margin-top: 6rpx;
+}
+
+.dish-rec-tag {
+  font-size: 19rpx;
+  line-height: 1.2;
+  padding: 3rpx 10rpx;
+  border-radius: 6rpx;
+  font-weight: 600;
+}
+
+.dish-rec-tag--history {
+  color: #1a1a1a;
+  background: #f2f2f2;
+}
+
+.dish-rec-tag--admin {
+  color: #d9383a;
+  background: #fff2f2;
+}
+
+.itemize-badge {
+  position: absolute;
+  top: 10rpx;
+  right: 10rpx;
+  min-width: 30rpx;
+  height: 30rpx;
+  padding: 0 8rpx;
+  border-radius: 999rpx;
+  background: #d9383a;
+  color: #ffffff;
+  font-size: 19rpx;
+  font-weight: 700;
+  line-height: 30rpx;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.order-right--full {
+  width: 100%;
+}
+
+.search-empty {
+  padding: 120rpx 32rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 18rpx;
+}
+
+.search-empty-title {
+  font-size: 26rpx;
+  color: #8c8c8c;
+}
+
+.search-empty-reset {
+  font-size: 24rpx;
+  color: #ffffff;
+  background: #1a1a1a;
+  padding: 10rpx 28rpx;
+  border-radius: 999rpx;
+}
+
+.classif {
+  font-size: 26rpx;
+  font-weight: 700;
+  color: #1a1a1a;
+  padding: 24rpx 24rpx 18rpx;
+}
+
+.classif-goods {
+  height: auto;
+  min-height: 168rpx;
+  padding: 0 24rpx;
+  margin-bottom: 30rpx;
+  align-items: stretch;
+}
+
+.goods-image {
+  width: 168rpx;
+  height: 168rpx;
+  border-radius: 20rpx;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.goods-image image {
+  width: 168rpx;
+  height: 168rpx;
+  border-radius: 20rpx;
+}
+
+.dish-combo-chip {
+  position: absolute;
+  top: 10rpx;
+  left: 10rpx;
+  background: rgba(26, 26, 26, 0.8);
+  color: #ffffff;
+  font-size: 18rpx;
+  padding: 2rpx 10rpx;
+  border-radius: 8rpx;
+  z-index: 2;
+}
+
+.goods-Price {
+  flex: 1;
+  min-width: 0;
+  padding: 2rpx 0 2rpx 20rpx;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.Bold {
+  font-size: 29rpx;
+  font-weight: 700;
+  color: #1a1a1a;
+  line-height: 1.3;
+}
+
+.Thinning {
+  font-size: 22rpx;
+  color: #999999;
+  margin-top: 6rpx;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dish-foot-row {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  margin-top: 14rpx;
+}
+
+.unit-price {
+  position: static;
+  display: flex;
+  align-items: baseline;
+  gap: 2rpx;
+}
+
+.Symbol {
+  font-size: 22rpx;
+  font-weight: 700;
+  color: #d9383a;
+}
+
+.Unitprice {
+  font-size: 32rpx;
+  font-weight: 800;
+  color: #d9383a;
+}
+
+.unit {
+  font-size: 21rpx;
+  color: #999999;
+}
+
+.spec-btn {
+  width: auto;
+  min-width: 108rpx;
+  height: 50rpx;
+  line-height: 50rpx;
+  padding: 0 22rpx;
+  border-radius: 999rpx;
+  background: #1a1a1a;
+  color: #ffffff;
+  font-size: 22rpx;
+  font-weight: 600;
+}
+
+.spec-soldout-tag {
+  width: auto;
+  min-width: 108rpx;
+  height: 50rpx;
+  line-height: 50rpx;
+  padding: 0 18rpx;
+  border-radius: 999rpx;
+  background: #f2f2f2;
+  color: #999999;
+  font-size: 22rpx;
+}
+
+.quantity-badge {
+  background-color: #d9383a;
+  min-width: 30rpx;
+  width: auto;
+  height: 30rpx;
+  padding: 0 8rpx;
+  border-radius: 999rpx;
+  border: 2rpx solid #ffffff;
+  top: -10rpx;
+  right: -6rpx;
+}
+
+/* 底部悬浮深色购物车胶囊 */
+.order-bottom-wrap {
+  position: fixed;
+  left: 24rpx;
+  right: 24rpx;
+  bottom: 20rpx;
+  z-index: 996;
+}
+
+.order-bottom-pill {
+  height: 98rpx;
+  border-radius: 999rpx;
+  background: #1a1a1a;
+  padding: 0 12rpx 0 28rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-shadow: 0 14rpx 36rpx rgba(0, 0, 0, 0.22);
+}
+
+.cart-pill-left {
+  display: flex;
+  align-items: center;
+  gap: 20rpx;
+  flex: 1;
+  min-width: 0;
+}
+
+.cart-bag-box {
+  position: relative;
+  width: 52rpx;
+  height: 52rpx;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cart-bag-badge {
+  position: absolute;
+  top: -8rpx;
+  right: -10rpx;
+  min-width: 32rpx;
+  height: 32rpx;
+  padding: 0 8rpx;
+  border-radius: 999rpx;
+  background: #d9383a;
+  color: #ffffff;
+  font-size: 20rpx;
+  font-weight: 700;
+  line-height: 32rpx;
+  text-align: center;
+  box-sizing: border-box;
+}
+
+.cart-price-col {
+  display: flex;
+  flex-direction: column;
+}
+
+.cart-price-main {
+  font-size: 32rpx;
+  font-weight: 700;
+  color: #ffffff;
+  line-height: 1.2;
+}
+
+.cart-price-empty {
+  font-size: 26rpx;
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.cart-price-sub {
+  font-size: 21rpx;
+  color: rgba(255, 255, 255, 0.65);
+}
+
+.cart-submit-btn {
+  margin: 0;
+  height: 74rpx;
+  line-height: 74rpx;
+  min-width: 172rpx;
+  padding: 0 32rpx;
+  border-radius: 999rpx;
+  background: #d9383a !important;
+  color: #ffffff !important;
+  font-size: 27rpx;
+  font-weight: 700;
+  border: none !important;
+}
+
+.cart-submit-btn::after {
+  border: none;
+}
+
+.cart-submit-btn--disabled {
+  background: #3a3a3a !important;
+  color: rgba(255, 255, 255, 0.48) !important;
+}
+
+.cart-submit-btn--scan {
+  background: #ffffff !important;
+  color: #1a1a1a !important;
+}
+
+/* 非营业深色半透明条（对齐参考图2） */
+.place-order-Business {
+  background-color: rgba(26, 26, 26, 0.92);
+  height: 86rpx;
+  box-shadow: none;
+}
+
+.Business-notice-title {
+  font-size: 25rpx;
+  font-weight: 500;
+  color: #ffffff;
+}
+
+/* 细线 SVG 图标 */
+.menu-line-icon {
+  width: 30rpx;
+  height: 30rpx;
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: contain;
+  flex-shrink: 0;
+}
+
+.menu-icon-ai {
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231a1a1a' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 3l1.8 4.2L18 9l-4.2 1.8L12 15l-1.8-4.2L6 9l4.2-1.8L12 3z'/%3E%3C/svg%3E");
+}
+
+.menu-icon-search {
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%231a1a1a' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cline x1='20' y1='20' x2='16.65' y2='16.65'/%3E%3C/svg%3E");
+}
+
+.menu-icon-search-sm {
+  width: 26rpx;
+  height: 26rpx;
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238c8c8c' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cline x1='20' y1='20' x2='16.65' y2='16.65'/%3E%3C/svg%3E");
+}
+
+.menu-icon-pin {
+  width: 24rpx;
+  height: 24rpx;
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238c8c8c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 21s-6-5.3-6-10a6 6 0 1 1 12 0c0 4.7-6 10-6 10z'/%3E%3Ccircle cx='12' cy='11' r='2'/%3E%3C/svg%3E");
+}
+
+.menu-icon-bag {
+  width: 44rpx;
+  height: 44rpx;
+  background-image: url("data:image/svg+xml;charset=utf-8,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23ffffff' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 8h12l-1 12H7L6 8z'/%3E%3Cpath d='M9 8V5a3 3 0 0 1 6 0v3'/%3E%3C/svg%3E");
+}
+
 </style>

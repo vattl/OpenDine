@@ -42,6 +42,9 @@ class AdminOrderAuditAndInvoiceApiTest {
         com.lanf.service.impl.OrderInvoiceServiceImpl invoiceServiceImpl = new com.lanf.service.impl.OrderInvoiceServiceImpl();
         ReflectionTestUtils.setField(invoiceServiceImpl, "baseMapper", invoiceMapper);
         ReflectionTestUtils.setField(invoiceServiceImpl, "objectMapper", new com.fasterxml.jackson.databind.ObjectMapper());
+        ReflectionTestUtils.setField(invoiceServiceImpl, "orderService", orderService);
+        when(invoiceMapper.selectList(any())).thenReturn(Collections.emptyList());
+        when(invoiceMapper.insert(any())).thenReturn(1);
 
         request = new MockHttpServletRequest();
         request.setAttribute(SysInterceptor.ATTR_RESOLVED_SHOP_ID, 5);
@@ -364,5 +367,16 @@ class AdminOrderAuditAndInvoiceApiTest {
         R r = adminOrderController.insertInvoiceCard(body);
         assertEquals(400, r.get("code"));
         assertTrue(String.valueOf(r.get("msg")).contains("订单号不能为空"));
+    }
+    @Test void invalidInvoiceAmountAndTaxRateMustNotBecomeDefaults() {
+        Order order=new Order();order.setOrder_no("O");order.setShop_id(5);order.setSett_amount(100d);order.setTransac_status("success");order.setPay_time(new Date());
+        when(orderService.getOne(any())).thenReturn(order);
+        IOrderInvoiceService invoices=mock(IOrderInvoiceService.class);when(invoices.createInvoiceQrcode(any(),any(),any(),any())).thenReturn(R.ok().put("code",200));
+        ReflectionTestUtils.setField(adminOrderController,"orderInvoiceService",invoices);
+        for(String key:Arrays.asList("invoiceAmount","taxRate")) {
+            Map<String,Object> body=new HashMap<>();body.put("orderNo","O");body.put(key,"not-a-number");
+            assertEquals(400,adminOrderController.createInvoiceQrcode(body).get("code"),"explicit bad "+key+" cannot default");
+        }
+        verify(invoices,never()).createInvoiceQrcode(any(),any(),any(),any());
     }
 }

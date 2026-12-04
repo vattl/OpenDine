@@ -51,7 +51,8 @@ public class PaymentChannelOpsService {
 
     private static final List<String> KNOWN_CHANNELS = Arrays.asList(
             PaymentChannelCatalog.CASH, PaymentChannelCatalog.ONLINE_WECHAT,
-            PaymentChannelCatalog.ONLINE_ALIPAY, PaymentChannelCatalog.ONLINE_BALANCE,
+            PaymentChannelCatalog.ONLINE_ALIPAY, PaymentChannelCatalog.ONLINE_UNIONPAY,
+            PaymentChannelCatalog.ONLINE_BALANCE,
             PaymentChannelCatalog.ONLINE_COMBINED, PaymentChannelCatalog.OFFLINE_WECHAT_QR,
             PaymentChannelCatalog.OFFLINE_ALIPAY_QR);
 
@@ -90,6 +91,7 @@ public class PaymentChannelOpsService {
         switch (code) {
             case PaymentChannelCatalog.ONLINE_WECHAT:
             case PaymentChannelCatalog.ONLINE_ALIPAY:
+            case PaymentChannelCatalog.ONLINE_UNIONPAY:
             case PaymentChannelCatalog.ONLINE_BALANCE:
             case PaymentChannelCatalog.ONLINE_COMBINED:
                 entries.add("小程序扫码下单");
@@ -198,6 +200,19 @@ public class PaymentChannelOpsService {
             txn.setCharge_status(rows.isEmpty() ? "FAILED" : "READINESS_OK");
             if (rows.isEmpty()) {
                 txn.setError("门店未配置或未启用支付宝商户号");
+            } else {
+                txn.setRefund_status("NOT_REQUIRED");
+            }
+            return;
+        }
+        if (PaymentChannelCatalog.ONLINE_UNIONPAY.equals(code)) {
+            List<PaymentMerchantConfigEntity> rows = merchantConfigMapper.selectList(
+                    new QueryWrapper<PaymentMerchantConfigEntity>()
+                            .eq("shop_id", shopId).eq("channel", PaymentChannels.UNIONPAY).eq("enabled", 1));
+            txn.setStatus(rows.isEmpty() ? "FAILED" : "DONE");
+            txn.setCharge_status(rows.isEmpty() ? "FAILED" : "READINESS_OK");
+            if (rows.isEmpty()) {
+                txn.setError("门店未配置或未启用银联云闪付商户号");
             } else {
                 txn.setRefund_status("NOT_REQUIRED");
             }

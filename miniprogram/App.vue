@@ -4,8 +4,6 @@
 	import { parseTableNumberFromScanCodeResult } from './utils/tableQrParse.js';
 	import {
 		parseReviewFromBusinessResponse,
-		QUEUE_TICKET_PAGE,
-		isQueueTicketRoute,
 	} from './utils/reviewMode.js';
 	import { prefetchActivityPopupOnLaunch } from './utils/globalActivityPopup.js';
 	import { requestGetPrepayId, persistOpenidFromResponse, WX_LOGIN_EXPIRED_CODE } from './utils/wxAuth.js';
@@ -70,18 +68,32 @@
 		onLaunch() {
 			// 启动时检测更新
 			this.checkUpdate()
-			
+
 			this.globalData.openid = wx.getStorageSync('openid');
 			this.globalData.userToken = getStoredUserToken();
-			this.globalData.userInfo = wx.getStorageSync('userInfo');
-			console.log(this.globalData.isLogin,this.globalData.openid);
+			this.globalData.sessionMode = wx.getStorageSync('userSessionMode') || 'RAW';
+			// Revalidate membership before displaying assets from a previous launch.
+			this.globalData.userInfo = null;
+			wx.removeStorageSync('userInfo');
+
 			if (this.globalData.openid) {
 			  this.globalData.isLogin = true;
-			  this.getUserInfo();
-			  prefetchActivityPopupOnLaunch(this);
-			  console.log(this.globalData.userInfo);
+			  if (!this.globalData.userToken) {
+			    // 历史缓存有 openid 但缺 userToken 时，启动即静默换取新 token，避免后续提交订单报 401
+			    this.wxLogin()
+			      .then(() => {
+			        this.getUserInfo({ showLoading: false });
+			        prefetchActivityPopupOnLaunch(this);
+			      })
+			      .catch(() => {
+			        this.getUserInfo({ showLoading: false });
+			      });
+			  } else {
+			    this.getUserInfo({ showLoading: false });
+			    prefetchActivityPopupOnLaunch(this);
+			  }
 			} 
-			
+
 			// 获取设备型号（wx.getSystemInfo 已废弃，改用 wx.getWindowInfo）
 			try {
 				const res = wx.getWindowInfo();
@@ -89,13 +101,6 @@
 			} catch (e) {
 				this.globalData.Modelmes = false;
 			}
-
-			// 审核态：启动即拉取开关，为真则强制进入排队取号页
-			this.fetchReviewMode(true).then((review) => {
-				if (review && typeof this.guardToQueueIfReview === "function") {
-					this.guardToQueueIfReview({ skipFetch: true });
-				}
-			});
 		},
 		methods:{
 			/**
@@ -127,25 +132,6 @@
 					this._reviewModePromise = null;
 				});
 				return this._reviewModePromise;
-			},
-			/**
-			 * 审核态仅展示排队页：若 isReview=true，则强制跳转排队页
-			 * @param {{ force?: boolean }} options
-			 * @returns {Promise<boolean>} 是否已触发跳转
-			 */
-			async guardToQueueIfReview(options = {}) {
-				const review = options.skipFetch
-					? !!this.globalData.isReviewMode
-					: await this.fetchReviewMode(!!options.force);
-				if (!review) return false;
-				const pages = getCurrentPages();
-				const current = pages && pages.length ? pages[pages.length - 1] : null;
-				const route = current && current.route ? String(current.route) : "";
-				if (isQueueTicketRoute(route)) return false;
-				wx.reLaunch({
-					url: QUEUE_TICKET_PAGE,
-				});
-				return true;
 			},
 			
 			checkUpdate() {
@@ -181,15 +167,64 @@
 				})
 			},
 
+			hasBoundPhone() {
+				const userInfo = this.globalData.userInfo || wx.getStorageSync('userInfo') || {};
+				const phone = userInfo && userInfo.phone != null ? String(userInfo.phone).trim() : '';
+				return !!(phone && phone !== '未绑定手机');
+			},
+
+			/**
+			 * 原地自动静默登录（不再强制跳转 /pages/my/my），登录成功后拉取最新用户信息。
+			 * @returns {Promise<{ ok: boolean, hasPhone: boolean, openid: string, userInfo: object }>}
+			 */
+			async ensureSilentLogin(options = {}) {
+				const showLoading = options.showLoading !== false;
+				const force = !!(options && options.force);
+				try {
+					if (force || !this.globalData.isLogin || !this.globalData.openid || !getStoredUserToken()) {
+						await this.wxLogin();
+					}
+					if (!this.globalData.openid) {
+						return { ok: false, hasPhone: false, openid: '', userInfo: {} };
+					}
+					this.globalData.isLogin = true;
+					await this.getUserInfo({ showLoading });
+					this.globalData.isLogin = true;
+					if (this.event && typeof this.event.emit === 'function') {
+						this.event.emit('loginStatusChange', true);
+					}
+					return {
+						ok: true,
+						hasPhone: this.hasBoundPhone(),
+						openid: this.globalData.openid,
+						userInfo: this.globalData.userInfo || {},
+					};
+				} catch (e) {
+					console.error('[App] ensureSilentLogin 失败:', e);
+					return { ok: false, hasPhone: false, openid: '', userInfo: {} };
+				}
+			},
+
+			isExplicitlyLoggedIn() {
+				const openid = this.globalData.openid || wx.getStorageSync('openid');
+				const token = getStoredUserToken();
+				if (!this.globalData.isLogin || !openid || !token) {
+					return false;
+				}
+				return wx.getStorageSync('user_explicit_login') === '1' || this.hasBoundPhone();
+			},
+
+			markExplicitLogin() {
+				try {
+					wx.setStorageSync('user_explicit_login', '1');
+				} catch (_) {}
+			},
+
 			checkLogin(url){
 				if(url){
 					this.globalData.backUrl = url;
 				}
-				const userInfo = this.globalData.userInfo || {};
-				const hasPhone = userInfo.phone && String(userInfo.phone).trim();
-				if(!this.globalData.isLogin || !hasPhone) {
-					wx.reLaunch({ url: '/pages/my/my' });
-				} else {
+				if (this.isExplicitlyLoggedIn() && this.hasBoundPhone()) {
 					this.globalData.backUrl = "";
 				}
 			},
@@ -264,8 +299,19 @@
 			async getUserInfo(options = {}) {
 				const showLoading = options.showLoading !== false;
 				const openid = this.globalData.openid;
-				const emptyUserInfo = { avatar: '', nickname: '', name: '', phone: '', points: 0, couponCount: 0, birthday: '', balance: 0 };
-				if (!openid) {
+				const token = getStoredUserToken();
+                const revision = (this.profileRequestRevision || 0) + 1;
+                this.profileRequestRevision = revision;
+                const isCurrent = () => revision === this.profileRequestRevision &&
+                    this.globalData.openid === openid && getStoredUserToken() === token &&
+                    (!options.isCurrent || options.isCurrent());
+                const emptyUserInfo = { avatar: '', nickname: '', name: '', phone: '', points: 0, couponCount: 0, birthday: '', balance: 0 };
+				if (this.globalData.sessionMode === 'PUBLIC_ONLY') {
+                    this.globalData.userInfo = null;
+                    wx.removeStorageSync('userInfo');
+                    return {code: 403, error_code: 'ACCOUNT_QUARANTINED'};
+                }
+                if (!openid) {
 					console.warn('getUserInfo: 无 openid，请先登录');
 					this.globalData.userInfo = emptyUserInfo;
 					this.globalData.isLogin = false;
@@ -279,11 +325,12 @@
 						data: { openid },
 						showLoading,
 					});
-					if (res && res.code === 0 && res.data) {
+					if (!isCurrent()) return { code: -1, stale: true };
+                    if (res && res.code === 0 && res.data && (!res.data.openid || res.data.openid === openid)) {
 						const { session_key, ...data } = res.data;
 						const userInfo = {
 							...data,
-							couponCount: res.couponCount != null ? res.couponCount : (data.couponCount != null ? data.couponCount : 0)
+							couponCount: data.memberAccessRequired ? undefined : (res.couponCount ?? data.couponCount ?? data.memberSummary?.couponCount)
 						};
 						this.globalData.userInfo = userInfo;
 						wx.setStorageSync('userInfo', userInfo);
@@ -294,53 +341,56 @@
 					wx.setStorageSync('userInfo', emptyUserInfo);
 					return res || { code: -1, msg: '获取用户信息失败' };
 				} catch (e) {
-					console.error('getUserInfo 请求失败:', e);
+					if (!isCurrent()) return { code: -1, stale: true };
+                    console.error('getUserInfo 请求失败:', e);
 					this.globalData.userInfo = emptyUserInfo;
 					this.globalData.isLogin = false;
 					wx.setStorageSync('userInfo', emptyUserInfo);
 					return { code: -1, msg: (e && e.errMsg) || '网络异常' };
 				}
 			},
-			wxLogin() {
-			  return new Promise((resolve, reject) => {
-			    wx.login({
-			      success: async (res) => {
-			        if (res.code) {
-			          try {
-			            const response = await requestUtil({
-			              url: "/order/getOpenid",
-			              data: {
-			                code: res.code
-			              },
-			              method: "post"
-			            });
-			            console.log(res.code);
-			            if (response.code === 0) {
-						  persistUserAuthFromResponse(response, this);
-						  if (this.globalData.openid) {
-			                resolve(this.globalData.openid);
-						  } else {
-			                reject(new Error('获取openid失败: 后端未返回openid'));
-						  }
-			            } else {
-			              console.error('获取openid失败:', response.msg);
-			              reject(new Error('获取openid失败: ' + response.msg));
-			            }
-			          } catch (error) {
-			            console.error('请求后端接口失败:', error);
-			            reject(error);
-			          }
-			        } else {
-			          console.error('登录失败:', res.errMsg);
-			          reject(new Error('登录失败: ' + res.errMsg));
-			        }
-			      },
-			      fail: (err) => {
-			        console.error('wx.login调用失败:', err);
-			        reject(err);
-			      }
-			    });
-			  });
+			async wxLogin() {
+				if (this._wxLoginPromise) {
+					return this._wxLoginPromise;
+				}
+				this._wxLoginPromise = (async () => {
+					const physical = this.globalData.openid;
+					const token = getStoredUserToken();
+					const revision = (this.loginRevision || 0) + 1;
+					this.loginRevision = revision;
+					const current = () => revision === this.loginRevision &&
+						this.globalData.openid === physical && getStoredUserToken() === token;
+					const exchange = async (url) => {
+						const login = await new Promise((resolve, reject) =>
+							wx.login({ success: resolve, fail: reject }));
+						if (!login.code || !current()) throw new Error('登录状态已变化，请重试');
+						return requestUtil({
+							url,
+							data: { code: login.code },
+							method: 'post',
+							showLoading: false,
+							skipAuthRetry: true,
+						});
+					};
+					let response;
+					if (physical && token && this.globalData.sessionMode === 'GRANT') {
+						response = await exchange('/user/identity/renew');
+						if (!current()) throw new Error('登录状态已变化，请重试');
+						if (response && response.code === 0 &&
+							(response.sessionMode !== 'GRANT' || response.physicalOpenID !== physical)) {
+							throw new Error('续期身份不一致，请重新登录');
+						}
+					}
+					if (!response || response.code !== 0) response = await exchange('/order/getOpenid');
+					if (!current() || !response || !response.user_token ||
+						!persistUserAuthFromResponse(response, this)) {
+						throw new Error((response && response.msg) || '获取登录身份失败');
+					}
+					return this.globalData.openid;
+				})().finally(() => {
+					this._wxLoginPromise = null;
+				});
+				return this._wxLoginPromise;
 			},
 			// 存储带有效期的缓存
 			setStorageWithExpiry(key, data, expiryMinutes = 15) {

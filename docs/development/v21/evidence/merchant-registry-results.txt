@@ -1,0 +1,21 @@
+Isolated registry/adapter verification, Java 8 target. H2 MySQL compatibility mode.
+
+JUnit / Maven Surefire
+[INFO] Running com.lanf.saas.operations.CapabilityRegistryTest
+[INFO] Tests run: 8, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 3.75 s - in com.lanf.saas.operations.CapabilityRegistryTest
+[INFO] Running com.lanf.saas.operations.MerchantCommandServiceTest
+[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0 s - in com.lanf.saas.operations.MerchantCommandServiceTest
+[INFO] Running com.lanf.saas.operations.MerchantConversationTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0.004 s - in com.lanf.saas.operations.MerchantConversationTest
+[INFO] Running com.lanf.saas.operations.MerchantModelAdapterTest
+[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0, Time elapsed: 0 s - in com.lanf.saas.operations.MerchantModelAdapterTest
+[INFO] Tests run: 18, Failures: 0, Errors: 0, Skipped: 0
+[INFO] BUILD SUCCESS
+
+langchain4j-probe.log
+[INFO] BUILD FAILURE
+[ERROR] 	Cannot access central (https://repo.maven.apache.org/maven2) in offline mode and the artifact dev.langchain4j:langchain4j:jar:0.36.2 has not been downloaded from it before.
+
+springai-probe.log
+[INFO] BUILD FAILURE
+[ERROR] 	Cannot access central (https://repo.maven.apache.org/maven2) in offline mode and the artifact org.springframework.ai:spring-ai-model:jar:1.0.0 has not been downloaded from it before.

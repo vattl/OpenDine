@@ -1,0 +1,10 @@
+{
+  "recovered_schema": "bootstrap_verify_2b54fd8163dc4b0095853c4528cce905",
+  "upgrade_schema": "bootstrap_upgrade_869146bbf25e44f68dcf93aabad77489",
+  "schema_equivalence": {
+    "t_courier_cancellation": true,
+    "t_courier_dispatch_source": true
+  },
+  "version_checksums_equal": true,
+  "scope": "Interrupted full bootstrap continued through V095; compared with unmodified V093-V095 upgrade chain. Not a completed end-to-end fresh installation."
+}

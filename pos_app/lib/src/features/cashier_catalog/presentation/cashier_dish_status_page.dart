@@ -42,6 +42,8 @@ class _CashierDishStatusPageState extends State<CashierDishStatusPage>
   bool _creatingCombo = false;
   bool _creatingCategory = false;
   bool _reordering = false;
+  bool _isSortingCategories = false;
+  List<CashierDishCategory> _sortingCategoriesList = const [];
   String? _error;
 
   String _searchQuery = '';
@@ -472,6 +474,61 @@ class _CashierDishStatusPageState extends State<CashierDishStatusPage>
     }
   }
 
+  void _startSortingCategories() {
+    setState(() {
+      _isSortingCategories = true;
+      _sortingCategoriesList = List.of(_categories);
+    });
+  }
+
+  void _cancelSortingCategories() {
+    setState(() {
+      _isSortingCategories = false;
+      _sortingCategoriesList = const [];
+    });
+  }
+
+  Future<void> _saveSortingCategories() async {
+    final repository = widget.repository;
+    if (_reordering || repository is! CashierCatalogSortingRepository) return;
+    setState(() => _reordering = true);
+    try {
+      final categoryIds = _sortingCategoriesList
+          .where((c) => c.id > 0)
+          .map((c) => c.id)
+          .toList(growable: false);
+      if (categoryIds.isNotEmpty) {
+        await (repository as CashierCatalogSortingRepository).reorderCategories(categoryIds);
+        final reorderedCategories = <CashierDishCategory>[
+          for (var i = 0; i < _sortingCategoriesList.length; i++)
+            _sortingCategoriesList[i].copyWith(sorting: i + 1),
+        ];
+        final dishes = await widget.repository.loadAllDishes(query: '');
+        if (!mounted) return;
+        final merged = mergeCashierCategoriesWithDishes(
+          categories: reorderedCategories,
+          dishes: dishes,
+        );
+        setState(() {
+          _categories = merged;
+          _dishes = dishes;
+          _isSortingCategories = false;
+          _sortingCategoriesList = const [];
+        });
+        _showSaved('已保存分类排序');
+      } else {
+        setState(() {
+          _isSortingCategories = false;
+          _sortingCategoriesList = const [];
+        });
+      }
+    } catch (error) {
+      if (mounted) await _showError('保存分类排序失败', error);
+    } finally {
+      if (mounted) setState(() => _reordering = false);
+    }
+  }
+
   Future<void> _reorderCategory(
     int sourceId,
     CashierDishCategory target,
@@ -617,97 +674,240 @@ class _CashierDishStatusPageState extends State<CashierDishStatusPage>
                     children: [
                       Container(
                         height: 54,
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        padding: const EdgeInsets.symmetric(horizontal: 8),
                         decoration: BoxDecoration(
+                          color: _isSortingCategories
+                              ? (Theme.of(context).brightness == Brightness.dark
+                                  ? const Color(0xFF3B2800)
+                                  : const Color(0xFFFEF3C7))
+                              : null,
                           border: Border(
-                            bottom: BorderSide(color: context.cashier.border),
+                            bottom: BorderSide(
+                              color: _isSortingCategories
+                                  ? const Color(0xFFF59E0B)
+                                  : context.cashier.border,
+                            ),
                           ),
                         ),
                         child: Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             Text(
-                              '菜品分类',
+                              _isSortingCategories ? '拖动排序' : '菜品分类',
                               style: TextStyle(
-                                fontSize: 15,
+                                fontSize: 13,
                                 fontWeight: FontWeight.w800,
                                 color: context.cashier.ink,
                               ),
                             ),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 7,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: context.cashier.subtle,
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(color: context.cashier.border),
-                              ),
-                              child: Text(
-                                '${_categories.length} 个分类',
-                                style: TextStyle(
-                                  fontSize: 11,
-                                  fontWeight: FontWeight.w600,
-                                  color: context.cashier.inkMuted,
+                            if (widget.canManage && _categories.length > 1)
+                              Tooltip(
+                                message: _isSortingCategories ? '退出排序' : '调整分类排序',
+                                child: InkWell(
+                                  key: const Key('cashier-dish-category-sort-button'),
+                                  borderRadius: BorderRadius.circular(6),
+                                  onTap: _busy
+                                      ? null
+                                      : () {
+                                          if (_isSortingCategories) {
+                                            _cancelSortingCategories();
+                                          } else {
+                                            _startSortingCategories();
+                                          }
+                                        },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 5,
+                                      vertical: 4,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: _isSortingCategories
+                                          ? const Color(0xFFF59E0B)
+                                          : context.cashier.subtle,
+                                      borderRadius: BorderRadius.circular(6),
+                                      border: Border.all(
+                                        color: _isSortingCategories
+                                            ? const Color(0xFFD97706)
+                                            : context.cashier.border,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          _isSortingCategories
+                                              ? Icons.close_rounded
+                                              : Icons.swap_vert_rounded,
+                                          size: 14,
+                                          color: _isSortingCategories
+                                              ? Colors.white
+                                              : context.cashier.ink,
+                                        ),
+                                        const SizedBox(width: 3),
+                                        Text(
+                                          _isSortingCategories ? '退出' : '排序',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                            color: _isSortingCategories
+                                                ? Colors.white
+                                                : context.cashier.ink,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              )
+                            else
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: context.cashier.subtle,
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(color: context.cashier.border),
+                                ),
+                                child: Text(
+                                  '${_categories.length} 个分类',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: context.cashier.inkMuted,
+                                  ),
                                 ),
                               ),
-                            ),
                           ],
                         ),
                       ),
                       Expanded(
-                        child: ListView(
-                          padding: const EdgeInsets.all(8),
-                          children: [
-                            _CategoryItem(
-                              label: '全部菜品',
-                              count: _dishes.length,
-                              selected: _selectedCategoryKey == null,
-                              onTap: () =>
-                                  setState(() => _selectedCategoryKey = null),
-                            ),
-                            const SizedBox(height: 4),
-                            for (final category in _categories)
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 4),
-                                child: _CategoryDropTarget(
-                                  key: Key(
-                                    'cashier-dish-category-${category.key}',
-                                  ),
-                                  category: category,
-                                  enabled:
-                                    widget.canManage &&
-                                    category.id > 0 &&
-                                    !_reordering,
-                                  onAccept: (sourceId) =>
-                                      _reorderCategory(sourceId, category),
-                                  child: _CategoryItem(
-                                    categoryId: category.id,
-                                    label: category.name,
-                                    count: _dishes
-                                        .where(category.matches)
-                                        .length,
-                                    selected:
-                                        _selectedCategoryKey == category.key,
-                                    deleting: _deletingCategoryId == category.id,
-                                    reorderEnabled: widget.canManage,
-                                    onTap: () => setState(
-                                      () => _selectedCategoryKey = category.key,
+                        child: _isSortingCategories
+                            ? Column(
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+                                    child: Opacity(
+                                      opacity: 0.45,
+                                      child: _CategoryItem(
+                                        label: '全部菜品',
+                                        count: _dishes.length,
+                                        selected: false,
+                                        onTap: () {},
+                                      ),
                                     ),
-                                    onDelete: widget.canManage && category.id > 0
-                                        ? () => _deleteCategory(
-                                            category,
-                                            _dishes
-                                                .where(category.matches)
-                                                .length,
-                                          )
-                                        : null,
                                   ),
-                                ),
+                                  Expanded(
+                                    child: ReorderableListView(
+                                      key: const Key('cashier-dish-category-reorder-list'),
+                                      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                                      buildDefaultDragHandles: false,
+                                      onReorder: (oldIndex, newIndex) {
+                                        setState(() {
+                                          if (newIndex > oldIndex) newIndex -= 1;
+                                          final item = _sortingCategoriesList.removeAt(oldIndex);
+                                          _sortingCategoriesList.insert(newIndex, item);
+                                        });
+                                      },
+                                      children: [
+                                        for (int index = 0;
+                                            index < _sortingCategoriesList.length;
+                                            index++)
+                                          Builder(
+                                            key: Key(
+                                              'cashier-dish-category-reorder-${_sortingCategoriesList[index].id}',
+                                            ),
+                                            builder: (context) {
+                                              final category = _sortingCategoriesList[index];
+                                              return Padding(
+                                                padding: const EdgeInsets.only(bottom: 4),
+                                                child: _CategoryItem(
+                                                  categoryId: category.id,
+                                                  label: category.name,
+                                                  count: _dishes.where(category.matches).length,
+                                                  selected: false,
+                                                  reorderEnabled: true,
+                                                  dragHandle: ReorderableDragStartListener(
+                                                    index: index,
+                                                    child: Tooltip(
+                                                      message: '拖拽调整顺序',
+                                                      child: Container(
+                                                        key: Key(
+                                                          'cashier-dish-category-drag-${category.id}',
+                                                        ),
+                                                        width: 32,
+                                                        height: 32,
+                                                        alignment: Alignment.center,
+                                                        child: Icon(
+                                                          Icons.drag_indicator_rounded,
+                                                          size: 20,
+                                                          color: context.cashier.inkMuted,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  onTap: () {},
+                                                ),
+                                              );
+                                            },
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              )
+                            : ListView(
+                                padding: const EdgeInsets.all(8),
+                                children: [
+                                  _CategoryItem(
+                                    label: '全部菜品',
+                                    count: _dishes.length,
+                                    selected: _selectedCategoryKey == null,
+                                    onTap: () =>
+                                        setState(() => _selectedCategoryKey = null),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  for (final category in _categories)
+                                    Padding(
+                                      padding: const EdgeInsets.only(bottom: 4),
+                                      child: _CategoryDropTarget(
+                                        key: Key(
+                                          'cashier-dish-category-${category.key}',
+                                        ),
+                                        category: category,
+                                        enabled:
+                                            widget.canManage &&
+                                            category.id > 0 &&
+                                            !_reordering,
+                                        onAccept: (sourceId) =>
+                                            _reorderCategory(sourceId, category),
+                                        child: _CategoryItem(
+                                          categoryId: category.id,
+                                          label: category.name,
+                                          count: _dishes
+                                              .where(category.matches)
+                                              .length,
+                                          selected:
+                                              _selectedCategoryKey == category.key,
+                                          deleting: _deletingCategoryId == category.id,
+                                          reorderEnabled: widget.canManage,
+                                          onTap: () => setState(
+                                            () => _selectedCategoryKey = category.key,
+                                          ),
+                                          onDelete: widget.canManage && category.id > 0
+                                              ? () => _deleteCategory(
+                                                  category,
+                                                  _dishes
+                                                      .where(category.matches)
+                                                      .length,
+                                                )
+                                              : null,
+                                        ),
+                                      ),
+                                    ),
+                                ],
                               ),
-                          ],
-                        ),
                       ),
                       if (widget.canManage)
                         Container(
@@ -717,36 +917,90 @@ class _CashierDishStatusPageState extends State<CashierDishStatusPage>
                               top: BorderSide(color: context.cashier.border),
                             ),
                           ),
-                          child: SizedBox(
-                            height: 44,
-                            child: FilledButton.icon(
-                              key: const Key('cashier-dish-category-add'),
-                              onPressed: _busy ? null : _createCategory,
-                              style: FilledButton.styleFrom(
-                                backgroundColor:
-                                    Theme.of(context).brightness ==
-                                            Brightness.dark
-                                        ? Colors.white
-                                        : const Color(0xFF18181B),
-                                foregroundColor:
-                                    Theme.of(context).brightness ==
-                                            Brightness.dark
-                                        ? const Color(0xFF18181B)
-                                        : Colors.white,
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(8),
+                          child: _isSortingCategories
+                              ? Row(
+                                  children: [
+                                    Expanded(
+                                      child: SizedBox(
+                                        height: 42,
+                                        child: OutlinedButton(
+                                          key: const Key('cashier-dish-category-sort-cancel'),
+                                          onPressed: _busy ? null : _cancelSortingCategories,
+                                          style: OutlinedButton.styleFrom(
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius: BorderRadius.circular(8),
+                                            ),
+                                          ),
+                                          child: const Text(
+                                            '取消',
+                                            style: TextStyle(fontWeight: FontWeight.w700),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                      flex: 1,
+                                      child: SizedBox(
+                                        height: 42,
+                                        child: FilledButton.icon(
+                                          key: const Key('cashier-dish-category-sort-done'),
+                                          onPressed: _busy ? null : _saveSortingCategories,
+                                          style: FilledButton.styleFrom(
+                                            backgroundColor: const Color(0xFF16A34A),
+                                            foregroundColor: Colors.white,
+                                            shape: RoundedRectangleBorder(
+                                              borderRadius: BorderRadius.circular(8),
+                                            ),
+                                          ),
+                                          icon: _reordering
+                                              ? const SizedBox.square(
+                                                  dimension: 16,
+                                                  child: CircularProgressIndicator(
+                                                    strokeWidth: 2,
+                                                    color: Colors.white,
+                                                  ),
+                                                )
+                                              : const Icon(Icons.check_rounded, size: 18),
+                                          label: const Text(
+                                            '完成',
+                                            style: TextStyle(fontWeight: FontWeight.w700),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                )
+                              : SizedBox(
+                                  height: 44,
+                                  child: FilledButton.icon(
+                                    key: const Key('cashier-dish-category-add'),
+                                    onPressed: _busy ? null : _createCategory,
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor:
+                                          Theme.of(context).brightness ==
+                                                  Brightness.dark
+                                              ? Colors.white
+                                              : const Color(0xFF18181B),
+                                      foregroundColor:
+                                          Theme.of(context).brightness ==
+                                                  Brightness.dark
+                                              ? const Color(0xFF18181B)
+                                              : Colors.white,
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                    ),
+                                    icon: const Icon(Icons.add_rounded, size: 18),
+                                    label: const Text(
+                                      '+ 新建分类',
+                                      style: TextStyle(
+                                        fontSize: 14,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
                                 ),
-                              ),
-                              icon: const Icon(Icons.add_rounded, size: 18),
-                              label: const Text(
-                                '+ 新建分类',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                          ),
                         ),
                     ],
                   ),
@@ -1330,6 +1584,7 @@ class _CategoryItem extends StatelessWidget {
     this.onDelete,
     this.deleting = false,
     this.reorderEnabled = false,
+    this.dragHandle,
   });
 
   final int? categoryId;
@@ -1340,6 +1595,7 @@ class _CategoryItem extends StatelessWidget {
   final VoidCallback? onDelete;
   final bool deleting;
   final bool reorderEnabled;
+  final Widget? dragHandle;
 
   @override
   Widget build(BuildContext context) {
@@ -1428,7 +1684,9 @@ class _CategoryItem extends StatelessWidget {
                     ),
                   ),
                 ],
-                if (reorderEnabled)
+                if (dragHandle != null)
+                  dragHandle!
+                else if (reorderEnabled)
                   Icon(
                     Icons.drag_indicator_rounded,
                     size: 20,
@@ -2115,6 +2373,7 @@ class _DishEditorDialogState extends State<_DishEditorDialog> {
   int? _typeId;
   late bool _onSale;
   late bool _limitedStock;
+  late bool _soldOut;
   late String _image;
   bool _uploadingImage = false;
   String? _imageError;
@@ -2134,6 +2393,7 @@ class _DishEditorDialogState extends State<_DishEditorDialog> {
       dish?.specification ?? '',
     );
     _limitedStock = dish?.stock != null && dish!.stock! > 0;
+    _soldOut = dish?.soldOut ?? false;
     _stockController = TextEditingController(
       text: _limitedStock ? '${dish!.stock}' : '',
     );
@@ -2342,209 +2602,365 @@ class _DishEditorDialogState extends State<_DishEditorDialog> {
     super.dispose();
   }
 
-  @override
-  Widget build(BuildContext context) => CashierDialogFrame(
-    width: 720,
-    height: 700,
-    title: widget.isCombo
-        ? '新增套餐'
-        : (widget.dish == null ? '增加菜品' : '编辑菜品'),
-    onClose: () => Navigator.pop(context),
-    body: Form(
-      key: _formKey,
-      child: SingleChildScrollView(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const _GroupTitle('基本信息'),
+  void _stepStock(int delta) {
+    setState(() {
+      if (!_limitedStock) {
+        _limitedStock = true;
+      }
+      final current = int.tryParse(_stockController.text) ?? 0;
+      final next = (current + delta).clamp(0, 99999);
+      _stockController.text = next.toString();
+      if (next > 0) {
+        _soldOut = false;
+      } else {
+        _soldOut = true;
+      }
+    });
+  }
+
+  void _setZeroStock() {
+    setState(() {
+      _limitedStock = true;
+      _stockController.text = '0';
+      _soldOut = true;
+    });
+  }
+
+  void _toggleUnlimitedStock() {
+    setState(() {
+      _limitedStock = !_limitedStock;
+      if (!_limitedStock) {
+        _stockController.clear();
+        _soldOut = false;
+      } else {
+        _stockController.text = '20';
+        _soldOut = false;
+      }
+    });
+  }
+
+  Widget _buildStockHeroCard(BuildContext context) {
+    final cashier = context.cashier;
+    final int currentStock = int.tryParse(_stockController.text) ?? -1;
+
+    final (Color cardBg, Color cardBorder, Color badgeBg, Color badgeFg, String statusText) = () {
+      if (!_onSale) {
+        return (
+          cashier.dangerBackground,
+          cashier.danger.withOpacity(0.4),
+          cashier.dangerBackground,
+          cashier.danger,
+          '● 已下架停售',
+        );
+      }
+      if (!_limitedStock) {
+        return (
+          const Color(0xffeff6ff),
+          const Color(0xff93c5fd),
+          const Color(0xffdbeafe),
+          const Color(0xff1d4ed8),
+          '● 不限量销售',
+        );
+      }
+      if (_soldOut || currentStock <= 0) {
+        return (
+          cashier.dangerBackground,
+          cashier.danger.withOpacity(0.5),
+          cashier.dangerBackground,
+          cashier.danger,
+          '● 已售罄 (0 份)',
+        );
+      }
+      if (currentStock <= 5) {
+        return (
+          cashier.warningBackground,
+          cashier.warning.withOpacity(0.5),
+          cashier.warningBackground,
+          cashier.warning,
+          '● 低库存预警 (仅剩 $currentStock ${_unitController.text.isNotEmpty ? _unitController.text : "份"})',
+        );
+      }
+      return (
+        cashier.successBackground.withOpacity(0.35),
+        cashier.success.withOpacity(0.5),
+        cashier.successBackground,
+        cashier.success,
+        '● 库存充足 (剩余 $currentStock ${_unitController.text.isNotEmpty ? _unitController.text : "份"})',
+      );
+    }();
+
+    return Container(
+      key: const Key('cashier-dish-editor-stock-hero-card'),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: cardBorder, width: 1.5),
+      ),
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
           Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Expanded(
-                child: TextFormField(
-                  key: const Key('cashier-dish-name-input'),
-                  controller: _nameController,
-                  autofocus: widget.dish == null,
-                  decoration: const InputDecoration(
-                    labelText: '菜品名称',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                    contentPadding: EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 11,
+              Row(
+                children: [
+                  Icon(Icons.inventory_2_rounded, size: 18, color: badgeFg),
+                  const SizedBox(width: 6),
+                  Text(
+                    '营业库存与售卖状态（优先编辑）',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w800,
+                      color: cashier.ink,
                     ),
                   ),
-                  validator: (value) =>
-                      value == null || value.trim().isEmpty ? '请输入菜品名称' : null,
+                ],
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: badgeBg,
+                  borderRadius: BorderRadius.circular(99),
+                ),
+                child: Text(
+                  statusText,
+                  style: TextStyle(
+                    color: badgeFg,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: DropdownButtonFormField<int>(
-                  key: const Key('cashier-dish-category-input'),
-                  initialValue: _typeId,
-                  decoration: const InputDecoration(
-                    labelText: '菜品分类',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                    contentPadding: EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 11,
-                    ),
-                  ),
-                  items: [
-                    for (final category in widget.categories)
-                      if (category.id > 0)
-                        DropdownMenuItem(
-                          value: category.id,
-                          child: Text(category.name),
-                        ),
-                    if (_typeId != null &&
-                        _typeId! > 0 &&
-                        !widget.categories.any((c) => c.id == _typeId))
-                      DropdownMenuItem(
-                        value: _typeId,
-                        child: Text(
-                          widget.dish?.categoryName.isNotEmpty == true
-                              ? widget.dish!.categoryName
-                              : '分类 $_typeId',
-                        ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: cashier.surface,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: cashier.border),
+            ),
+            child: Wrap(
+              spacing: 12,
+              runSpacing: 10,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              alignment: WrapAlignment.spaceBetween,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      widget.dish == null ? '初始库存: ' : '当前库存: ',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: cashier.inkSecondary,
                       ),
-                  ],
-                  onChanged: (value) => setState(() => _typeId = value),
-                  validator: (value) => value == null ? '请选择菜品分类' : null,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: TextFormField(
-                  key: const Key('cashier-dish-price-input'),
-                  controller: _priceController,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  inputFormatters: [
-                    FilteringTextInputFormatter.allow(
-                      RegExp(r'^\d{0,6}(\.\d{0,2})?'),
+                    ),
+                    const SizedBox(width: 4),
+                    Container(
+                      decoration: BoxDecoration(
+                        border: Border.all(color: cashier.border),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          InkWell(
+                            key: const Key('cashier-dish-editor-step-minus-1'),
+                            onTap: _limitedStock ? () => _stepStock(-1) : null,
+                            borderRadius: const BorderRadius.horizontal(left: Radius.circular(7)),
+                            child: Container(
+                              width: 36,
+                              height: 38,
+                              alignment: Alignment.center,
+                              color: cashier.canvas,
+                              child: Text(
+                                '−',
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                  color: _limitedStock ? cashier.ink : cashier.disabledForeground,
+                                ),
+                              ),
+                            ),
+                          ),
+                          SizedBox(
+                            width: 76,
+                            height: 38,
+                            child: TextFormField(
+                              key: const Key('cashier-dish-editor-stock-input'),
+                              controller: _stockController,
+                              enabled: _limitedStock,
+                              autofocus: widget.dish != null,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                                fontFamily: 'monospace',
+                                color: cashier.ink,
+                              ),
+                              keyboardType: TextInputType.number,
+                              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                              decoration: InputDecoration(
+                                isDense: true,
+                                border: InputBorder.none,
+                                contentPadding: const EdgeInsets.symmetric(vertical: 9),
+                                hintText: _limitedStock ? '0' : '无限制',
+                                hintStyle: TextStyle(
+                                  fontSize: 12,
+                                  color: cashier.inkMuted,
+                                ),
+                              ),
+                              onChanged: (val) {
+                                setState(() {
+                                  if (val.isNotEmpty && !_limitedStock) {
+                                    _limitedStock = true;
+                                  }
+                                  final num = int.tryParse(val);
+                                  if (num != null && num > 0) {
+                                    _soldOut = false;
+                                  }
+                                });
+                              },
+                              validator: (value) {
+                                if (!_limitedStock) return null;
+                                final stock = int.tryParse(value ?? '');
+                                return stock == null || stock < 0
+                                    ? '请输入有效库存'
+                                    : null;
+                              },
+                            ),
+                          ),
+                          InkWell(
+                            key: const Key('cashier-dish-editor-step-plus-1'),
+                            onTap: () => _stepStock(1),
+                            borderRadius: const BorderRadius.horizontal(right: Radius.circular(7)),
+                            child: Container(
+                              width: 36,
+                              height: 38,
+                              alignment: Alignment.center,
+                              color: cashier.canvas,
+                              child: Text(
+                                '+',
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.bold,
+                                  color: cashier.ink,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      _unitController.text.isNotEmpty ? _unitController.text : '份',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: cashier.inkSecondary,
+                      ),
                     ),
                   ],
-                  decoration: const InputDecoration(
-                    labelText: '单价',
-                    prefixText: '¥ ',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                    contentPadding: EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 11,
-                    ),
-                  ),
-                  validator: (value) {
-                    final price = double.tryParse(value ?? '');
-                    return price == null || price <= 0 ? '请输入有效单价' : null;
-                  },
                 ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: TextFormField(
-                  key: const Key('cashier-dish-unit-input'),
-                  controller: _unitController,
-                  decoration: const InputDecoration(
-                    labelText: '销售单位',
-                    hintText: '例如：份、串、瓶',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                    contentPadding: EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 11,
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    _buildQuickChip(
+                      key: const Key('cashier-dish-editor-chip-add-5'),
+                      label: '+5',
+                      color: cashier.success,
+                      bgColor: cashier.successBackground,
+                      onTap: () => _stepStock(5),
                     ),
-                  ),
-                  validator: (value) =>
-                      value == null || value.trim().isEmpty ? '请输入销售单位' : null,
+                    const SizedBox(width: 6),
+                    _buildQuickChip(
+                      key: const Key('cashier-dish-editor-chip-add-10'),
+                      label: '+10',
+                      color: cashier.success,
+                      bgColor: cashier.successBackground,
+                      onTap: () => _stepStock(10),
+                    ),
+                    const SizedBox(width: 6),
+                    _buildQuickChip(
+                      key: const Key('cashier-dish-editor-chip-add-20'),
+                      label: '+20',
+                      color: cashier.success,
+                      bgColor: cashier.successBackground,
+                      onTap: () => _stepStock(20),
+                    ),
+                    const SizedBox(width: 6),
+                    _buildQuickChip(
+                      key: const Key('cashier-dish-editor-chip-sold-out'),
+                      label: '设为售罄 (0)',
+                      color: cashier.danger,
+                      bgColor: cashier.dangerBackground,
+                      onTap: _setZeroStock,
+                    ),
+                    const SizedBox(width: 6),
+                    _buildQuickChip(
+                      key: const Key('cashier-dish-editor-chip-unlimited'),
+                      label: _limitedStock ? '设为不限量' : '设为有限库存',
+                      color: cashier.inkSecondary,
+                      bgColor: cashier.canvas,
+                      onTap: _toggleUnlimitedStock,
+                    ),
+                  ],
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
-          const SizedBox(height: 14),
-          const _GroupTitle('菜品展示图'),
-          _buildImageCard(context),
-          const SizedBox(height: 18),
-          const _GroupTitle('菜品规格'),
-          DishSpecificationEditor(controller: _specificationController),
-          const SizedBox(height: 18),
-          const _GroupTitle('库存与销售'),
+          const SizedBox(height: 10),
           Row(
             children: [
               Expanded(
                 child: SwitchListTile(
                   contentPadding: EdgeInsets.zero,
+                  dense: true,
                   title: const Text(
-                    '上架销售',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+                    '启用有限库存',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
                   ),
                   subtitle: const Text(
-                    '关闭后点餐页不可选择',
-                    style: TextStyle(fontSize: 12),
+                    '关闭后按不限量销售',
+                    style: TextStyle(fontSize: 11),
+                  ),
+                  value: _limitedStock,
+                  onChanged: (value) => setState(() {
+                    _limitedStock = value;
+                    if (!value) {
+                      _stockController.clear();
+                      _soldOut = false;
+                    } else if (_stockController.text.isEmpty) {
+                      _stockController.text = '20';
+                    }
+                  }),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: const Text(
+                    '上架销售',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: const Text(
+                    '关闭后点餐页不可下单',
+                    style: TextStyle(fontSize: 11),
                   ),
                   value: _onSale,
                   onChanged: (value) => setState(() => _onSale = value),
                 ),
               ),
-              const SizedBox(width: 20),
-              Expanded(
-                child: SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text(
-                    '启用有限库存',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: const Text(
-                    '关闭后按不限量销售',
-                    style: TextStyle(fontSize: 12),
-                  ),
-                  value: _limitedStock,
-                  onChanged: (value) => setState(() => _limitedStock = value),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: TextFormField(
-                  key: const Key('cashier-dish-editor-stock-input'),
-                  controller: _stockController,
-                  enabled: _limitedStock,
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  decoration: const InputDecoration(
-                    labelText: '初始库存',
-                    suffixText: '份',
-                    border: OutlineInputBorder(),
-                    isDense: true,
-                    contentPadding: EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 11,
-                    ),
-                  ),
-                  validator: (value) {
-                    if (!_limitedStock) return null;
-                    final stock = int.tryParse(value ?? '');
-                    return stock == null || stock < 1
-                        ? '有限库存必须至少为 1 份'
-                        : null;
-                  },
-                ),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
+              const SizedBox(width: 12),
+              SizedBox(
+                width: 140,
                 child: TextFormField(
                   key: const Key('cashier-dish-serving-duration-input'),
                   controller: _servingDurationController,
@@ -2552,98 +2968,287 @@ class _DishEditorDialogState extends State<_DishEditorDialog> {
                   inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                   decoration: const InputDecoration(
                     labelText: '预计出餐时长',
-                    helperText: '用于 KDS 单品超时提醒',
+                    helperText: 'KDS 超时提醒',
                     suffixText: '分钟',
                     border: OutlineInputBorder(),
                     isDense: true,
-                    contentPadding: EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 11,
-                    ),
+                    contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 9),
                   ),
                   validator: (value) {
                     final minutes = int.tryParse(value ?? '');
                     return minutes == null || minutes <= 0
-                        ? '出餐时长必须大于 0 分钟'
+                        ? '必须大于 0'
                         : null;
                   },
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 14),
-          const _GroupTitle('AI 配餐画像'),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: const Color(0xFFFAFBFB),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: const Color(0xFFE5E7EB)),
-            ),
-            child: Row(
-              children: [
-                const Icon(Icons.auto_awesome, color: Color(0xFF8B5CF6), size: 20),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'AI 智能配餐风味与健康画像',
-                        style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                      ),
-                      Text(
-                        '包含免辣制作能力、辣度选项、过敏原标记及卡路里营养素',
-                        style: TextStyle(fontSize: 11, color: Color(0xFF6B7280)),
-                      ),
-                    ],
-                  ),
-                ),
-                TextButton.icon(
-                  key: const Key('btn-dish-ai-profile-quick'),
-                  onPressed: () {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(
-                        content: Text('请前往「商品菜单 - AI配餐画像」模块进行全量深度配置'),
-                      ),
-                    );
-                  },
-                  icon: const Icon(Icons.open_in_new, size: 14),
-                  label: const Text('画像维护'),
-                ),
-              ],
-            ),
-          ),
         ],
       ),
-    ),
-    ),
-    actions: [
-      if (widget.dish != null)
-        CashierActionButton(
-          key: const Key('cashier-dish-delete'),
-          label: '删除菜品',
-          variant: CashierActionButtonVariant.danger,
-          onPressed: () => Navigator.pop(context, const _DishEditorDelete()),
+    );
+  }
+
+  Widget _buildQuickChip({
+    Key? key,
+    required String label,
+    required Color color,
+    required Color bgColor,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      key: key,
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(6),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        decoration: BoxDecoration(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: color.withOpacity(0.35)),
         ),
-      CashierActionButton(
-        label: '取消',
-        variant: CashierActionButtonVariant.secondary,
-        onPressed: () => Navigator.pop(context),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: color,
+          ),
+        ),
       ),
-      CashierActionButton(
-        key: const Key('cashier-dish-save-confirm'),
-        label: widget.dish == null
-            ? (widget.isCombo ? '确认增加套餐' : '确认增加')
-            : '保存修改',
-        onPressed: _submit,
+    );
+  }
+
+  Widget _buildBasicInfo(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const _GroupTitle('基本信息'),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: TextFormField(
+                key: const Key('cashier-dish-name-input'),
+                controller: _nameController,
+                autofocus: widget.dish == null,
+                decoration: const InputDecoration(
+                  labelText: '菜品名称',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 11,
+                  ),
+                ),
+                validator: (value) =>
+                    value == null || value.trim().isEmpty ? '请输入菜品名称' : null,
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: DropdownButtonFormField<int>(
+                key: const Key('cashier-dish-category-input'),
+                initialValue: _typeId,
+                decoration: const InputDecoration(
+                  labelText: '菜品分类',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 11,
+                  ),
+                ),
+                items: [
+                  for (final category in widget.categories)
+                    if (category.id > 0)
+                      DropdownMenuItem(
+                        value: category.id,
+                        child: Text(category.name),
+                      ),
+                  if (_typeId != null &&
+                      _typeId! > 0 &&
+                      !widget.categories.any((c) => c.id == _typeId))
+                    DropdownMenuItem(
+                      value: _typeId,
+                      child: Text(
+                        widget.dish?.categoryName.isNotEmpty == true
+                            ? widget.dish!.categoryName
+                            : '分类 $_typeId',
+                      ),
+                    ),
+                ],
+                onChanged: (value) => setState(() => _typeId = value),
+                validator: (value) => value == null ? '请选择菜品分类' : null,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: TextFormField(
+                key: const Key('cashier-dish-price-input'),
+                controller: _priceController,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(
+                    RegExp(r'^\d{0,6}(\.\d{0,2})?'),
+                  ),
+                ],
+                decoration: const InputDecoration(
+                  labelText: '单价',
+                  prefixText: '¥ ',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 11,
+                  ),
+                ),
+                validator: (value) {
+                  final price = double.tryParse(value ?? '');
+                  return price == null || price <= 0 ? '请输入有效单价' : null;
+                },
+              ),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: TextFormField(
+                key: const Key('cashier-dish-unit-input'),
+                controller: _unitController,
+                decoration: const InputDecoration(
+                  labelText: '销售单位',
+                  hintText: '例如：份、串、瓶',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                  contentPadding: EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 11,
+                  ),
+                ),
+                onChanged: (_) => setState(() {}),
+                validator: (value) =>
+                    value == null || value.trim().isEmpty ? '请输入销售单位' : null,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isEditingExisting = widget.dish != null;
+    return CashierDialogFrame(
+      width: 720,
+      height: 700,
+      title: widget.isCombo
+          ? '新增套餐'
+          : (widget.dish == null ? '增加菜品' : '编辑菜品'),
+      onClose: () => Navigator.pop(context),
+      body: Form(
+        key: _formKey,
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (isEditingExisting) ...[
+                _buildStockHeroCard(context),
+                const SizedBox(height: 18),
+                _buildBasicInfo(context),
+              ] else ...[
+                _buildBasicInfo(context),
+                const SizedBox(height: 18),
+                _buildStockHeroCard(context),
+              ],
+              const SizedBox(height: 18),
+              const _GroupTitle('菜品展示图'),
+              _buildImageCard(context),
+              const SizedBox(height: 18),
+              const _GroupTitle('菜品规格'),
+              DishSpecificationEditor(controller: _specificationController),
+              const SizedBox(height: 18),
+              const _GroupTitle('AI 配餐画像'),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFAFBFB),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFFE5E7EB)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.auto_awesome, color: Color(0xFF8B5CF6), size: 20),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'AI 智能配餐风味与健康画像',
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                          ),
+                          Text(
+                            '包含免辣制作能力、辣度选项、过敏原标记及卡路里营养素',
+                            style: TextStyle(fontSize: 11, color: Color(0xFF6B7280)),
+                          ),
+                        ],
+                      ),
+                    ),
+                    TextButton.icon(
+                      key: const Key('btn-dish-ai-profile-quick'),
+                      onPressed: () {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('请前往「商品菜单 - AI配餐画像」模块进行全量深度配置'),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.open_in_new, size: 14),
+                      label: const Text('画像维护'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
-    ],
-  );
+      actions: [
+        if (widget.dish != null)
+          CashierActionButton(
+            key: const Key('cashier-dish-delete'),
+            label: '删除菜品',
+            variant: CashierActionButtonVariant.danger,
+            onPressed: () => Navigator.pop(context, const _DishEditorDelete()),
+          ),
+        CashierActionButton(
+          label: '取消',
+          variant: CashierActionButtonVariant.secondary,
+          onPressed: () => Navigator.pop(context),
+        ),
+        CashierActionButton(
+          key: const Key('cashier-dish-save-confirm'),
+          label: widget.dish == null
+              ? (widget.isCombo ? '确认增加套餐' : '确认增加')
+              : '保存修改',
+          onPressed: _submit,
+        ),
+      ],
+    );
+  }
 
   void _submit() {
     if (!_formKey.currentState!.validate()) return;
     final dish = widget.dish;
+    final parsedStock = _limitedStock ? (int.tryParse(_stockController.text) ?? -1) : -1;
+    final effectiveSoldOut = parsedStock > 0 ? false : (_soldOut || parsedStock == 0);
     Navigator.pop(
       context,
       _DishEditorSave(
@@ -2653,9 +3258,9 @@ class _DishEditorDialogState extends State<_DishEditorDialog> {
           specification: _specificationController.encodedValue,
           price: double.parse(_priceController.text),
           unit: _unitController.text,
-          stock: _limitedStock ? int.parse(_stockController.text) : -1,
+          stock: parsedStock,
           onSale: _onSale,
-          soldOut: dish?.soldOut ?? false,
+          soldOut: effectiveSoldOut,
           typeId: _typeId!,
           image: _image,
           sorting: dish?.sorting ?? 0,

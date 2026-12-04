@@ -1,27 +1,27 @@
-import 'package:admin_panel_flutter/src/features/cashier_settings/domain/subscribe_template.dart';
+import 'package:pos_app/src/features/cashier_settings/domain/subscribe_template.dart';
 import 'dart:convert';
 
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/core/crash_log.dart';
-import 'package:admin_panel_flutter/src/features/cashier_payment/data/cashier_payment_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_payment/domain/cashier_payment_config.dart';
-import 'package:admin_panel_flutter/src/features/cashier_payment/presentation/cashier_payment_config_page.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/data/cashier_settings_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/data/real_cashier_settings_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/domain/cashier_settings.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/domain/printing_template_models.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/domain/receipt_preview_models.dart';
-import 'package:admin_panel_flutter/src/features/auth/domain/access_approval_models.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/presentation/cashier_printing_template_designer_dialog.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/presentation/cashier_receipt_preview_dialog.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/presentation/cashier_settings_access_page.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/presentation/cashier_settings_delivery_page.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/presentation/cashier_settings_detail_pages.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/presentation/cashier_settings_log_page.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/presentation/cashier_settings_page.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/presentation/cashier_settings_shared.dart';
-import 'package:admin_panel_flutter/src/features/kds_local/domain/cashier_kds_interaction_log.dart';
-import 'package:admin_panel_flutter/src/features/kds_local/runtime/cashier_kds_runtime.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/core/crash_log.dart';
+import 'package:pos_app/src/features/cashier_payment/data/cashier_payment_repository.dart';
+import 'package:pos_app/src/features/cashier_payment/domain/cashier_payment_config.dart';
+import 'package:pos_app/src/features/cashier_payment/presentation/cashier_payment_config_page.dart';
+import 'package:pos_app/src/features/cashier_settings/data/cashier_settings_repository.dart';
+import 'package:pos_app/src/features/cashier_settings/data/real_cashier_settings_repository.dart';
+import 'package:pos_app/src/features/cashier_settings/domain/cashier_settings.dart';
+import 'package:pos_app/src/features/cashier_settings/domain/printing_template_models.dart';
+import 'package:pos_app/src/features/cashier_settings/domain/receipt_preview_models.dart';
+import 'package:pos_app/src/features/auth/domain/access_approval_models.dart';
+import 'package:pos_app/src/features/cashier_settings/presentation/cashier_printing_template_designer_dialog.dart';
+import 'package:pos_app/src/features/cashier_settings/presentation/cashier_receipt_preview_dialog.dart';
+import 'package:pos_app/src/features/cashier_settings/presentation/cashier_settings_access_page.dart';
+import 'package:pos_app/src/features/cashier_settings/presentation/cashier_settings_delivery_page.dart';
+import 'package:pos_app/src/features/cashier_settings/presentation/cashier_settings_detail_pages.dart';
+import 'package:pos_app/src/features/cashier_settings/presentation/cashier_settings_log_page.dart';
+import 'package:pos_app/src/features/cashier_settings/presentation/cashier_settings_page.dart';
+import 'package:pos_app/src/features/cashier_settings/presentation/cashier_settings_shared.dart';
+import 'package:pos_app/src/features/kds_local/domain/cashier_kds_interaction_log.dart';
+import 'package:pos_app/src/features/kds_local/runtime/cashier_kds_runtime.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -198,7 +198,7 @@ void main() {
       });
       final repository = RealCashierSettingsRepository(
         AdminApiClient(
-          baseUrl: 'https://www.laofei.com.cn',
+          baseUrl: 'https://api.opendine.example.com',
           transport: transport,
           token: 'token',
           shopId: 8,
@@ -349,7 +349,7 @@ void main() {
 
       final repository = RealCashierSettingsRepository(
         AdminApiClient(
-          baseUrl: 'https://www.laofei.com.cn',
+          baseUrl: 'https://api.opendine.example.com',
           transport: transport,
           token: 'token',
           shopId: 8,
@@ -420,7 +420,7 @@ void main() {
       });
       final repository = RealCashierSettingsRepository(
         AdminApiClient(
-          baseUrl: 'https://www.laofei.com.cn',
+          baseUrl: 'https://api.opendine.example.com',
           transport: transport,
           token: 'token',
           shopId: 8,
@@ -482,7 +482,7 @@ void main() {
       });
       final repository = RealCashierSettingsRepository(
         AdminApiClient(
-          baseUrl: 'https://www.laofei.com.cn',
+          baseUrl: 'https://api.opendine.example.com',
           transport: transport,
           token: 'token',
           shopId: 8,
@@ -512,7 +512,7 @@ void main() {
       });
       final repository = RealCashierSettingsRepository(
         AdminApiClient(
-          baseUrl: 'https://www.laofei.com.cn',
+          baseUrl: 'https://api.opendine.example.com',
           transport: transport,
           token: 'token',
           shopId: 8,
@@ -545,7 +545,7 @@ void main() {
       });
       final repository2 = RealCashierSettingsRepository(
         AdminApiClient(
-          baseUrl: 'https://www.laofei.com.cn',
+          baseUrl: 'https://api.opendine.example.com',
           transport: transport2,
           token: 'token',
           shopId: 8,

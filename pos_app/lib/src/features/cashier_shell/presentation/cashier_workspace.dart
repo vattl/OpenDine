@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -21,6 +22,7 @@ import '../../cashier_settings/data/real_cashier_settings_repository.dart';
 import '../../cashier_settings/domain/cashier_settings.dart';
 import '../../cashier_settings/presentation/cashier_management_hub_page.dart';
 import '../../cashier_settings/presentation/cashier_settings_page.dart';
+import '../../cashier_settings/presentation/cashier_settings_shared.dart';
 import '../../kds_local/runtime/cashier_kds_runtime.dart';
 import '../../cashier_shift/data/real_cashier_shift_repository.dart';
 import '../../cashier_shift/presentation/cashier_shift_page.dart';
@@ -33,10 +35,15 @@ import '../../tables/data/real_table_repository.dart';
 import '../../tables/domain/dining_table.dart';
 import '../../tables/domain/takeout_dispatch_alert.dart';
 import '../../tables/presentation/fulfillment_order_detail_dialog.dart';
+import '../../tables/presentation/reservation_order_dialog.dart';
 import '../../tables/presentation/table_overview_page.dart';
+import '../../reports/presentation/cashier_business_overview_page.dart';
 import 'cashier_account_switch_dialog.dart';
+import 'cashier_app_theme.dart';
 import 'cashier_approval_dialog.dart';
 import 'cashier_change_password_dialog.dart';
+import 'cashier_home_page.dart';
+import 'cashier_home_wallpaper_storage.dart';
 import 'cashier_shell.dart';
 import 'cashier_tokens.dart';
 import '../../mobile/responsive/breakpoints.dart';
@@ -71,6 +78,11 @@ class CashierWorkspace extends StatefulWidget {
     this.tableRefreshEvents,
     this.takeoutDispatchAlerts,
     this.kdsRuntime,
+    this.initialSection = CashierSection.home,
+    this.wallpaperStorage,
+    this.onPickWallpaperImage,
+    this.initialWallpaperConfig,
+    this.clockNowOverride,
   });
 
   final AdminApiClient client;
@@ -105,6 +117,11 @@ class CashierWorkspace extends StatefulWidget {
   final Stream<void>? tableRefreshEvents;
   final Stream<TakeoutDispatchAlert>? takeoutDispatchAlerts;
   final CashierKdsRuntime? kdsRuntime;
+  final CashierSection initialSection;
+  final CashierHomeWallpaperStorage? wallpaperStorage;
+  final WallpaperImagePicker? onPickWallpaperImage;
+  final CashierHomeWallpaperConfig? initialWallpaperConfig;
+  final DateTime? clockNowOverride;
 
   @override
   State<CashierWorkspace> createState() => _CashierWorkspaceState();
@@ -126,11 +143,17 @@ class _CashierWorkspaceState extends State<CashierWorkspace> {
       _switchAccountStorage ??=
           widget.accountStorage ?? CashierAccountStorage();
 
-  CashierSection currentSection = CashierSection.table;
-  final List<CashierSection> _visitedSections = [CashierSection.table];
+  late CashierHomeWallpaperStorage _wallpaperStorage;
+  CashierHomeWallpaperConfig _wallpaperConfig =
+      const CashierHomeWallpaperConfig();
+  bool _wallpaperChangedByUser = false;
+  SettingsDestination? _manageInitialDestination;
+
+  late CashierSection currentSection;
+  late final List<CashierSection> _visitedSections;
   final Map<CashierSection, int> _refreshVersions = {};
   Timer? _clockTimer;
-  DateTime _now = DateTime.now();
+  late DateTime _now;
   CashierBill? _memberOrder;
   CashierBusinessSettings? _business;
   bool _businessLoading = false;
@@ -139,6 +162,7 @@ class _CashierWorkspaceState extends State<CashierWorkspace> {
   DateTime? _lastBackPressTime;
   int _hangOrderCount = 0;
   int _fulfillmentCount = 0;
+  int _reservationCount = 0;
   String? _billInitialOrderNo;
   bool _billAutoOpenRefund = false;
   StreamSubscription? _tableRefreshSubscription;
@@ -154,15 +178,18 @@ class _CashierWorkspaceState extends State<CashierWorkspace> {
       _loadBusinessStatus(silent: true);
       _loadHangOrderCount();
       _loadFulfillmentCount();
+      _loadReservationCount();
     }
   }
 
   Set<CashierSection> get _visibleSections => {
+    CashierSection.home,
     CashierSection.table,
     CashierSection.ordering,
     if (widget.permissions.contains('cashier:operate')) CashierSection.bills,
     if (widget.permissions.contains('user:view')) CashierSection.members,
     if (widget.permissions.contains('dish:manage')) CashierSection.dishStatus,
+    if (widget.permissions.contains('report:view')) CashierSection.report,
     if (widget.permissions.contains('cashier:operate')) CashierSection.shift,
     if (widget.permissions.contains('cashier:operate') &&
         widget.permissions.contains('order:view') &&
@@ -175,6 +202,17 @@ class _CashierWorkspaceState extends State<CashierWorkspace> {
   @override
   void initState() {
     super.initState();
+    _now = widget.clockNowOverride ?? DateTime.now();
+    currentSection = _visibleSections.contains(widget.initialSection)
+        ? widget.initialSection
+        : CashierSection.home;
+    _visitedSections = [currentSection];
+    _wallpaperStorage = widget.wallpaperStorage ?? CashierHomeWallpaperStorage();
+    _wallpaperConfig =
+        widget.initialWallpaperConfig ?? const CashierHomeWallpaperConfig();
+    if (widget.initialWallpaperConfig == null) {
+      unawaited(_loadWallpaperConfig());
+    }
     _online = widget.networkMonitor?.online ?? true;
     widget.networkMonitor?.addListener(_onNetworkChanged);
     _createRepositories();
@@ -184,17 +222,30 @@ class _CashierWorkspaceState extends State<CashierWorkspace> {
     _checkAppVersionSilently();
     _tableRefreshSubscription = widget.tableRefreshEvents?.listen((_) {
       _loadFulfillmentCount();
+      _loadReservationCount();
     });
     _subscribeTakeoutDispatchAlerts();
     _clockTimer = Timer.periodic(const Duration(minutes: 1), (_) {
       if (mounted) {
-        setState(() => _now = DateTime.now());
+        setState(() => _now = widget.clockNowOverride ?? DateTime.now());
         // 营业状态可能被后台/小程序/其他收银端修改，周期静默刷新保持实时
         _loadBusinessStatus(silent: true);
         _loadHangOrderCount();
         _loadFulfillmentCount();
+      _loadReservationCount();
       }
     });
+  }
+
+  Future<void> _loadWallpaperConfig() async {
+    final loaded = await _wallpaperStorage.load();
+    if (!mounted || _wallpaperChangedByUser) return;
+    setState(() => _wallpaperConfig = loaded);
+  }
+
+  void _updateWallpaperConfig(CashierHomeWallpaperConfig next) {
+    _wallpaperChangedByUser = true;
+    setState(() => _wallpaperConfig = next);
   }
 
   Future<void> _checkAppVersionSilently() async {
@@ -226,19 +277,49 @@ class _CashierWorkspaceState extends State<CashierWorkspace> {
       _tableRefreshSubscription?.cancel();
       _tableRefreshSubscription = widget.tableRefreshEvents?.listen((_) {
         _loadFulfillmentCount();
+      _loadReservationCount();
       });
     }
     if (oldWidget.takeoutDispatchAlerts != widget.takeoutDispatchAlerts) {
       _subscribeTakeoutDispatchAlerts();
     }
+    if (oldWidget.initialWallpaperConfig != widget.initialWallpaperConfig &&
+        widget.initialWallpaperConfig != null) {
+      _wallpaperChangedByUser = true;
+      _wallpaperConfig = widget.initialWallpaperConfig!;
+    }
+    if (oldWidget.clockNowOverride != widget.clockNowOverride &&
+        widget.clockNowOverride != null) {
+      _now = widget.clockNowOverride!;
+    }
     final shopChanged = oldWidget.currentShopId != widget.currentShopId;
     final tokenChanged = oldWidget.client.token != widget.client.token;
+    final permissionsChanged = !setEquals(
+      oldWidget.permissions,
+      widget.permissions,
+    );
+    _visitedSections.removeWhere((s) => !_visibleSections.contains(s));
+    if (!_visibleSections.contains(CashierSection.manage)) {
+      _manageInitialDestination = null;
+    }
     if (!_visibleSections.contains(currentSection)) {
-      currentSection = CashierSection.table;
+      currentSection = CashierSection.home;
+    }
+    if (!_visitedSections.contains(currentSection)) {
+      _visitedSections.add(currentSection);
     }
     // 门店切换或快速切换账号（token更换）时，重建 repository 并原地刷新当前页
     if (shopChanged || tokenChanged) {
       _rebindForShopChange();
+    } else if (permissionsChanged) {
+      if (!widget.permissions.contains('cashier:operate') &&
+          _hangOrderCount != 0) {
+        _hangOrderCount = 0;
+      }
+      _loadBusinessStatus(silent: true);
+      _loadHangOrderCount();
+      _loadFulfillmentCount();
+      _loadReservationCount();
     }
   }
 
@@ -257,6 +338,7 @@ class _CashierWorkspaceState extends State<CashierWorkspace> {
         widget.takeoutDispatchAlerts?.listen((alert) {
           if (_isAlertForCurrentShop(alert)) {
             _loadFulfillmentCount();
+      _loadReservationCount();
           }
         });
   }
@@ -270,6 +352,7 @@ class _CashierWorkspaceState extends State<CashierWorkspace> {
     setState(() {
       _hangOrderCount = 0;
       _fulfillmentCount = 0;
+      _reservationCount = 0;
       _visitedSections
         ..clear()
         ..add(currentSection);
@@ -588,19 +671,119 @@ class _CashierWorkspaceState extends State<CashierWorkspace> {
     }
   }
 
-  void _selectSection(CashierSection section) {
+  void _selectSection(
+    CashierSection section, {
+    SettingsDestination? manageDestination,
+  }) {
     if (!_visibleSections.contains(section)) return;
     final refreshCurrent = currentSection == section;
+    final returningHome =
+        section == CashierSection.home && currentSection != CashierSection.home;
+    final deepLinkManage =
+        section == CashierSection.manage && manageDestination != null;
     setState(() {
+      if (section == CashierSection.manage) {
+        _manageInitialDestination = manageDestination;
+      }
       currentSection = section;
       if (!_visitedSections.contains(section)) _visitedSections.add(section);
-      if (refreshCurrent) {
+      if (refreshCurrent || returningHome || deepLinkManage) {
         _refreshVersions[section] = (_refreshVersions[section] ?? 0) + 1;
       }
     });
-    if (refreshCurrent) {
+    if (refreshCurrent || returningHome) {
       _loadBusinessStatus(silent: true);
+      if (section == CashierSection.home) {
+        _loadHangOrderCount();
+        _loadFulfillmentCount();
+      _loadReservationCount();
+      }
     }
+  }
+
+  void _handleToggleTheme(bool currentlyDark) {
+    final nextMode = currentlyDark ? ThemeMode.light : ThemeMode.dark;
+    if (!_wallpaperConfig.hasCustomImage) {
+      final nextConfig = CashierHomeWallpaperConfig(
+        preset: nextMode == ThemeMode.dark
+            ? CashierHomeWallpaperPreset.obsidian
+            : CashierHomeWallpaperPreset.mist,
+        explicitSelection: false,
+      );
+      _updateWallpaperConfig(nextConfig);
+      unawaited(_wallpaperStorage.save(nextConfig));
+    }
+    widget.onThemeModeChanged?.call(nextMode);
+  }
+
+  void _openManageDestination(SettingsDestination destination) {
+    _selectSection(CashierSection.manage, manageDestination: destination);
+  }
+
+  void _openKdsFromMore() {
+    if (widget.onOpenKdsDiagnostics != null) {
+      widget.onOpenKdsDiagnostics!();
+      return;
+    }
+    if (_visibleSections.contains(CashierSection.manage)) {
+      _openManageDestination(SettingsDestination.kds);
+      return;
+    }
+    if (_visibleSections.contains(CashierSection.settings)) {
+      _selectSection(CashierSection.settings);
+    }
+  }
+
+  Future<void> _openHomeWallpaperPicker() async {
+    await showCashierWallpaperPickerModal(
+      context,
+      currentConfig: _wallpaperConfig,
+      onSelectPreset: (preset) {
+        final next = CashierHomeWallpaperConfig(
+          preset: preset,
+          explicitSelection: true,
+        );
+        _updateWallpaperConfig(next);
+        unawaited(_wallpaperStorage.save(next));
+        widget.onThemeModeChanged?.call(
+          preset.isDarkBackdrop ? ThemeMode.dark : ThemeMode.light,
+        );
+      },
+      onPickCustomImage: () async {
+        final updated = await _wallpaperStorage.pickAndPersistCustomImage(
+          picker: widget.onPickWallpaperImage,
+        );
+        if (updated != null && mounted) {
+          _updateWallpaperConfig(updated);
+        }
+      },
+      onReset: () async {
+        final resetConfig = await _wallpaperStorage.reset();
+        if (!mounted) return;
+        _updateWallpaperConfig(resetConfig);
+        widget.onThemeModeChanged?.call(ThemeMode.light);
+      },
+    );
+  }
+
+  String _sectionDisplayTitle(CashierSection section) => switch (section) {
+    CashierSection.home => '首页',
+    CashierSection.table => '桌台',
+    CashierSection.ordering => '点餐',
+    CashierSection.bills => '账单',
+    CashierSection.members => '会员',
+    CashierSection.dishStatus => '菜品估清',
+    CashierSection.report => '报表',
+    CashierSection.shift => '日结',
+    CashierSection.manage => '门店管理',
+    CashierSection.settings => '系统设置',
+  };
+
+  ShopSummary? get _currentShopSummary {
+    for (final shop in widget.shops) {
+      if (shop.id == widget.currentShopId) return shop;
+    }
+    return widget.shops.isNotEmpty ? widget.shops.first : null;
   }
 
   Future<void> _resumeBill(CashierBill bill) async {
@@ -719,6 +902,12 @@ class _CashierWorkspaceState extends State<CashierWorkspace> {
   }
 
   Future<void> _loadFulfillmentCount() async {
+    if (!widget.permissions.contains('order:view')) {
+      if (mounted && _fulfillmentCount != 0) {
+        setState(() => _fulfillmentCount = 0);
+      }
+      return;
+    }
     final requestShopId = widget.currentShopId;
     final repo = _tableRepository;
     try {
@@ -743,6 +932,43 @@ class _CashierWorkspaceState extends State<CashierWorkspace> {
     } catch (_) {
       // 轮询异常静默忽略
     }
+  }
+
+  Future<void> _loadReservationCount() async {
+    if (!widget.permissions.contains('order:view')) {
+      if (mounted && _reservationCount != 0) {
+        setState(() => _reservationCount = 0);
+      }
+      return;
+    }
+    final requestShopId = widget.currentShopId;
+    final repo = _tableRepository;
+    try {
+      final overview = await repo.loadReservationOrders(status: 'pending');
+      if (!mounted ||
+          widget.currentShopId != requestShopId ||
+          !identical(_tableRepository, repo)) {
+        return;
+      }
+      setState(() => _reservationCount = overview.pendingCount);
+    } catch (_) {
+      // 轮询异常静默忽略
+    }
+  }
+
+  Future<void> _openReservationOrdersDialog() async {
+    await showReservationOrderDialog(
+      context: context,
+      repository: _tableRepository,
+      canAccept: widget.permissions.contains('order:operate'),
+      onAccepted: () async {
+        await _loadReservationCount();
+        _refreshVersions[CashierSection.table] =
+            (_refreshVersions[CashierSection.table] ?? 0) + 1;
+        if (mounted) setState(() {});
+      },
+    );
+    unawaited(_loadReservationCount());
   }
 
   Future<void> _openHangOrderPool() async {
@@ -826,11 +1052,19 @@ class _CashierWorkspaceState extends State<CashierWorkspace> {
     required BuildContext routeContext,
     required CashierSection section,
     required Widget body,
-    bool showSidebar = false,
   }) {
     return CashierShell(
       currentSection: section,
-      showSidebar: showSidebar,
+      showSidebar: false,
+      translucentTopBar: true,
+      showHomeBack: true,
+      activeSectionLabel: _sectionDisplayTitle(section),
+      onReturnHome: () {
+        if (Navigator.of(routeContext).canPop()) {
+          Navigator.of(routeContext).pop();
+        }
+        _selectSection(CashierSection.home);
+      },
       bodyPadding: EdgeInsets.zero,
       onSectionChanged: (s) {
         if (Navigator.of(routeContext).canPop()) {
@@ -842,6 +1076,7 @@ class _CashierWorkspaceState extends State<CashierWorkspace> {
       connectionText: _online ? '云端在线 (12ms)' : '云端离线',
       connected: _online,
       kdsAvailable: widget.kdsAvailable,
+      kdsText: widget.kdsAvailable ? 'KDS 正常' : 'KDS 未接',
       collapsed: _sidebarCollapsed,
       onToggleCollapse: () =>
           setState(() => _sidebarCollapsed = !_sidebarCollapsed),
@@ -863,15 +1098,17 @@ class _CashierWorkspaceState extends State<CashierWorkspace> {
           : '0801',
       hangOrderCount: _hangOrderCount,
       fulfillmentCount: _fulfillmentCount,
+      reservationCount: _reservationCount,
       isDarkMode: Theme.of(context).brightness == Brightness.dark,
-      onToggleTheme: () {
-        final isDark = Theme.of(context).brightness == Brightness.dark;
-        widget.onThemeModeChanged?.call(
-          isDark ? ThemeMode.light : ThemeMode.dark,
-        );
-      },
+      onToggleTheme: () =>
+          _handleToggleTheme(Theme.of(context).brightness == Brightness.dark),
       onOpenHangPool: _openHangOrderPool,
-      onOpenFulfillment: _openFulfillmentDispatchDrawer,
+      onOpenReservations: widget.permissions.contains('order:view')
+          ? _openReservationOrdersDialog
+          : null,
+      onOpenFulfillment: widget.permissions.contains('order:view')
+          ? _openFulfillmentDispatchDrawer
+          : null,
       onSwitchAccount: _handleSwitchAccount,
       onOpenProfile: _showIdentityDialog,
       onLogout: widget.onLogout,
@@ -890,15 +1127,56 @@ class _CashierWorkspaceState extends State<CashierWorkspace> {
   }
 
   Widget _buildPage(CashierSection section) => switch (section) {
+    CashierSection.home => _buildHomePage(),
     CashierSection.table => _buildTableOverviewPage(),
     CashierSection.ordering => _buildDirectOrderingPage(),
     CashierSection.bills => _buildBillsPage(),
     CashierSection.members => _buildMembersPage(),
     CashierSection.dishStatus => _buildDishStatusPage(),
+    CashierSection.report => _buildReportPage(),
     CashierSection.shift => _buildShiftPage(),
     CashierSection.manage => _buildManagementHubPage(),
     CashierSection.settings => _buildSettingsPage(),
   };
+
+  Widget _buildHomePage() {
+    final canViewOrders = widget.permissions.contains('order:view');
+    final canOpenKds =
+        widget.onOpenKdsDiagnostics != null ||
+        _visibleSections.contains(CashierSection.manage) ||
+        _visibleSections.contains(CashierSection.settings);
+    return CashierHomePage(
+      storeName: widget.storeName,
+      currentShop: _currentShopSummary,
+      currentShopId: widget.currentShopId,
+      timeText: _formatClock(_now),
+      visibleSections: _visibleSections,
+      permissions: widget.permissions,
+      isSuperAdmin: widget.isSuperAdmin,
+      tableRepository: _tableRepository,
+      shiftRepository: _shiftRepository,
+      settingsRepository: _settingsRepository,
+      hangOrderCount: _hangOrderCount,
+      fulfillmentCount: _fulfillmentCount,
+      businessOpen: _business?.isOpen,
+      kdsAvailable: widget.kdsAvailable,
+      wallpaperConfig: _wallpaperConfig,
+      onSelectSection: _selectSection,
+      onOpenManageDestination: _openManageDestination,
+      onOpenFulfillment: canViewOrders ? _openFulfillmentDispatchDrawer : null,
+      onPickupOrder: () => unawaited(_handlePickupOrder()),
+      onOpenKds: canOpenKds ? _openKdsFromMore : null,
+      onOpenWallpaperPicker: _openHomeWallpaperPicker,
+      renderBackdrop: false,
+    );
+  }
+
+  Widget _buildReportPage() => CashierBusinessOverviewPage(
+    client: widget.client,
+    shopId: widget.currentShopId,
+    storeName: widget.storeName,
+    onBack: () => _selectSection(CashierSection.home),
+  );
 
   Widget _buildTableOverviewPage() => TableOverviewPage(
     repository: _tableRepository,
@@ -946,7 +1224,7 @@ class _CashierWorkspaceState extends State<CashierWorkspace> {
         ? widget.currentWorkNo
         : widget.currentAccount,
     onLogout: widget.onLogout,
-    onBack: () => _selectSection(CashierSection.table),
+    onBack: () => _selectSection(CashierSection.home),
   );
 
   Widget _buildBillsPage() => CashierBillPage(
@@ -1002,6 +1280,9 @@ class _CashierWorkspaceState extends State<CashierWorkspace> {
     currentAccount: widget.currentWorkNo?.isNotEmpty == true
         ? widget.currentWorkNo
         : widget.currentAccount,
+    onLogout: widget.onLogout,
+    permissions: widget.permissions,
+    isSuperAdmin: widget.isSuperAdmin,
   );
 
   Widget _buildManagementHubPage() => CashierManagementHubPage(
@@ -1011,10 +1292,12 @@ class _CashierWorkspaceState extends State<CashierWorkspace> {
     kdsAvailable: widget.kdsAvailable,
     client: widget.client,
     permissions: widget.permissions,
+    isSuperAdmin: widget.isSuperAdmin,
     currentShopId: widget.currentShopId,
     onPasswordChanged: widget.onLogout,
     onOpenKdsDiagnostics: widget.onOpenKdsDiagnostics,
     kdsRuntime: widget.kdsRuntime,
+    initialDestination: _manageInitialDestination,
   );
 
   Widget _buildSettingsPage() => CashierSettingsPage(
@@ -1024,10 +1307,12 @@ class _CashierWorkspaceState extends State<CashierWorkspace> {
     kdsAvailable: widget.kdsAvailable,
     client: widget.client,
     permissions: widget.permissions,
+    isSuperAdmin: widget.isSuperAdmin,
     currentShopId: widget.currentShopId,
     onPasswordChanged: widget.onLogout,
     onOpenKdsDiagnostics: widget.onOpenKdsDiagnostics,
     kdsRuntime: widget.kdsRuntime,
+    onNavigateToManage: () => _selectSection(CashierSection.manage),
   );
 
   Widget _body() => Stack(
@@ -1066,12 +1351,90 @@ class _CashierWorkspaceState extends State<CashierWorkspace> {
 
   @override
   Widget build(BuildContext context) {
+    final isHome = currentSection == CashierSection.home;
+    final themeBrightness = Theme.of(context).brightness;
+    final effectivePreset = _wallpaperConfig.effectivePresetFor(
+      themeBrightness,
+    );
+    final useDarkHomeChrome = isHome &&
+        !_wallpaperConfig.hasCustomImage &&
+        effectivePreset.isDarkBackdrop &&
+        themeBrightness == Brightness.light;
+
+    Widget shell = CashierShell(
+      currentSection: currentSection,
+      onSectionChanged: _selectSection,
+      visibleSections: _visibleSections,
+      showSidebar: false,
+      translucentTopBar: true,
+      showHomeBack: !isHome,
+      activeSectionLabel: isHome ? null : _sectionDisplayTitle(currentSection),
+      onReturnHome: () => _selectSection(CashierSection.home),
+      onOpenWallpaper: isHome ? _openHomeWallpaperPicker : null,
+      bodyPadding: isHome ? EdgeInsets.zero : null,
+      backgroundBackdrop: isHome
+          ? CashierHomeWallpaperBackdrop(config: _wallpaperConfig)
+          : null,
+      connectionText: _online ? '云端在线 (12ms)' : '云端离线',
+      connected: _online,
+      kdsAvailable: widget.kdsAvailable,
+      kdsText: widget.kdsAvailable ? 'KDS 正常' : 'KDS 未接',
+      collapsed: _sidebarCollapsed,
+      onToggleCollapse: () =>
+          setState(() => _sidebarCollapsed = !_sidebarCollapsed),
+      storeText: widget.storeName,
+      storeTitle: widget.shops.length > 1
+          ? _ShopPicker(
+              shops: widget.shops,
+              currentShopId: widget.currentShopId,
+              onChanged: widget.onShopChanged,
+            )
+          : null,
+      cashierName: widget.currentRealName?.isNotEmpty == true
+          ? widget.currentRealName
+          : (widget.currentDisplayName?.isNotEmpty == true
+              ? widget.currentDisplayName
+              : (widget.currentAccount ?? '张晓峰')),
+      cashierWorkNo: widget.currentWorkNo?.isNotEmpty == true
+          ? widget.currentWorkNo
+          : '0801',
+      hangOrderCount: _hangOrderCount,
+      fulfillmentCount: _fulfillmentCount,
+      reservationCount: _reservationCount,
+      isDarkMode: useDarkHomeChrome || themeBrightness == Brightness.dark,
+      onToggleTheme: () => _handleToggleTheme(
+        useDarkHomeChrome || themeBrightness == Brightness.dark,
+      ),
+      onOpenHangPool: _openHangOrderPool,
+      onOpenReservations: widget.permissions.contains('order:view')
+          ? _openReservationOrdersDialog
+          : null,
+      onOpenFulfillment: widget.permissions.contains('order:view')
+          ? _openFulfillmentDispatchDrawer
+          : null,
+      onSwitchAccount: _handleSwitchAccount,
+      onOpenProfile: _showIdentityDialog,
+      onLogout: widget.onLogout,
+      leadingActions: [
+        _BusinessSwitchButton(
+          isOpen: _business?.isOpen,
+          loading: _businessLoading,
+          canChange: widget.permissions.contains('order:config'),
+          onPressed: _toggleBusiness,
+        ),
+      ],
+      topActions: const [],
+      timeText: _formatClock(_now),
+      dateText: _formatDate(_now),
+      body: _buildBody(),
+    );
+
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
-        if (currentSection != CashierSection.table) {
-          _selectSection(CashierSection.table);
+        if (currentSection != CashierSection.home) {
+          _selectSection(CashierSection.home);
           return;
         }
         final now = DateTime.now();
@@ -1089,58 +1452,9 @@ class _CashierWorkspaceState extends State<CashierWorkspace> {
         }
         unawaited(SystemNavigator.pop());
       },
-      child: CashierShell(
-        currentSection: currentSection,
-        onSectionChanged: _selectSection,
-        visibleSections: _visibleSections,
-        connectionText: _online ? '云端在线 (12ms)' : '云端离线',
-        connected: _online,
-        kdsAvailable: widget.kdsAvailable,
-        collapsed: _sidebarCollapsed,
-        onToggleCollapse: () =>
-            setState(() => _sidebarCollapsed = !_sidebarCollapsed),
-        storeText: widget.storeName,
-        storeTitle: widget.shops.length > 1
-            ? _ShopPicker(
-                shops: widget.shops,
-                currentShopId: widget.currentShopId,
-                onChanged: widget.onShopChanged,
-              )
-            : null,
-        cashierName: widget.currentRealName?.isNotEmpty == true
-            ? widget.currentRealName
-            : (widget.currentDisplayName?.isNotEmpty == true
-                ? widget.currentDisplayName
-                : (widget.currentAccount ?? '张晓峰')),
-        cashierWorkNo: widget.currentWorkNo?.isNotEmpty == true
-            ? widget.currentWorkNo
-            : '0801',
-        hangOrderCount: _hangOrderCount,
-        fulfillmentCount: _fulfillmentCount,
-        isDarkMode: Theme.of(context).brightness == Brightness.dark,
-        onToggleTheme: () {
-          final isDark = Theme.of(context).brightness == Brightness.dark;
-          widget.onThemeModeChanged?.call(
-            isDark ? ThemeMode.light : ThemeMode.dark,
-          );
-        },
-        onOpenHangPool: _openHangOrderPool,
-        onOpenFulfillment: _openFulfillmentDispatchDrawer,
-        onSwitchAccount: _handleSwitchAccount,
-        onOpenProfile: _showIdentityDialog,
-        onLogout: widget.onLogout,
-        leadingActions: [
-          _BusinessSwitchButton(
-            isOpen: _business?.isOpen,
-            loading: _businessLoading,
-            canChange: widget.permissions.contains('order:config'),
-            onPressed: _toggleBusiness,
-          ),
-        ],
-        topActions: const [],
-        timeText: _formatClock(_now),
-        dateText: _formatDate(_now),
-        body: _buildBody(),
+      child: Theme(
+        data: useDarkHomeChrome ? CashierAppTheme.dark() : Theme.of(context),
+        child: shell,
       ),
     );
   }
@@ -1337,46 +1651,63 @@ class _ShopPicker extends StatelessWidget {
 
     final tokens = context.cashier;
     final isPhoneLandscape = context.isPhoneLandscape;
-    final targetHeight = isPhoneLandscape ? 36.0 : 44.0;
+    final isCompactMobile = context.isCompact && !isPhoneLandscape;
+    final targetHeight = isCompactMobile
+        ? 34.0
+        : (isPhoneLandscape ? 36.0 : 40.0);
 
     return Container(
       height: targetHeight,
-      padding: EdgeInsets.symmetric(horizontal: isPhoneLandscape ? 10 : 12),
+      constraints: BoxConstraints(maxWidth: isCompactMobile ? 128 : 210),
+      padding: EdgeInsets.symmetric(
+        horizontal: isCompactMobile ? 8 : (isPhoneLandscape ? 10 : 11),
+      ),
       decoration: BoxDecoration(
         color: tokens.subtle,
-        border: Border.all(color: tokens.border, width: 1.2),
-        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: tokens.border, width: 1.0),
+        borderRadius: BorderRadius.circular(9),
       ),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<int>(
           key: const Key('cashier-shop-picker'),
           value: selectedId,
+          isDense: isCompactMobile,
+          menuWidth: 220,
           icon: Padding(
-            padding: const EdgeInsets.only(left: 6),
+            padding: const EdgeInsets.only(left: 4),
             child: Icon(
               Icons.keyboard_arrow_down_rounded,
-              size: isPhoneLandscape ? 20 : 22,
+              size: isCompactMobile ? 16 : (isPhoneLandscape ? 18 : 20),
               color: tokens.ink,
             ),
           ),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(9),
           dropdownColor: tokens.surface,
           selectedItemBuilder: (BuildContext context) {
             return uniqueShops.values.map<Widget>((shop) {
               final isSelected = shop.id == selectedId;
               return Align(
                 alignment: Alignment.centerLeft,
-                child: Text(
-                  shop.name,
-                  key: isSelected ? const Key('cashier-brand-store-name') : null,
-                  style: TextStyle(
-                    color: tokens.ink,
-                    fontSize: isPhoneLandscape ? 15 : 18,
-                    fontWeight: FontWeight.w800,
-                    letterSpacing: 0.5,
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxWidth: isCompactMobile ? 88 : 162,
                   ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
+                  child: Text(
+                    shop.name,
+                    key: isSelected
+                        ? const Key('cashier-brand-store-name')
+                        : null,
+                    style: TextStyle(
+                      color: tokens.ink,
+                      fontSize: isCompactMobile
+                          ? 13
+                          : (isPhoneLandscape ? 14 : 15),
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.3,
+                    ),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               );
             }).toList();
@@ -1386,7 +1717,6 @@ class _ShopPicker extends StatelessWidget {
               DropdownMenuItem(
                 value: shop.id,
                 child: Row(
-                  mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
                       Icons.storefront_rounded,
@@ -1394,12 +1724,16 @@ class _ShopPicker extends StatelessWidget {
                       color: shop.id == selectedId ? tokens.ink : tokens.inkSecondary,
                     ),
                     const SizedBox(width: 8),
-                    Text(
-                      shop.name,
-                      style: TextStyle(
-                        color: tokens.ink,
-                        fontSize: isPhoneLandscape ? 13 : 15,
-                        fontWeight: shop.id == selectedId ? FontWeight.w800 : FontWeight.w600,
+                    Expanded(
+                      child: Text(
+                        shop.name,
+                        style: TextStyle(
+                          color: tokens.ink,
+                          fontSize: isPhoneLandscape ? 13 : 15,
+                          fontWeight: shop.id == selectedId ? FontWeight.w800 : FontWeight.w600,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                       ),
                     ),
                     if (shop.id == selectedId) ...[
@@ -1462,7 +1796,10 @@ class _BusinessSwitchButton extends StatelessWidget {
     final tokens = context.cashier;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isPhoneLandscape = context.isPhoneLandscape;
-    final targetHeight = isPhoneLandscape ? 36.0 : 44.0;
+    final isCompactMobile = context.isCompact && !isPhoneLandscape;
+    final targetHeight = isCompactMobile
+        ? 32.0
+        : (isPhoneLandscape ? 36.0 : 40.0);
 
     final open = isOpen == true;
     final unknown = isOpen == null;
@@ -1497,22 +1834,24 @@ class _BusinessSwitchButton extends StatelessWidget {
         child: InkWell(
           key: const Key('cashier-business-switch'),
           onTap: loading || !canChange || isOpen == null ? null : onPressed,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(9),
           child: Container(
             height: targetHeight,
-            padding: EdgeInsets.symmetric(horizontal: isPhoneLandscape ? 10 : 16),
+            padding: EdgeInsets.symmetric(
+              horizontal: isCompactMobile ? 8 : (isPhoneLandscape ? 10 : 12),
+            ),
             decoration: BoxDecoration(
               color: bgColor,
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: borderColor, width: 1.5),
+              borderRadius: BorderRadius.circular(9),
+              border: Border.all(color: borderColor, width: 1.4),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (loading)
                   SizedBox(
-                    width: isPhoneLandscape ? 12 : 14,
-                    height: isPhoneLandscape ? 12 : 14,
+                    width: isCompactMobile ? 11 : (isPhoneLandscape ? 12 : 14),
+                    height: isCompactMobile ? 11 : (isPhoneLandscape ? 12 : 14),
                     child: CircularProgressIndicator(
                       strokeWidth: 2,
                       color: tokens.ink,
@@ -1520,8 +1859,8 @@ class _BusinessSwitchButton extends StatelessWidget {
                   )
                 else
                   Container(
-                    width: isPhoneLandscape ? 8 : 10,
-                    height: isPhoneLandscape ? 8 : 10,
+                    width: isCompactMobile ? 7 : (isPhoneLandscape ? 8 : 8),
+                    height: isCompactMobile ? 7 : (isPhoneLandscape ? 8 : 8),
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
                       color: unknown
@@ -1536,21 +1875,21 @@ class _BusinessSwitchButton extends StatelessWidget {
                                 color: (open
                                         ? const Color(0xff10b981)
                                         : const Color(0xffef4444))
-                                    .withValues(alpha: 0.45),
-                                blurRadius: 4,
+                                    .withValues(alpha: 0.35),
+                                blurRadius: 3,
                                 spreadRadius: 1,
                               ),
                             ],
                     ),
                   ),
-                SizedBox(width: isPhoneLandscape ? 6 : 8),
+                SizedBox(width: isCompactMobile ? 5 : (isPhoneLandscape ? 6 : 7)),
                 Text(
                   label,
                   style: TextStyle(
                     color: statusColor,
-                    fontSize: isPhoneLandscape ? 12 : 14,
+                    fontSize: isCompactMobile ? 11.5 : (isPhoneLandscape ? 12 : 13),
                     fontWeight: FontWeight.w800,
-                    letterSpacing: 0.3,
+                    letterSpacing: 0.2,
                   ),
                 ),
               ],

@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:file_picker/file_picker.dart';
 
 import '../../../core/app_config.dart';
+import '../../../core/settlement_day.dart';
 import '../data/cashier_settings_repository.dart';
 import '../domain/cashier_settings.dart';
 import 'cashier_settings_shared.dart';
@@ -17,11 +18,15 @@ class CashierSettingsStorePage extends StatefulWidget {
     required this.repository,
     required this.section,
     this.onDirtyChanged,
+    this.permissions = const {},
+    this.isSuperAdmin = false,
   });
 
   final CashierSettingsRepository repository;
   final SettingsSectionSpec section;
   final ValueChanged<bool>? onDirtyChanged;
+  final Set<String> permissions;
+  final bool isSuperAdmin;
 
   @override
   State<CashierSettingsStorePage> createState() =>
@@ -39,12 +44,12 @@ class _CashierSettingsStorePageState extends State<CashierSettingsStorePage> {
 
   // 店铺信息控制器
   final _storeIdController = TextEditingController(text: '1');
-  final _nameController = TextEditingController(text: '老肥油边王(松源海鲜街)');
+  final _nameController = TextEditingController();
   final _codeController = TextEditingController(text: '1001');
-  final _phoneController = TextEditingController(text: '13800138000');
-  final _addressController = TextEditingController(text: '广东省江门市鹤山市沙坪街道大鹏路');
-  final _latController = TextEditingController(text: '22.760231');
-  final _lngController = TextEditingController(text: '112.973179');
+  final _phoneController = TextEditingController();
+  final _addressController = TextEditingController();
+  final _latController = TextEditingController();
+  final _lngController = TextEditingController();
   final _sortController = TextEditingController(text: '0');
   final _remarkController = TextEditingController(text: '');
   String _storeStatus = '营业';
@@ -62,7 +67,7 @@ class _CashierSettingsStorePageState extends State<CashierSettingsStorePage> {
   final _noticeTitleController = TextEditingController(text: '门店公告');
   final _noticeContentController = TextEditingController(
     text:
-        '<h3>门店信息</h3>\n<p>• 老肥油边王 · 烧烤夜宵旗舰店\n• 营业时间：18:30 - 次日 01:30\n• 堂食扫码点餐 · 支持全场连台结账</p>\n<hr/>\n<h3>配送规则</h3>\n<p>• <strong>5公里内满30元免配送费</strong>，由真省钱专送直达\n• 外卖订单出餐后自动打印配送面单</p>\n<hr/>\n<h3>邀请好友奖励9折券</h3>\n<p>• 邀请新用户进入小程序下单，双方各得一张<span style="color:#D84949"><strong>9折无门槛优惠券</strong></span></p>\n<hr/>\n<blockquote>温馨提示：夜间就餐高峰期，部分烤品制作需15-20分钟，敬请谅解。</blockquote>',
+        '<h3>门店信息</h3>\n<p>• 欢迎光临本门店\n• 营业时间：请填写门店营业时段\n• 支持堂食扫码点餐与收银结账</p>',
   );
   final _noticeSortController = TextEditingController(text: '0');
   final _noticeStartTimeController = TextEditingController(text: '');
@@ -240,12 +245,12 @@ class _CashierSettingsStorePageState extends State<CashierSettingsStorePage> {
 
     final basic = settings.basic;
     _storeIdController.text = '${basic['shopId'] ?? basic['id'] ?? basic['shop_id'] ?? '1'}';
-    _nameController.text = '${basic['name'] ?? '老肥油边王(松源海鲜街)'}';
+    _nameController.text = '${basic['name'] ?? ''}';
     _codeController.text = '${basic['code'] ?? '1001'}';
-    _phoneController.text = '${basic['phone'] ?? basic['contact_phone'] ?? '13800138000'}';
-    _addressController.text = '${basic['address'] ?? '广东省江门市鹤山市沙坪街道大鹏路'}';
-    _latController.text = '${basic['latitude'] ?? basic['lat'] ?? '22.760231'}';
-    _lngController.text = '${basic['longitude'] ?? basic['lng'] ?? '112.973179'}';
+    _phoneController.text = '${basic['phone'] ?? basic['contact_phone'] ?? ''}';
+    _addressController.text = '${basic['address'] ?? ''}';
+    _latController.text = '${basic['latitude'] ?? basic['lat'] ?? ''}';
+    _lngController.text = '${basic['longitude'] ?? basic['lng'] ?? ''}';
     _sortController.text = '${basic['sort'] ?? basic['sortOrder'] ?? basic['sort_order'] ?? '0'}';
     _remarkController.text = '${basic['remark'] ?? ''}';
 
@@ -270,7 +275,9 @@ class _CashierSettingsStorePageState extends State<CashierSettingsStorePage> {
     }
     final settleVal = basic['settleTime'] ?? basic['settle_time'];
     if (settleVal != null && '$settleVal'.trim().isNotEmpty) {
-      _cutOffController.text = _cleanTimeStr(settleVal, '04:00');
+      final normalized = _cleanTimeStr(settleVal, '04:00');
+      _cutOffController.text = normalized;
+      ShopSettleTimeRegistry.instance.update(normalized);
     }
     final shiftVal = basic['shiftRequired'] ?? basic['shift_required'] ?? 0;
     _shiftRequired = shiftVal == 1 || '$shiftVal' == '1';
@@ -453,6 +460,8 @@ class _CashierSettingsStorePageState extends State<CashierSettingsStorePage> {
               onZoomAlipayImage: () => _openLightbox(isWechat: false),
               saving: _saving,
               onSave: _saveStoreInfo,
+              permissions: widget.permissions,
+              isSuperAdmin: widget.isSuperAdmin,
             )
           else if (widget.section.id == 'notice')
             _StoreNoticeFigmaCard(
@@ -516,6 +525,8 @@ class _CashierSettingsStorePageState extends State<CashierSettingsStorePage> {
               onZoomAlipayImage: () => _openLightbox(isWechat: false),
               saving: _saving,
               onSave: _saveStoreInfo,
+              permissions: widget.permissions,
+              isSuperAdmin: widget.isSuperAdmin,
             ),
           if (settings.source == 'SHOP' && widget.section.id != 'inheritance') ...[
             const SizedBox(height: 16),
@@ -527,6 +538,12 @@ class _CashierSettingsStorePageState extends State<CashierSettingsStorePage> {
   }
 
   Future<void> _openImagePicker({required bool isWechat}) async {
+    final hasSuper =
+        widget.isSuperAdmin || widget.permissions.contains('admin:super');
+    if (!hasSuper) {
+      _showMessage('收款码上传仅限超级管理员操作');
+      return;
+    }
     final selectedFile = await showDialog<String>(
       context: context,
       builder: (ctx) => _ImagePickerModalDialog(
@@ -563,6 +580,12 @@ class _CashierSettingsStorePageState extends State<CashierSettingsStorePage> {
   }
 
   void _openLightbox({required bool isWechat}) {
+    final hasSuper =
+        widget.isSuperAdmin || widget.permissions.contains('admin:super');
+    if (!hasSuper) {
+      _showMessage('收款码查看仅限超级管理员操作');
+      return;
+    }
     showDialog<void>(
       context: context,
       builder: (ctx) => _ImageLightboxDialog(
@@ -593,7 +616,8 @@ class _CashierSettingsStorePageState extends State<CashierSettingsStorePage> {
       );
       if (!mounted) return;
       _applySettings(settings);
-      showSettingsSaved(context, '营业日切日时间已配置为 $settle（将在下个自然日生效）');
+      ShopSettleTimeRegistry.instance.update(settle);
+      showSettingsSaved(context, '营业日切日时间已配置为 $settle（已同步生效）');
     } catch (error) {
       if (!mounted) return;
       setState(() => _saving = false);
@@ -646,8 +670,8 @@ class _CashierSettingsStorePageState extends State<CashierSettingsStorePage> {
         'status': _storeStatus == '营业' ? 1 : (_storeStatus == '筹备中' ? 2 : 0),
         'orderingOpen': 1,
         'sort': int.tryParse(_sortController.text.trim()) ?? 0,
-        'latitude': double.tryParse(_latController.text.trim()) ?? 22.760231,
-        'longitude': double.tryParse(_lngController.text.trim()) ?? 112.973179,
+        if (double.tryParse(_latController.text.trim()) != null) 'latitude': double.tryParse(_latController.text.trim()),
+        if (double.tryParse(_lngController.text.trim()) != null) 'longitude': double.tryParse(_lngController.text.trim()),
         'coordinateType': 'gcj02',
         'remark': _remarkController.text.trim(),
         'offlineCollectWechatImagePath': _wechatQrPath,
@@ -814,6 +838,8 @@ class _StoreInfoFigmaCard extends StatelessWidget {
     required this.onZoomAlipayImage,
     required this.saving,
     required this.onSave,
+    this.permissions = const {},
+    this.isSuperAdmin = false,
   });
 
   final TextEditingController storeIdController;
@@ -841,12 +867,14 @@ class _StoreInfoFigmaCard extends StatelessWidget {
   final VoidCallback onZoomAlipayImage;
   final bool saving;
   final VoidCallback onSave;
+  final Set<String> permissions;
+  final bool isSuperAdmin;
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
-      constraints: const BoxConstraints(maxWidth: 820),
+      width: double.infinity,
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
         color: context.cashier.surface,
@@ -921,14 +949,14 @@ class _StoreInfoFigmaCard extends StatelessWidget {
                         context: context,
                         builder: (ctx) => AlertDialog(
                           title: const Text('地图选点'),
-                          content: const Text('已成功定位至沙坪街道大鹏路，点击确定应用当前坐标到表单。'),
+                          content: const Text('请在上方输入门店地址或通过地图选点获取经纬度坐标。'),
                           actions: [
                             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消'),
                             ),
                             FilledButton(
                               onPressed: () {
-                                latController.text = '22.760231';
-                                lngController.text = '112.973179';
+                                // 保持表单已有坐标，不写入硬编码默认值
+                                
                                 Navigator.pop(ctx);
                                 showSettingsSaved(context, '已应用经纬度坐标到表单');
                               },
@@ -979,7 +1007,14 @@ class _StoreInfoFigmaCard extends StatelessWidget {
               );
             },
           ),
-          const SizedBox(height: 28),
+          CashierPermissionGuard(
+            onlySuperAdmin: true,
+            permissions: permissions,
+            isSuperAdmin: isSuperAdmin,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const SizedBox(height: 28),
           const Divider(height: 1),
           const SizedBox(height: 20),
           const Text(
@@ -998,11 +1033,9 @@ class _StoreInfoFigmaCard extends StatelessWidget {
               fontSize: 12),
           ),
           const SizedBox(height: 16),
-          Wrap(
-            spacing: 20,
-            runSpacing: 16,
-            children: [
-              _buildQrCodeBox(
+          LayoutBuilder(
+            builder: (context, qrConstraints) {
+              final wechatCard = _buildQrCodeBox(
                 context: context,
                 title: '微信  [${wechatConfigured ? '已配置' : '未配置'}]',
                 badgeColor: const Color(0xFF12E735),
@@ -1012,8 +1045,8 @@ class _StoreInfoFigmaCard extends StatelessWidget {
                 configured: wechatConfigured,
                 onSelectImage: onSelectWechatImage,
                 onZoomImage: onZoomWechatImage,
-              ),
-              _buildQrCodeBox(
+              );
+              final alipayCard = _buildQrCodeBox(
                 context: context,
                 title: '支付宝  [${alipayConfigured ? '已配置' : '未配置'}]',
                 badgeColor: const Color(0xFF2D8CD8),
@@ -1023,36 +1056,73 @@ class _StoreInfoFigmaCard extends StatelessWidget {
                 configured: alipayConfigured,
                 onSelectImage: onSelectAlipayImage,
                 onZoomImage: onZoomAlipayImage,
+              );
+              if (qrConstraints.maxWidth >= 640) {
+                return Row(
+                  children: [
+                    Expanded(child: wechatCard),
+                    const SizedBox(width: 20),
+                    Expanded(child: alipayCard),
+                  ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  wechatCard,
+                  const SizedBox(height: 14),
+                  alipayCard,
+                ],
+              );
+            },
+          ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 24),
+          const Divider(height: 1),
+          const SizedBox(height: 16),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  '修改基础资料、营业时段或线下收款码后，点击右侧按钮立即同步至云端。',
+                  style: TextStyle(fontSize: 12, color: context.cashier.inkMuted),
+                ),
+              ),
+              const SizedBox(width: 16),
+              SizedBox(
+                width: 200,
+                height: 42,
+                child: FilledButton(
+                  key: const Key('settings-store-save-info'),
+                  onPressed: saving ? null : onSave,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF2C2C2E),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                  child: saving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text(
+                          '保存店铺信息',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
+                        ),
+                ),
               ),
             ],
-          ),
-          const SizedBox(height: 28),
-          Center(
-            child: SizedBox(
-              width: 200,
-              height: 44,
-              child: FilledButton(
-                key: const Key('settings-store-save-info'),
-                onPressed: saving ? null : onSave,
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF2C2C2E),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
-                child: saving
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white,
-                        ),
-                      )
-                    : const Text(
-                        '保存店铺信息',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.white,
-                        ),
-                      ),
-              ),
-            ),
           ),
         ],
       ),
@@ -1162,30 +1232,19 @@ class _StoreInfoFigmaCard extends StatelessWidget {
     final isWechat = title.contains('微信');
 
     return Container(
-      width: 172,
-      padding: const EdgeInsets.all(12),
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: const Color(0xFFF7F7F7),
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: configured ? badgeColor.withValues(alpha: 0.35) : const Color(0xFFD9D9D9),
+        border: Border.all(
+          color: configured
+              ? badgeColor.withValues(alpha: 0.35)
+              : const Color(0xFFD9D9D9),
         ),
       ),
-      child: Column(
+      child: Row(
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Text(
-                title,
-                style: const TextStyle(
-                  color: Color(0xFF2C2C2E),
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
           Tooltip(
             message: '点击放大预览收款码',
             child: InkWell(
@@ -1194,8 +1253,8 @@ class _StoreInfoFigmaCard extends StatelessWidget {
               child: Stack(
                 children: [
                   Container(
-                    width: 90,
-                    height: 90,
+                    width: 88,
+                    height: 88,
                     decoration: BoxDecoration(
                       color: Colors.white,
                       borderRadius: BorderRadius.circular(8),
@@ -1214,9 +1273,9 @@ class _StoreInfoFigmaCard extends StatelessWidget {
                         isWechat: isWechat,
                         brandColor: badgeColor,
                         icon: icon,
-                        width: 76,
-                        height: 76,
-                        iconSize: 38,
+                        width: 74,
+                        height: 74,
+                        iconSize: 36,
                       ),
                     ),
                   ),
@@ -1229,7 +1288,10 @@ class _StoreInfoFigmaCard extends StatelessWidget {
                         color: Colors.black54,
                         shape: BoxShape.circle,
                       ),
-                      child: const Icon(Icons.zoom_in, size: 12, color: Colors.white,
+                      child: const Icon(
+                        Icons.zoom_in,
+                        size: 12,
+                        color: Colors.white,
                       ),
                     ),
                   ),
@@ -1237,30 +1299,55 @@ class _StoreInfoFigmaCard extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: 8),
-          Text(
-            fileName.isNotEmpty ? fileName : (configured ? '已配置收款码' : '未上传收款码'),
-            style: TextStyle(fontSize: 11, color: context.cashier.inkMuted),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-          ),
-          const SizedBox(height: 10),
-          OutlinedButton(
-            onPressed: onSelectImage,
-            style: OutlinedButton.styleFrom(
-              side: const BorderSide(color: Color(0xFFD84949)),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-              minimumSize: const Size(130, 30),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(6),
-              ),
-            ),
-            child: Text(
-              configured ? '更换图片' : '选择图片',
-              style: const TextStyle(
-                color: Color(0xFFD84949),
-                fontSize: 12,
-                fontWeight: FontWeight.w500,
-              ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    color: Color(0xFF2C2C2E),
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  fileName.isNotEmpty
+                      ? fileName
+                      : (configured ? '已配置收款码' : '未上传收款码'),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: context.cashier.inkMuted,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton(
+                  onPressed: onSelectImage,
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: Color(0xFFD84949)),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 6,
+                    ),
+                    minimumSize: const Size(120, 32),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                  ),
+                  child: Text(
+                    configured ? '更换图片' : '选择图片',
+                    style: const TextStyle(
+                      color: Color(0xFFD84949),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ],
@@ -1903,7 +1990,7 @@ class _StoreNoticeFigmaCardState extends State<_StoreNoticeFigmaCard> {
 
   String _htmlToNaturalText(String rawHtml) {
     if (rawHtml.trim().isEmpty) {
-      return '【门店信息】\n• 老肥油边王 · 烧烤夜宵旗舰店\n• 营业时间：18:30 - 次日 01:30\n• 堂食扫码点餐 · 支持全场连台结账\n\n---\n\n【配送规则】\n• 5公里内满30元免配送费，由真省钱专送直达\n• 外卖订单出餐后自动打印配送面单\n\n---\n\n【优惠福利】\n• 邀请新用户进入小程序下单，双方各得一张[红色]9折无门槛优惠券[/红色]\n\n---\n\n💡 温馨提示：夜间就餐高峰期，部分烤品制作需15-20分钟，敬请谅解。';
+      return '【门店信息】\n• 欢迎光临本门店\n• 营业时间：09:00 - 22:00\n• 支持堂食扫码点餐与收银结账\n\n---\n\n💡 温馨提示：用餐高峰期出餐可能略有延迟，敬请谅解。';
     }
 
     var text = rawHtml
@@ -2023,7 +2110,7 @@ class _StoreNoticeFigmaCardState extends State<_StoreNoticeFigmaCard> {
 
   void _applyDefaultTemplate() {
     _naturalController.text =
-        '【门店信息】\n• 老肥油边王 · 烧烤夜宵旗舰店\n• 营业时间：18:30 - 次日 01:30\n• 堂食扫码点餐 · 支持全场连台结账\n\n---\n\n【配送规则】\n• 5公里内满30元免配送费，由真省钱专送直达\n• 外卖订单出餐后自动打印配送面单\n\n---\n\n【优惠福利】\n• 邀请新用户进入小程序下单，双方各得一张[红色]9折无门槛优惠券[/红色]\n\n---\n\n💡 温馨提示：夜间就餐高峰期，部分烤品制作需15-20分钟，敬请谅解。';
+        '【门店信息】\n• 欢迎光临本门店\n• 营业时间：09:00 - 22:00\n• 支持堂食扫码点餐与收银结账\n\n---\n\n💡 温馨提示：用餐高峰期出餐可能略有延迟，敬请谅解。';
     _naturalController.selection = TextSelection.collapsed(offset: _naturalController.text.length,
     );
   }
@@ -2032,7 +2119,7 @@ class _StoreNoticeFigmaCardState extends State<_StoreNoticeFigmaCard> {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
-      constraints: const BoxConstraints(maxWidth: 820),
+      width: double.infinity,
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
         color: context.cashier.surface,
@@ -2058,81 +2145,146 @@ class _StoreNoticeFigmaCardState extends State<_StoreNoticeFigmaCard> {
             ),
           ),
           const SizedBox(height: 20),
-          _buildFormField(
-            label: '* 标题',
-            controller: widget.titleController,
-            counterText: '${widget.titleController.text.length} / 120',
-          ),
-          const SizedBox(height: 16),
-          Row(
-            children: [
-              const Text(
-                '正文',
-                style: TextStyle(
-                  color: Color(0xFF848484),
-                  fontSize: 14,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-              const SizedBox(width: 16),
-              // 模式切换器：可视化 / 源码模式 / 阅读预览
-              _buildModeSwitcher(),
-              const Spacer(),
-              TextButton.icon(
-                onPressed: _applyDefaultTemplate,
-                style: TextButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2,
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final isWide = constraints.maxWidth >= 980;
+              final editorPane = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _buildFormField(
+                    label: '* 标题',
+                    controller: widget.titleController,
+                    counterText: '${widget.titleController.text.length} / 120',
                   ),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                icon: const Icon(Icons.auto_awesome, size: 14, color: Color(0xFFB62723),
-                ),
-                label: const Text(
-                  '载入标准模板',
-                  style: TextStyle(fontSize: 12, color: Color(0xFFB62723)),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          _buildEditorBody(context),
-          const SizedBox(height: 6),
-          Text(
-            '${widget.contentController.text.length} / 4000  像发朋友圈一样自然排版即可，保存后自动存为 HTML；无需编辑 JSON。小程序端用 rich-text 绑定该字段即可展示。',
-            style: const TextStyle(
-              color: Color(0xFF848484),
-              fontSize: 12),
-          ),
-          const SizedBox(height: 20),
-          _buildNoticeSettings(),
-          const SizedBox(height: 28),
-          Center(
-            child: SizedBox(
-              width: 200,
-              height: 44,
-              child: FilledButton(
-                key: const Key('settings-store-publish-notice'),
-                onPressed: widget.saving ? null : widget.onPublish,
-                style: FilledButton.styleFrom(
-                  backgroundColor: const Color(0xFF2C2C2E),
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8),
-                  ),
-                ),
-                child: widget.saving
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white,
-                        ),
-                      )
-                    : const Text(
-                        '发布公告',
-                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.white,
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      const Text(
+                        '正文',
+                        style: TextStyle(
+                          color: Color(0xFF848484),
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
                         ),
                       ),
-              ),
-            ),
+                      const SizedBox(width: 16),
+                      _buildModeSwitcher(),
+                      const Spacer(),
+                      TextButton.icon(
+                        onPressed: _applyDefaultTemplate,
+                        style: TextButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          minimumSize: Size.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                        icon: const Icon(
+                          Icons.auto_awesome,
+                          size: 14,
+                          color: Color(0xFFB62723),
+                        ),
+                        label: const Text(
+                          '载入标准模板',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Color(0xFFB62723),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  _buildEditorBody(context),
+                  const SizedBox(height: 6),
+                  Text(
+                    '${widget.contentController.text.length} / 4000  像发朋友圈一样自然排版即可，保存后自动存为 HTML；无需编辑 JSON。小程序端用 rich-text 绑定该字段即可展示。',
+                    style: const TextStyle(
+                      color: Color(0xFF848484),
+                      fontSize: 12,
+                    ),
+                  ),
+                ],
+              );
+
+              final publishButton = SizedBox(
+                width: double.infinity,
+                height: 44,
+                child: FilledButton(
+                  key: const Key('settings-store-publish-notice'),
+                  onPressed: widget.saving ? null : widget.onPublish,
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF2C2C2E),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                  child: widget.saving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: Colors.white,
+                          ),
+                        )
+                      : const Text(
+                          '发布公告',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: Colors.white,
+                          ),
+                        ),
+                ),
+              );
+
+              final publishPane = Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFAFAFA),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: const Color(0xFFE5E7EB)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    const Text(
+                      '发布与展示排期',
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF2C2C2E),
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+                    _buildNoticeSettings(),
+                    const SizedBox(height: 24),
+                    publishButton,
+                  ],
+                ),
+              );
+
+              if (isWide) {
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(flex: 8, child: editorPane),
+                    const SizedBox(width: 24),
+                    Expanded(flex: 4, child: publishPane),
+                  ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  editorPane,
+                  const SizedBox(height: 20),
+                  publishPane,
+                ],
+              );
+            },
           ),
         ],
       ),
@@ -2260,7 +2412,7 @@ class _StoreNoticeFigmaCardState extends State<_StoreNoticeFigmaCard> {
               crossAxisAlignment: WrapCrossAlignment.center,
               children: [
                 // 业务结构化快捷模板
-                _buildQuickTemplateBtn('+ 门店信息', () => _insertNaturalBlock('【门店信息】\n• 老肥油边王 · 烧烤夜宵旗舰店\n• 营业时间：18:30 - 次日 01:30\n• 堂食扫码点餐 · 支持全场连台结账',
+                _buildQuickTemplateBtn('+ 门店信息', () => _insertNaturalBlock('【门店信息】\n• 欢迎光临本门店\n• 营业时间：09:00 - 22:00\n• 支持堂食扫码点餐与收银结账',
                   ),
                 ),
                 _buildQuickTemplateBtn('+ 配送规则', () => _insertNaturalBlock('【配送规则】\n• 5公里内满30元免配送费，由真省钱专送直达\n• 外卖订单出餐后自动打印配送面单',
@@ -2477,7 +2629,7 @@ class _StoreNoticeFigmaCardState extends State<_StoreNoticeFigmaCard> {
 
   Widget _buildReadingPreview(BuildContext context) {
     final title = widget.titleController.text.trim().isEmpty
-        ? '老肥家鲜煲烧烤 · 门店官方公告'
+        ? '门店官方公告'
         : widget.titleController.text.trim();
     final rawContent = widget.contentController.text;
 
@@ -2517,7 +2669,7 @@ class _StoreNoticeFigmaCardState extends State<_StoreNoticeFigmaCard> {
                 const SizedBox(width: 8),
                 const Expanded(
                   child: Text(
-                    '老肥家鲜煲烧烤 · 门店公告',
+                    '门店公告',
                     style: TextStyle(
                       fontSize: 14,
                       fontWeight: FontWeight.w700,
@@ -3300,82 +3452,116 @@ class _StoreBusinessDayCard extends StatelessWidget {
   final VoidCallback onSaveForce;
 
   @override
-  Widget build(BuildContext context) => _card(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          '营业日切日时间设置',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          '跨午夜经营门店建议将切日时间设为凌晨打烊之后（例如 04:00），以保证营业日报和账单归属在同一个营业日。',
-          style: TextStyle(fontSize: 13, color: context.cashier.inkMuted),
-        ),
-        const SizedBox(height: 16),
-        SizedBox(
-          width: 220,
-          child: TextField(
-            controller: cutOffController,
-            decoration: const InputDecoration(
-              labelText: '每日切日时间 (HH:mm)',
-              hintText: '04:00',
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final isWide = constraints.maxWidth >= 860;
+      final cutOffPane = _card(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              '营业日切日时间设置',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
             ),
-          ),
+            const SizedBox(height: 8),
+            Text(
+              '跨午夜经营门店建议将切日时间设为凌晨打烊之后（例如 04:00），以保证营业日报和账单归属在同一个营业日。',
+              style: TextStyle(fontSize: 13, color: context.cashier.inkMuted),
+            ),
+            const SizedBox(height: 18),
+            SizedBox(
+              width: double.infinity,
+              child: TextField(
+                controller: cutOffController,
+                decoration: const InputDecoration(
+                  labelText: '每日切日时间 (HH:mm)',
+                  hintText: '04:00',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ),
+            const SizedBox(height: 18),
+            FilledButton.icon(
+              onPressed: saving ? null : onSave,
+              icon: const Icon(Icons.save),
+              label: const Text('保存切日时间'),
+            ),
+          ],
         ),
-        const SizedBox(height: 16),
-        FilledButton.icon(
-          onPressed: saving ? null : onSave,
-          icon: const Icon(Icons.save),
-          label: const Text('保存切日时间'),
+      );
+
+      final forceFlowPane = _card(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              '关门强制流程',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '开启后打烊时将被强制要求先交班 / 日结（老板可在收银端营业开关处强制跳过并写入审计）。',
+              style: TextStyle(fontSize: 13, color: context.cashier.inkMuted),
+            ),
+            const SizedBox(height: 8),
+            SwitchListTile(
+              key: const Key('store-shift-required-switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text(
+                '关门强制交班',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text(
+                '打烊时存在进行中班次需先交班',
+                style: TextStyle(fontSize: 12, color: context.cashier.inkMuted),
+              ),
+              value: shiftRequired,
+              onChanged: onShiftRequiredChanged,
+            ),
+            SwitchListTile(
+              key: const Key('store-settle-required-switch'),
+              contentPadding: EdgeInsets.zero,
+              title: const Text(
+                '关门强制日结',
+                style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text(
+                '打烊时当日营业日未日结需先日结',
+                style: TextStyle(fontSize: 12, color: context.cashier.inkMuted),
+              ),
+              value: settleRequired,
+              onChanged: onSettleRequiredChanged,
+            ),
+            const SizedBox(height: 8),
+            FilledButton.icon(
+              key: const Key('store-force-settings-save'),
+              onPressed: saving ? null : onSaveForce,
+              icon: const Icon(Icons.save),
+              label: const Text('保存强制流程设置'),
+            ),
+          ],
         ),
-        const SizedBox(height: 24),
-        const Divider(height: 1),
-        const SizedBox(height: 16),
-        const Text(
-          '关门强制流程',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 8),
-        Text(
-          '开启后打烊时将被强制要求先交班 / 日结（老板可在收银端营业开关处强制跳过并写入审计）。',
-          style: TextStyle(fontSize: 13, color: context.cashier.inkMuted),
-        ),
-        const SizedBox(height: 8),
-        SwitchListTile(
-          key: const Key('store-shift-required-switch'),
-          contentPadding: EdgeInsets.zero,
-          title: const Text('关门强制交班',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-          ),
-          subtitle: Text('打烊时存在进行中班次需先交班',
-              style: TextStyle(fontSize: 12, color: context.cashier.inkMuted),
-          ),
-          value: shiftRequired,
-          onChanged: onShiftRequiredChanged,
-        ),
-        SwitchListTile(
-          key: const Key('store-settle-required-switch'),
-          contentPadding: EdgeInsets.zero,
-          title: const Text('关门强制日结',
-              style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
-          ),
-          subtitle: Text('打烊时当日营业日未日结需先日结',
-              style: TextStyle(fontSize: 12, color: context.cashier.inkMuted),
-          ),
-          value: settleRequired,
-          onChanged: onSettleRequiredChanged,
-        ),
-        const SizedBox(height: 8),
-        FilledButton.icon(
-          key: const Key('store-force-settings-save'),
-          onPressed: saving ? null : onSaveForce,
-          icon: const Icon(Icons.save),
-          label: const Text('保存强制流程设置'),
-        ),
-      ],
-    ),
+      );
+
+      if (isWide) {
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: cutOffPane),
+            const SizedBox(width: 20),
+            Expanded(child: forceFlowPane),
+          ],
+        );
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          cutOffPane,
+          const SizedBox(height: 16),
+          forceFlowPane,
+        ],
+      );
+    },
   );
 }
 

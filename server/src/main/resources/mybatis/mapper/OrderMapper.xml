@@ -17,6 +17,7 @@
         <result column="cid" property="cid"/>
         <result column="category_name" property="category_name"/>
         <result column="total_sales" property="total_sales"/>
+        <result column="total_quantity" property="total_quantity"/>
     </resultMap>
 
     <resultMap type="com.lanf.dto.DishSalesDTO" id="DishSalesResult">
@@ -34,10 +35,11 @@
     <!-- 单笔净营业额：sett - discount + service - refund - pay_amount_gift -->
     <sql id="orderNetSalesExprRow">IFNULL(o.sett_amount, 0) - IFNULL(o.discount_amount, 0) + IFNULL(o.service_fee, 0) - IFNULL(o.refund_amount, 0) - IFNULL(o.pay_amount_gift, 0)</sql>
 
-<select id="list" parameterType="Map" resultMap="OrderResult">
-        select * from t_order
+    <sql id="orderListWhere">
         <where>
-        
+            <if test="merchantId != null and merchantId != ''">
+                and merchantId = #{merchantId}
+            </if>
             <if test="transac_status!=null and transac_status!=''">
                 and transac_status = #{transac_status}
             </if>
@@ -53,7 +55,122 @@
             <if test="endTime != null">
                 and order_time &lt; #{endTime}
             </if>
+            <if test="orderNo != null and orderNo != ''">
+                and (order_no like concat('%', #{orderNo}, '%') or master_order_no like concat('%', #{orderNo}, '%'))
+            </if>
+            <if test="tableNumber != null and tableNumber != ''">
+                and table_number like concat('%', #{tableNumber}, '%')
+            </if>
+            <if test="orderChannel != null and orderChannel != ''">
+                and order_channel = #{orderChannel}
+            </if>
+            <if test="dineInOrTakeOut != null and dineInOrTakeOut != ''">
+                and dineInOrTakeOut like concat('%', #{dineInOrTakeOut}, '%')
+            </if>
+            <if test="paymentMethod != null and paymentMethod != ''">
+                <choose>
+                    <when test="paymentMethod == 'wechat'">
+                        and (IFNULL(pay_amount_wechat, 0) &gt; 0 or payment_method like '%微信%')
+                    </when>
+                    <when test="paymentMethod == 'alipay'">
+                        and (IFNULL(pay_amount_alipay, 0) &gt; 0 or payment_method like '%支付宝%')
+                    </when>
+                    <when test="paymentMethod == 'balance'">
+                        and (IFNULL(pay_amount_balance, 0) &gt; 0 or IFNULL(balance_pay_principal, 0) &gt; 0 or payment_method like '%余额%')
+                    </when>
+                    <when test="paymentMethod == 'cash'">
+                        and (IFNULL(pay_amount_cash, 0) &gt; 0 or payment_method like '%现金%')
+                    </when>
+                    <when test="paymentMethod == 'gift'">
+                        and (IFNULL(pay_amount_gift, 0) &gt; 0 or payment_method like '%赠送%')
+                    </when>
+                    <when test="paymentMethod == 'mixed'">
+                        and (
+                            ((CASE WHEN IFNULL(pay_amount_wechat, 0) &gt; 0 THEN 1 ELSE 0 END)
+                            + (CASE WHEN IFNULL(pay_amount_alipay, 0) &gt; 0 THEN 1 ELSE 0 END)
+                            + (CASE WHEN IFNULL(pay_amount_balance, 0) &gt; 0 THEN 1 ELSE 0 END)
+                            + (CASE WHEN IFNULL(pay_amount_cash, 0) &gt; 0 THEN 1 ELSE 0 END)
+                            + (CASE WHEN IFNULL(pay_amount_gift, 0) &gt; 0 THEN 1 ELSE 0 END)) &gt;= 2
+                            or payment_method like '%组合%'
+                        )
+                    </when>
+                    <otherwise>
+                        and payment_method like concat('%', #{paymentMethod}, '%')
+                    </otherwise>
+                </choose>
+            </if>
+            <if test="minAmount != null">
+                and (IFNULL(sett_amount, 0) - IFNULL(discount_amount, 0) + IFNULL(service_fee, 0)) &gt;= #{minAmount}
+            </if>
+            <if test="maxAmount != null">
+                and (IFNULL(sett_amount, 0) - IFNULL(discount_amount, 0) + IFNULL(service_fee, 0)) &lt;= #{maxAmount}
+            </if>
+            <if test="auditFilter != null and auditFilter != ''">
+                <choose>
+                    <when test="auditFilter == 'refund'">
+                        and (IFNULL(refund_amount, 0) &gt; 0 or transac_status = 'refunded')
+                    </when>
+                    <when test="auditFilter == 'discount'">
+                        and IFNULL(discount_amount, 0) &gt; 0
+                    </when>
+                    <when test="auditFilter == 'revision'">
+                        and IFNULL(revision, 1) &gt; 1
+                    </when>
+                </choose>
+            </if>
+            <if test="phone != null and phone != ''">
+                and (
+                    reservation_contact_phone like concat('%', #{phone}, '%')
+                    <if test="phoneMatchedOpenids != null and phoneMatchedOpenids.size() > 0">
+                        or openid in
+                        <foreach collection="phoneMatchedOpenids" item="oid" open="(" separator="," close=")">
+                            #{oid}
+                        </foreach>
+                        or pay_openid in
+                        <foreach collection="phoneMatchedOpenids" item="oid" open="(" separator="," close=")">
+                            #{oid}
+                        </foreach>
+                    </if>
+                    <if test="phoneMatchedOrderIds != null and phoneMatchedOrderIds.size() > 0">
+                        or id in
+                        <foreach collection="phoneMatchedOrderIds" item="oid" open="(" separator="," close=")">
+                            #{oid}
+                        </foreach>
+                    </if>
+                )
+            </if>
+            <if test="keyword != null and keyword != ''">
+                and (
+                    order_no like concat('%', #{keyword}, '%')
+                    or master_order_no like concat('%', #{keyword}, '%')
+                    or transaction_id like concat('%', #{keyword}, '%')
+                    or table_number like concat('%', #{keyword}, '%')
+                    or reservation_contact_phone like concat('%', #{keyword}, '%')
+                    or remark like concat('%', #{keyword}, '%')
+                    <if test="keywordMatchedOpenids != null and keywordMatchedOpenids.size() > 0">
+                        or openid in
+                        <foreach collection="keywordMatchedOpenids" item="oid" open="(" separator="," close=")">
+                            #{oid}
+                        </foreach>
+                        or pay_openid in
+                        <foreach collection="keywordMatchedOpenids" item="oid" open="(" separator="," close=")">
+                            #{oid}
+                        </foreach>
+                    </if>
+                    <if test="keywordMatchedOrderIds != null and keywordMatchedOrderIds.size() > 0">
+                        or id in
+                        <foreach collection="keywordMatchedOrderIds" item="oid" open="(" separator="," close=")">
+                            #{oid}
+                        </foreach>
+                    </if>
+                )
+            </if>
         </where>
+    </sql>
+
+<select id="list" parameterType="Map" resultMap="OrderResult">
+        select * from t_order
+        <include refid="orderListWhere"/>
         order by order_time desc
         <if test="start!=null and pageSize!=null">
             limit #{start},#{pageSize}
@@ -63,30 +180,13 @@
 
     <select id="getTotal" parameterType="Map" resultType="Long">
         select count(*) from t_order
-        <where>
-            and merchantId = '1'
-            <if test="transac_status!=null and transac_status!=''">
-                and transac_status = #{transac_status}
-            </if>
-            <if test="shop_id != null">
-                and shop_id = #{shop_id}
-            </if>
-            <if test="shop_id == null and shopId != null">
-                and shop_id = #{shopId}
-            </if>
-            <if test="startTime != null">
-                and order_time &gt;= #{startTime}
-            </if>
-            <if test="endTime != null">
-                and order_time &lt; #{endTime}
-            </if>
-        </where>
+        <include refid="orderListWhere"/>
     </select>
 
     <!-- 按时间范围统计订单数（营业日窗口由 service 按 settle_time 口径计算后传入，与 ShopBusinessWindowResolver 一致） -->
     <select id="countByTimeRange" resultType="Long">
         SELECT COUNT(*) FROM t_order
-        WHERE merchantId = '1' AND order_time &gt;= #{startTime} AND order_time &lt; #{endTime}
+        WHERE order_time &gt;= #{startTime} AND order_time &lt; #{endTime}
         <if test="shopId != null">
             AND shop_id = #{shopId}
         </if>
@@ -112,7 +212,6 @@
                 FROM t_order o
                 WHERE o.pay_time &gt;= DATE_SUB(CONCAT(#{date}, ' ', #{settleTime}), INTERVAL 1 DAY)
                   AND o.pay_time &lt; CONCAT(#{date}, ' ', #{settleTime})
-                  AND o.merchantId = '1'
                   AND o.transac_status = 'success'
                   AND (o.order_receiving IN ('rec_order', 'off_order') OR o.order_receiving IS NULL)
                   <if test="shopId != null">AND o.shop_id = #{shopId}</if>
@@ -136,9 +235,14 @@
                                     ELSE DATE(o.pay_time) END AS settlement_date,
                                SUM(<include refid="orderNetSalesExprRow"/>) AS daily_total
                         FROM t_order o
-                        WHERE o.merchantId = '1'
+                        WHERE 1=1
                           AND o.transac_status = 'success'
                           AND (o.order_receiving IN ('rec_order', 'off_order') OR o.order_receiving IS NULL)
+                          <choose>
+                              <when test="period == 'week'">AND o.pay_time &gt;= DATE_SUB(NOW(), INTERVAL 30 DAY)</when>
+                              <when test="period == 'month'">AND o.pay_time &gt;= DATE_SUB(NOW(), INTERVAL 400 DAY)</when>
+                              <when test="period == 'year'">AND o.pay_time &gt;= DATE_SUB(NOW(), INTERVAL 10 YEAR)</when>
+                          </choose>
                           <if test="shopId != null">AND o.shop_id = #{shopId}</if>
                           <if test="payment_method != null and payment_method != ''">AND o.payment_method = #{payment_method}</if>
                         GROUP BY CASE WHEN TIME(o.pay_time) &gt;= #{settleTime}
@@ -165,10 +269,10 @@
             COUNT(*) AS order_count,
             IFNULL(SUM(<include refid="orderNetSalesExprRow"/>), 0) AS revenue
         FROM t_order o
-        WHERE COALESCE(o.pay_time, o.order_time) &gt;= #{startTime}
-          AND COALESCE(o.pay_time, o.order_time) &lt; #{endTime}
-           AND o.merchantId = '1'
+        WHERE ((o.pay_time &gt;= #{startTime} AND o.pay_time &lt; #{endTime})
+             OR (o.pay_time IS NULL AND o.order_time &gt;= #{startTime} AND o.order_time &lt; #{endTime}))
            AND o.transac_status = 'success'
+           AND (o.is_test = 0 OR o.is_test IS NULL)
            AND (o.order_receiving IN ('rec_order', 'off_order') OR o.order_receiving IS NULL)
         <if test="shopId != null">
            AND o.shop_id = #{shopId}
@@ -220,10 +324,10 @@
             IFNULL(SUM(IFNULL(o.pay_amount_gift, 0)), 0) AS pay_channel_gift,
             COUNT(o.id) AS paid_order_count
         FROM t_order o
-        WHERE COALESCE(o.pay_time, o.order_time) &gt;= #{startTime}
-          AND COALESCE(o.pay_time, o.order_time) &lt; #{endTime}
-           AND o.merchantId = '1'
+        WHERE ((o.pay_time &gt;= #{startTime} AND o.pay_time &lt; #{endTime})
+             OR (o.pay_time IS NULL AND o.order_time &gt;= #{startTime} AND o.order_time &lt; #{endTime}))
            AND o.transac_status = 'success'
+           AND (o.is_test = 0 OR o.is_test IS NULL)
            AND (o.order_receiving IN ('rec_order', 'off_order') OR o.order_receiving IS NULL)
         <if test="shopId != null">
            AND o.shop_id = #{shopId}
@@ -235,17 +339,20 @@
         SELECT
             od.cid,
             c.value AS category_name,
-            SUM(od.total_price) AS total_sales
+            SUM(od.total_price) AS total_sales,
+            SUM(od.quantity) AS total_quantity
         FROM t_order_detail od
         INNER JOIN t_order o ON od.`mId` = o.id
         LEFT JOIN t_category c ON od.cid = c.cid
         WHERE
-            o.order_time &gt;= #{startTime}
-            AND o.order_time &lt; #{endTime}
+            ((o.pay_time IS NOT NULL AND o.pay_time &gt;= #{startTime} AND o.pay_time &lt; #{endTime})
+                OR (o.pay_time IS NULL AND o.order_time &gt;= #{startTime} AND o.order_time &lt; #{endTime}))
             AND od.total_price &gt; 0
+            AND (od.line_status IS NULL OR od.line_status &lt;&gt; 'refunded')
             AND od.cid IS NOT NULL AND od.cid != ''
             AND o.transac_status = 'success'
-            AND o.order_receiving IN ('rec_order', 'off_order')
+            AND (o.is_test = 0 OR o.is_test IS NULL)
+            AND (o.order_receiving IN ('rec_order', 'off_order') OR o.order_receiving IS NULL)
             <if test="shopId != null">
                 AND o.shop_id = #{shopId}
             </if>
@@ -272,8 +379,11 @@
         WHERE
             o.order_time &gt;= #{startTime}
             AND o.order_time &lt; #{endTime}
-            AND o.merchantId = '1'
+            <if test="merchantId != null and merchantId != ''">
+                AND o.merchantId = #{merchantId}
+            </if>
             AND o.transac_status = 'success'
+            AND (o.is_test = 0 OR o.is_test IS NULL)
             AND o.order_receiving IN ('rec_order', 'off_order')
             <if test="shopId != null">
                 AND o.shop_id = #{shopId}
@@ -301,12 +411,14 @@
         FROM t_order_detail od
         INNER JOIN t_order o ON od.`mId` = o.id
         WHERE
-            o.order_time &gt;= #{startTime}
-            AND o.order_time &lt; #{endTime}
+            ((o.pay_time IS NOT NULL AND o.pay_time &gt;= #{startTime} AND o.pay_time &lt; #{endTime})
+                OR (o.pay_time IS NULL AND o.order_time &gt;= #{startTime} AND o.order_time &lt; #{endTime}))
             AND ( (od.total_price IS NOT NULL AND od.total_price &gt; 0) OR IFNULL(od.line_type,'') = 'combo_component' )
+            AND (od.line_status IS NULL OR od.line_status &lt;&gt; 'refunded')
             AND od.name IS NOT NULL AND od.name != ''
             AND o.transac_status = 'success'
-            AND o.order_receiving IN ('rec_order', 'off_order')
+            AND (o.is_test = 0 OR o.is_test IS NULL)
+            AND (o.order_receiving IN ('rec_order', 'off_order') OR o.order_receiving IS NULL)
             <if test="shopId != null">
                 AND o.shop_id = #{shopId}
             </if>
@@ -337,6 +449,7 @@
             AND ( (od.total_price IS NOT NULL AND od.total_price &gt; 0) OR IFNULL(od.line_type,'') = 'combo_component' )
             AND od.name IS NOT NULL AND TRIM(od.name) != ''
             AND o.transac_status = 'success'
+            AND (o.is_test = 0 OR o.is_test IS NULL)
             AND o.order_receiving IN ('rec_order', 'off_order')
             <if test="shopId != null">
                 AND o.shop_id = #{shopId}
@@ -365,6 +478,7 @@
             AND ( (od.total_price IS NOT NULL AND od.total_price &gt; 0) OR IFNULL(od.line_type,'') = 'combo_component' )
             AND od.name IS NOT NULL AND TRIM(od.name) != ''
             AND o.transac_status = 'success'
+            AND (o.is_test = 0 OR o.is_test IS NULL)
             AND o.order_receiving IN ('rec_order', 'off_order')
             <if test="shopId != null">
                 AND o.shop_id = #{shopId}
@@ -382,6 +496,7 @@
             o.order_time &gt;= #{startTime}
             AND o.order_time &lt; #{endTime}
             AND o.transac_status = 'success'
+            AND (o.is_test = 0 OR o.is_test IS NULL)
             AND o.order_receiving IN ('rec_order', 'off_order')
             <if test="shopId != null">
                 AND o.shop_id = #{shopId}
@@ -402,6 +517,7 @@
             AND ( (od.total_price IS NOT NULL AND od.total_price &gt; 0) OR IFNULL(od.line_type,'') = 'combo_component' )
             AND od.name IS NOT NULL AND TRIM(od.name) != ''
             AND o.transac_status = 'success'
+            AND (o.is_test = 0 OR o.is_test IS NULL)
             AND o.order_receiving IN ('rec_order', 'off_order')
             <if test="shopId != null">
                 AND o.shop_id = #{shopId}

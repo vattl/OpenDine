@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:admin_panel_flutter/src/features/cashier_settings/domain/print_payload_parser.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/domain/receipt_preview_models.dart';
+import 'package:pos_app/src/features/cashier_settings/domain/print_payload_parser.dart';
+import 'package:pos_app/src/features/cashier_settings/domain/receipt_preview_models.dart';
 
 /// 打印任务 payload 解析器测试：标签语义按飞鹅云解析规则
 /// （CB/B/C/RIGHT/BOLD/L/W/BR/CUT/LOGO/QR/BC/AUDIO/空行/分割线），

@@ -39,6 +39,46 @@ class DbApiPermissionMappingSecurityTest {
     }
 
     @Test
+    void shopNotificationConfigWildcardMethodAuthorizesBothGetAndPut() {
+        DbApiPermissionMapping mapping = mapping(
+                entry("*", "/admin/shop/notification-config", "shop:manage|order:config|settings:manage|cashier:operate"));
+
+        assertEquals("shop:manage|order:config|settings:manage|cashier:operate",
+                mapping.getRequiredPermission("GET", "/admin/shop/notification-config"));
+        assertEquals("shop:manage|order:config|settings:manage|cashier:operate",
+                mapping.getRequiredPermission("PUT", "/admin/shop/notification-config"));
+        assertEquals("shop:manage|order:config|settings:manage|cashier:operate",
+                mapping.getRequiredPermission("PUT", "/admin/shop/notification-config?shop_id=1"));
+    }
+
+    @Test
+    void cashierReportReadsRequireReportPermissionEvenWithLegacyMapping() {
+        DbApiPermissionMapping mapping = mapping(
+                entry("GET", "/cashier/report/overview", "report:view|cashier:operate"),
+                entry("*", "/cashier/report/daily-dashboard", "cashier:operate"));
+
+        assertEquals("report:view", mapping.getRequiredPermission("GET", "/cashier/report/overview"));
+        assertEquals("report:view", mapping.getRequiredPermission("GET", "/cashier/report/daily-dashboard"));
+        assertNull(mapping.getRequiredPermission("GET", "/admin/report/daily-dashboard"));
+        assertNull(mapping.getRequiredPermission("POST", "/cashier/report/overview"));
+        assertNull(mapping.getRequiredPermission("POST", "/cashier/report/daily-dashboard"));
+        assertNull(mapping.getRequiredPermission("GET", "/cashier/report/overview/deeper"));
+    }
+
+    @Test
+    void anchoredWorkflowRuleSupportsOneDynamicIdAndSeparateMethods() {
+        String workflow = "/api/saas/v1/operations/tasks/";
+        DbApiPermissionMapping mapping = mapping(
+                entry("GET", workflow + "*/workflow$", "workflow:view"),
+                entry("POST", workflow + "*/workflow", "workflow:manage"));
+        assertEquals("workflow:view", mapping.getRequiredPermission("GET", workflow + "17/workflow"));
+        assertEquals("workflow:manage", mapping.getRequiredPermission("POST", workflow + "17/workflow"));
+        assertNull(mapping.getRequiredPermission("GET", workflow + "17/x/workflow"));
+        assertNull(mapping.getRequiredPermission("GET", workflow + "/workflow"));
+        assertNull(mapping.getRequiredPermission("PUT", workflow + "17/workflow"));
+    }
+
+    @Test
     void failedReloadPreservesLastSuccessfulAuthoritativeSnapshot() {
         ApiPermissionMapper mapper = mock(ApiPermissionMapper.class);
         when(mapper.selectList(any()))

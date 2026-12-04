@@ -1,6 +1,6 @@
-import 'package:admin_panel_flutter/src/features/cashier_settings/domain/cashier_settings.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/domain/printing_template_models.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/domain/receipt_preview_models.dart';
+import 'package:pos_app/src/features/cashier_settings/domain/cashier_settings.dart';
+import 'package:pos_app/src/features/cashier_settings/domain/printing_template_models.dart';
+import 'package:pos_app/src/features/cashier_settings/domain/receipt_preview_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

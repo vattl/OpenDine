@@ -31,6 +31,8 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import com.lanf.kds.job.KdsArchiveBatchExecutor;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
@@ -79,6 +81,8 @@ public class KdsWorkflowV2Service {
     private KdsStatsService statsService;
     @Autowired
     private JdbcTemplate jdbc;
+    @Autowired
+    private PlatformTransactionManager transactionManager;
     @Autowired(required = false)
     private IShopService shopService;
     @Autowired(required = false)
@@ -153,8 +157,10 @@ public class KdsWorkflowV2Service {
     public int archiveStalePastDayTickets(int shopId, Date bizDayStart) {
         if (shopId <= 0 || bizDayStart == null || jdbc == null) return 0;
         try {
-            return jdbc.update("UPDATE t_kds_ticket SET archived = 1, updated_at = NOW() WHERE shop_id = ? AND created_at < ? AND archived = 0",
-                    shopId, bizDayStart);
+            return KdsArchiveBatchExecutor.execute(transactionManager, () -> jdbc.update(
+                    "UPDATE t_kds_ticket SET archived = 1, updated_at = NOW() "
+                            + "WHERE shop_id = ? AND created_at < ? AND archived = 0 ORDER BY id LIMIT "
+                            + KdsArchiveBatchExecutor.BATCH_SIZE, shopId, bizDayStart));
         } catch (Exception e) {
             log.warn("[kds/v2] auto archive stale tickets failed shop={}: {}", shopId, e.getMessage());
             return 0;
@@ -708,10 +714,10 @@ public class KdsWorkflowV2Service {
                     dto.setRemark(sourceMap.get("remark") != null ? (String) sourceMap.get("remark") : null);
                     dto.setGoods_list(goodsList);
                     dto.setOpenid(existing.getOpenid());
-                    dto.setMerchantId("1");
+                    dto.setMerchantId(StringUtils.hasText(existing.getMerchantId()) ? existing.getMerchantId() : "1");
                     dto.setShop_id(shopId);
 
-                    com.lanf.entity.R addRes = orderController.addDishes(dto, null);
+                    com.lanf.entity.R addRes = orderController.addKdsDishes(dto);
                     Object resCode = addRes.get("code");
                     int code = resCode instanceof Number ? ((Number) resCode).intValue() : 0;
                     if (code != 0 && code != 200) {
@@ -799,35 +805,15 @@ public class KdsWorkflowV2Service {
             case "lack_item": {
                 if (detailId == null || detailId <= 0) throw new IllegalArgumentException("detail_id 不能为空");
                 String q = KdsWorkflowQueue.normalize(fromQueue);
-                workflowService.reportLack(shopId, detailId, q, qty, remark);
+                workflowService.reportLack(shopId, detailId, q, qty, remark, setSoldOut);
                 affectedDetailIds.add(detailId);
-                if (Boolean.TRUE.equals(setSoldOut)) {
-                    OrderDetail d = orderDetailService.getById(detailId);
-                    if (d != null && d.getDish_id() != null && d.getDish_id() > 0) {
-                        Dish dish = dishService.getById(d.getDish_id());
-                        if (dish != null) {
-                            dish.setSold_out(1);
-                            dishService.updateById(dish);
-                        }
-                    }
-                }
                 break;
             }
             case "refund_item": {
                 if (detailId == null || detailId <= 0) throw new IllegalArgumentException("detail_id 不能为空");
                 String q = KdsWorkflowQueue.normalize(fromQueue);
-                workflowService.refundDish(shopId, detailId, q, qty, remark);
+                workflowService.refundDish(shopId, detailId, q, qty, remark, Boolean.TRUE.equals(setSoldOut));
                 affectedDetailIds.add(detailId);
-                if (Boolean.TRUE.equals(setSoldOut)) {
-                    OrderDetail d = orderDetailService.getById(detailId);
-                    if (d != null && d.getDish_id() != null && d.getDish_id() > 0) {
-                        Dish dish = dishService.getById(d.getDish_id());
-                        if (dish != null) {
-                            dish.setSold_out(1);
-                            dishService.updateById(dish);
-                        }
-                    }
-                }
                 break;
             }
             case "rush_item": {

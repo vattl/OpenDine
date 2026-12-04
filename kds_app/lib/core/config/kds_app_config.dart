@@ -4,8 +4,8 @@ abstract final class KdsAppConfig {
   static const defaultApiBase = '';
   static const defaultCloudApiBase = String.fromEnvironment(
     'KDS_CLOUD_API_BASE',
-    defaultValue: 'http://localhost:8080',
+    defaultValue: 'https://api.opendine.example.com',
   );
   static const lanApiBaseExample = 'https://192.168.x.x:17026';
-  static const cloudApiBaseExample = 'https://api.yourdomain.com';
+  static const cloudApiBaseExample = 'https://api.opendine.example.com';
 }

@@ -60,6 +60,8 @@ public class PaymentLedger {
     private Integer operator_id;
     private String entry_type;
     private String channel;
+    private String merchant_key;
+    private String mch_id;
     private Integer amount_fen;
     private String status;
     private String source;
@@ -69,4 +71,6 @@ public class PaymentLedger {
     private Date occurred_at;
     private String business_day;
     private Date created_at;
+    /** 是否为测试数据: 0否, 1是 */
+    private Integer is_test;
 }

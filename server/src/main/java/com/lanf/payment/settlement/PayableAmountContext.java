@@ -11,5 +11,6 @@ public class PayableAmountContext {
     public boolean usesCouponForSettlement;
     public Date nineFoldTimeRef;
     public String dineInOrTakeOut;
+    public String platform;
     public java.util.List<com.lanf.payment.routing.PaymentRoutingContext.RoutingGoodsItem> goodsItems;
 }

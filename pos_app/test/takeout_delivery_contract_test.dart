@@ -1,15 +1,16 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/core/http_transport.dart';
-import 'package:admin_panel_flutter/src/features/tables/data/real_table_repository.dart';
-import 'package:admin_panel_flutter/src/features/tables/data/table_repository.dart';
-import 'package:admin_panel_flutter/src/features/tables/domain/dining_table.dart';
-import 'package:admin_panel_flutter/src/features/tables/domain/takeout_dispatch_alert.dart';
-import 'package:admin_panel_flutter/src/features/tables/domain/takeout_delivery.dart';
-import 'package:admin_panel_flutter/src/features/tables/presentation/amap_tile_map.dart';
-import 'package:admin_panel_flutter/src/features/tables/presentation/fulfillment_order_detail_dialog.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/core/http_transport.dart';
+import 'package:pos_app/src/features/tables/data/real_table_repository.dart';
+import 'package:pos_app/src/features/tables/data/table_repository.dart';
+import 'package:pos_app/src/features/tables/domain/dining_table.dart';
+import 'package:pos_app/src/features/tables/domain/reservation_order.dart';
+import 'package:pos_app/src/features/tables/domain/takeout_dispatch_alert.dart';
+import 'package:pos_app/src/features/tables/domain/takeout_delivery.dart';
+import 'package:pos_app/src/features/tables/presentation/amap_tile_map.dart';
+import 'package:pos_app/src/features/tables/presentation/fulfillment_order_detail_dialog.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
@@ -1225,7 +1226,19 @@ class _DispatchDialogTestRepository
   @override
   Future<TakeoutDeliverySnapshot?> loadTakeoutDelivery(
     FulfillmentOrder order,
-  ) async => null;
+  ) async {
+    if (cancelledOrderIds.contains(order.id)) {
+      return TakeoutDeliverySnapshot.fromJson({'delivery': {
+        'dispatch_status': 'cancelled', 'zsq_dispatch_status': 'cancelled', 'zsq_phase': 'CANCELLED',
+      }});
+    }
+    if (dispatchedOrderIds.contains(order.id)) {
+      return TakeoutDeliverySnapshot.fromJson({'delivery': {
+        'dispatch_status': 'delivering', 'zsq_dispatch_status': 'dispatched', 'zsq_phase': 'TO_USER', 'zsq_open_order_id': 999,
+      }});
+    }
+    return null;
+  }
 
   @override
   Future<TakeoutDeliverySnapshot> dispatchTakeoutRider(
@@ -1331,6 +1344,18 @@ mixin _StubTableManagement {
     String? operatorAccount,
   }) async {}
   Future<Map<String, dynamic>?> loadTablePulse() async => null;
+  Future<ReservationOverview> loadReservationOrders({
+    String status = 'all',
+    String day = 'all',
+  }) async => const ReservationOverview(
+    orders: [],
+    pendingCount: 0,
+    acceptedCount: 0,
+  );
+  Future<ReservationOrder> acceptReservationOrder({
+    required int orderId,
+    String? tableNumber,
+  }) async => throw UnimplementedError();
 }
 
 class _FailedDispatchRepository

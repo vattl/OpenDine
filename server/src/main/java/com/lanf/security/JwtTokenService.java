@@ -24,6 +24,9 @@ public class JwtTokenService {
     private static final int MIN_SECRET_BYTES = 32;
     private static final String ISSUER = "diancan-server";
 
+    @org.springframework.beans.factory.annotation.Autowired
+    private MemberGrantValidator memberGrants;
+
     private final SecretKey currentKey;
     private final SecretKey previousKey;
 
@@ -43,6 +46,7 @@ public class JwtTokenService {
                 .setIssuer(ISSUER)
                 .setIssuedAt(new Date(nowMillis))
                 .signWith(SignatureAlgorithm.HS256, currentKey);
+        if ("admin".equals(subject)) builder.claim("merchantSession",java.util.UUID.randomUUID().toString());
         if (ttlMillis >= 0) {
             builder.setExpiration(new Date(nowMillis + ttlMillis));
         }
@@ -50,14 +54,20 @@ public class JwtTokenService {
     }
 
     public Claims parseToken(String token) {
+        Claims verified;
         try {
-            return parseWithKey(token, currentKey);
+            verified = parseWithKey(token, currentKey);
         } catch (RuntimeException currentFailure) {
             if (previousKey == null) {
                 throw currentFailure;
             }
-            return parseWithKey(token, previousKey);
+            verified = parseWithKey(token, previousKey);
         }
+        if ("user".equals(verified.getSubject()) && MemberGrantValidator.containsGrantClaims(verified)) {
+            if (memberGrants == null) throw MemberGrantValidator.invalid();
+            memberGrants.validate(verified);
+        }
+        return verified;
     }
 
     private Claims parseWithKey(String token, SecretKey key) {

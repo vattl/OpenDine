@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:kds_app/core/api/api_exception.dart';
 import 'package:kds_app/core/config/kds_connection_mode.dart';
+import 'package:kds_app/core/lan_v2/kds_v2_client.dart';
 import 'package:kds_app/core/lan_v2/kds_v2_controller.dart';
 import 'package:kds_app/core/lan_v2/kds_v2_models.dart';
 import 'package:kds_app/core/storage/kds_file_logger.dart';
@@ -541,13 +542,21 @@ class KdsDualModeTransport implements KdsV2Transport {
         return;
       }
       final wasUnavailable = _channelState == KdsChannelState.unavailable;
-      _channelState = KdsChannelState.probing;
-      onChannelStateChanged?.call(_channelState);
+      if (!wasUnavailable) {
+        _channelState = KdsChannelState.probing;
+        onChannelStateChanged?.call(_channelState);
+      }
       try {
         final boot = await cloudTransport!
             .bootstrap()
             .timeout(const Duration(seconds: 4));
-        if (!verifyCloudRecoveryBarrier(boot)) return;
+        if (!verifyCloudRecoveryBarrier(boot)) {
+          _channelState = wasUnavailable
+              ? KdsChannelState.unavailable
+              : KdsChannelState.stable;
+          onChannelStateChanged?.call(_channelState);
+          return;
+        }
         timer.cancel();
         _rememberBootstrap(boot, fromLan: false);
         _emitSwitchSuggestion(
@@ -782,6 +791,11 @@ class KdsDualModeTransport implements KdsV2Transport {
     for (final line in lines) {
       final canonicalDetailId =
           fromLan ? (line.cloudDetailId ?? line.detailId) : line.detailId;
+      // KDS-CA-2.0: 离线容灾临时行（degraded_mode=true 或临时合成 ID>=900000000）
+      // 不参与云端权威恢复屏障，避免云端恢复后因临时 ID 不存在而永久卡死局域网。
+      if (line.raw['degraded_mode'] == true || canonicalDetailId >= 900000000) {
+        continue;
+      }
       final observedRevision =
           _maxObservedRevisionByDetailId[canonicalDetailId] ?? 0;
       if (line.revision > observedRevision) {
@@ -901,6 +915,30 @@ class KdsDualModeTransport implements KdsV2Transport {
       }
       rethrow;
     }
+  }
+
+  /// KDS-CA-2.0: 通过当前活跃通道（或备用通道）向云端重放带 client_line_uuid 的离线划菜指令。
+  Future<Map<String, dynamic>> replayOfflineCommands(
+    List<Map<String, dynamic>> commands,
+  ) async {
+    final candidates = <KdsV2Transport>[
+      if (_activeChannel == KdsActiveChannel.cloud && cloudTransport != null)
+        cloudTransport!,
+      lanTransport,
+      if (_activeChannel != KdsActiveChannel.cloud && cloudTransport != null)
+        cloudTransport!,
+    ];
+    Object? lastError;
+    for (final candidate in candidates) {
+      if (candidate is KdsV2Client) {
+        try {
+          return await candidate.replayOfflineCommands(commands);
+        } catch (error) {
+          lastError = error;
+        }
+      }
+    }
+    throw lastError ?? StateError('无可用通道执行离线划菜重放');
   }
 
   void dispose() {

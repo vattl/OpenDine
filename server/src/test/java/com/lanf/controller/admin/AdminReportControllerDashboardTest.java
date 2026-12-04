@@ -57,6 +57,37 @@ class AdminReportControllerDashboardTest {
     }
 
     @Test
+    void selectedShopPrincipalCannotQueryGlobalRegistrationOrRepurchase() {
+        request.setAttribute(SysInterceptor.ATTR_ALLOWED_SHOP_IDS, Collections.singleton(1));
+        when(orderService.aggregateOperationalDayPaidOrderMetrics(eq(1), any()))
+                .thenReturn(Collections.singletonMap("business_revenue_net", 25d));
+        Map<String, Object> rechargeRow = new java.util.HashMap<>();
+        rechargeRow.put("cnt", 0L);
+        rechargeRow.put("total", java.math.BigDecimal.ZERO);
+        rechargeRow.put("principal", java.math.BigDecimal.ZERO);
+        rechargeRow.put("gift", java.math.BigDecimal.ZERO);
+        when(memberRechargeService.listMaps(any())).thenReturn(Collections.singletonList(rechargeRow));
+
+        R response = controller.dashboard(null, null, null, null, null, null, null, null, 30, null, null);
+        Map<?, ?> data = (Map<?, ?>) response.get("data");
+        assertEquals(1, data.get("shopId"));
+        assertEquals(null, data.get("register"));
+        assertEquals(null, data.get("weeklyRepurchase"));
+        verifyNoInteractions(userService);
+    }
+
+    @Test
+    void cashierDashboardRequiresAnExplicitConsistentShop() {
+        request.setRequestURI("/cashier/report/daily-dashboard");
+        assertEquals(4001, controller.dashboard(null, null, null, null, null, null, null, null, 30, null, null).get("code"));
+
+        request.addHeader("X-Shop-Id", "1");
+        request.addParameter("shopId", "2");
+        assertEquals(4001, controller.dashboard(2, null, null, null, null, null, null, null, 30, null, null).get("code"));
+        verifyNoInteractions(orderService, userService);
+    }
+
+    @Test
     void dashboardReturnsSevenPaymentChannelsIncludingWechatQrAndAlipayQr() {
         when(orderService.list(any(com.baomidou.mybatisplus.core.conditions.Wrapper.class)))
                 .thenReturn(Collections.emptyList());

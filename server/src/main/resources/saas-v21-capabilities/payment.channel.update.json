@@ -1,0 +1,47 @@
+{
+  "actionId": "payment.channel.update",
+  "version": 1,
+  "description": "预览关闭当前门店收银台微信新收款入口，须由本人完成加强确认",
+  "risk": "HIGH",
+  "permission": "payment:config:write",
+  "entitlement": "ai.chat.use",
+  "roles": [
+    "OWNER"
+  ],
+  "preconditions": [
+    "POS_MAPPED_STORE",
+    "USER_CONFIRMATION",
+    "STEP_UP",
+    "REVALIDATE_DOMAIN"
+  ],
+  "executorKey": "merchantCashierWechatClosure",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "terminal": {
+        "type": "string",
+        "enum": [
+          "CASHIER"
+        ]
+      },
+      "channel": {
+        "type": "string",
+        "enum": [
+          "WECHAT"
+        ]
+      },
+      "enabled": {
+        "type": "boolean",
+        "enum": [
+          false
+        ]
+      }
+    },
+    "required": [
+      "terminal",
+      "channel",
+      "enabled"
+    ]
+  }
+}

@@ -1,5 +1,6 @@
 import '../../../core/admin_api_client.dart';
 import '../../../core/api_contract.dart';
+import '../../../core/settlement_day.dart';
 import '../../cashier_settings/domain/receipt_preview_models.dart';
 import '../domain/cashier_bill.dart';
 import 'cashier_bill_repository.dart';
@@ -187,16 +188,19 @@ class RealCashierBillRepository implements CashierBillRepository {
     DateTime? resolvedEnd = query.endTime;
     if (resolvedStart == null && resolvedEnd == null) {
       final now = DateTime.now();
-      final todayStart = DateTime(now.year, now.month, now.day);
-      final todayEnd = DateTime(now.year, now.month, now.day, 23, 59, 59);
+      // 按门店 settle_time 切日：早于切日时刻仍属于前一营业日
+      final baseDay = ShopSettleTimeRegistry.resolveBusinessAnchorDate(now: now);
+      final todayStart = DateTime(baseDay.year, baseDay.month, baseDay.day);
+      final todayEnd = DateTime(baseDay.year, baseDay.month, baseDay.day, 23, 59, 59);
       switch (query.datePreset) {
         case CashierDatePreset.today:
           resolvedStart = todayStart;
           resolvedEnd = todayEnd;
           break;
         case CashierDatePreset.yesterday:
-          resolvedStart = todayStart.subtract(const Duration(days: 1));
-          resolvedEnd = DateTime(now.year, now.month, now.day - 1, 23, 59, 59);
+          final yesterday = todayStart.subtract(const Duration(days: 1));
+          resolvedStart = yesterday;
+          resolvedEnd = DateTime(yesterday.year, yesterday.month, yesterday.day, 23, 59, 59);
           break;
         case CashierDatePreset.last7Days:
           resolvedStart = todayStart.subtract(const Duration(days: 6));
@@ -339,6 +343,7 @@ class RealCashierBillRepository implements CashierBillRepository {
   Future<void> unCheckout({
     required String orderNo,
     required String reason,
+    bool offlineRefundConfirmed = false,
     String? approvalToken,
   }) async {
     final normalizedReason = reason.trim();
@@ -354,6 +359,7 @@ class RealCashierBillRepository implements CashierBillRepository {
       body: {
         'order_no': orderNo.trim(),
         'reason': normalizedReason,
+        if (offlineRefundConfirmed) 'offlineRefundConfirmed': true,
         if (approvalToken != null && approvalToken.isNotEmpty)
           'approvalToken': approvalToken,
       },
@@ -533,7 +539,25 @@ class RealCashierBillRepository implements CashierBillRepository {
     } catch (_) {}
     return CashierAuditTimeline(orderNo: normalizedOrderNo, events: const []);
   }
+  @override
+  Future<void> toggleTestMark({
+    required int orderId,
+    required bool targetIsTest,
+    bool rollbackMemberAssets = true,
+    String? remark,
+  }) async {
+    await client.post(
+      adminTestDataMarkSingleEndpoint,
+      body: {
+        'orderId': orderId,
+        'targetIsTest': targetIsTest ? 1 : 0,
+        'rollbackMemberAssets': rollbackMemberAssets,
+        if (remark != null && remark.trim().isNotEmpty) 'remark': remark.trim(),
+      },
+    );
+  }
 }
+
 
 CashierBillSummary _calculateSummary(List<CashierBill> bills) {
   if (bills.isEmpty) return const CashierBillSummary();

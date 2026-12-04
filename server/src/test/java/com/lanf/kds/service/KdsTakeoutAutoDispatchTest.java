@@ -73,7 +73,7 @@ public class KdsTakeoutAutoDispatchTest {
                 zsqDeliveryService,
                 objectMapper,
                 takeoutDispatchAlertService,
-                zsqSystemSettings
+                zsqSystemSettings, mock(com.lanf.service.CourierCancellationRecovery.class)
         ));
 
         kdsPushService = mock(KdsPushService.class);

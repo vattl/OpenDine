@@ -1,8 +1,8 @@
 import 'dart:convert';
 
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/core/api_contract.dart';
-import 'package:admin_panel_flutter/src/core/api_debug_log.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/core/api_contract.dart';
+import 'package:pos_app/src/core/api_debug_log.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_http_transport.dart';

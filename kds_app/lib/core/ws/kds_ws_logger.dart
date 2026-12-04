@@ -50,7 +50,7 @@ class KdsWsLogger {
       return '服务端未升级 WebSocket，请确认收银端已开放 /ws/kds/v2';
     }
     if (msg.contains('htps') || msg.contains(':0/')) {
-      return 'API 基址格式错误，应为 http://localhost:8080';
+      return 'API 基址格式错误，应为 https://api.opendine.example.com';
     }
     return '';
   }

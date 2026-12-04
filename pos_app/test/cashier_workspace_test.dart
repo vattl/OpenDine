@@ -1,12 +1,12 @@
 import 'dart:convert';
 
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/core/http_transport.dart';
-import 'package:admin_panel_flutter/src/core/network_status_monitor.dart';
-import 'package:admin_panel_flutter/src/core/shop_summary.dart';
-import 'package:admin_panel_flutter/src/features/auth/data/cashier_account_storage.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/presentation/cashier_settings_api_debug_page.dart';
-import 'package:admin_panel_flutter/src/features/cashier_shell/presentation/cashier_workspace.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/core/http_transport.dart';
+import 'package:pos_app/src/core/network_status_monitor.dart';
+import 'package:pos_app/src/core/shop_summary.dart';
+import 'package:pos_app/src/features/auth/data/cashier_account_storage.dart';
+import 'package:pos_app/src/features/cashier_settings/presentation/cashier_settings_api_debug_page.dart';
+import 'package:pos_app/src/features/cashier_shell/presentation/cashier_workspace.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -55,26 +55,27 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    for (final section in const [
+    expect(find.byKey(const Key('cashier-home-grid')), findsOneWidget);
+    expect(find.byKey(const Key('cashier-nav-table')), findsNothing);
+    for (final tile in const [
       'table',
-      'ordering',
       'bills',
-      'members',
-      'dishStatus',
+      'report',
+      'manage',
+      'ordering',
       'shift',
-      'settings',
+      'members',
+      'more',
     ]) {
-      expect(find.byKey(Key('cashier-nav-$section')), findsOneWidget);
+      expect(find.byKey(Key('cashier-home-tile-$tile')), findsOneWidget);
     }
-    // 「更多」入口已移除，接口调试迁入设置页
-    expect(find.byKey(const Key('cashier-nav-more')), findsNothing);
 
     expect(find.byKey(const Key('cashier-business-switch')), findsOneWidget);
     expect(find.text('营业中'), findsOneWidget);
     final initialTableLoads = transport.requests
         .where((request) => request.uri.path == '/admin/table/status')
         .length;
-    await tester.tap(find.byKey(const Key('cashier-nav-table')));
+    await tester.tap(find.byKey(const Key('cashier-home-tile-table')));
     await tester.pumpAndSettle();
     expect(
       transport.requests
@@ -93,21 +94,18 @@ void main() {
     expect(jsonDecode(businessRequest.body!), {'bus': '0'});
     expect(businessRequest.headers['X-Shop-Id'], '2');
 
-    // 接口调试控制台已从接口工具页提取为设置首页独立入口
-    await tester.tap(find.byKey(const Key('cashier-nav-settings')));
+    // 通过顶栏 `< 首页` 返回模块化首页，再进入「门店管理」验证「外卖管理」模块
+    await tester.tap(find.byKey(const Key('topbar-home-back-btn')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('接口调试').first);
-    await tester.pumpAndSettle();
-    expect(find.byKey(const Key('api-debug-clear')), findsOneWidget);
-    expect(find.text('/admin/table/status'), findsWidgets);
-    await tester.pageBack();
+    await tester.tap(find.byKey(const Key('cashier-home-tile-manage')));
     await tester.pumpAndSettle();
     await tester.tap(find.text('外卖管理').first);
     await tester.pumpAndSettle();
     expect(find.text('外卖平台'), findsWidgets);
-    await tester.tap(find.byKey(const Key('settings-back')));
+
+    await tester.tap(find.byKey(const Key('topbar-home-back-btn')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const Key('cashier-nav-bills')));
+    await tester.tap(find.byKey(const Key('cashier-home-tile-bills')));
     await tester.pumpAndSettle();
 
     // 顶栏副标题已随 UI006 移除，账单页加载以请求为准
@@ -163,11 +161,13 @@ void main() {
       // 初始营业中
       expect(find.text('营业中'), findsOneWidget);
 
-      // 后台/小程序/其他端将营业状态改为关闭
+      // 进入桌台子页后，后台/小程序/其他端将营业状态改为关闭
+      await tester.tap(find.byKey(const Key('cashier-home-tile-table')));
+      await tester.pumpAndSettle();
       transport.isOpen = false;
 
-      // 重复点击当前 section 触发静默刷新，顶部状态应实时更新
-      await tester.tap(find.byKey(const Key('cashier-nav-table')));
+      // 返回首页触发静默刷新，顶部状态应实时更新
+      await tester.tap(find.byKey(const Key('topbar-home-back-btn')));
       await tester.pumpAndSettle();
 
       expect(find.text('已关闭营业'), findsOneWidget);
@@ -339,17 +339,21 @@ void main() {
         .length;
 
     // 首次进入账单：initState 加载一次，首次激活不重复补偿
-    await tester.tap(find.byKey(const Key('cashier-nav-bills')));
+    await tester.tap(find.byKey(const Key('cashier-home-tile-bills')));
     await tester.pumpAndSettle();
     expect(billLoads(), 1);
 
     // 切走：停轮询，不再产生账单请求
-    await tester.tap(find.byKey(const Key('cashier-nav-ordering')));
+    await tester.tap(find.byKey(const Key('topbar-home-back-btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('cashier-home-tile-ordering')));
     await tester.pumpAndSettle();
     expect(billLoads(), 1);
 
     // 切回：立即静默补偿刷新一次
-    await tester.tap(find.byKey(const Key('cashier-nav-bills')));
+    await tester.tap(find.byKey(const Key('topbar-home-back-btn')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('cashier-home-tile-bills')));
     await tester.pumpAndSettle();
     expect(billLoads(), 2);
   });
@@ -375,11 +379,15 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    expect(find.byKey(const Key('cashier-nav-members')), findsNothing);
-    expect(find.byKey(const Key('cashier-nav-dishStatus')), findsNothing);
-    expect(find.byKey(const Key('cashier-nav-bills')), findsOneWidget);
-    expect(find.byKey(const Key('cashier-nav-shift')), findsOneWidget);
-    expect(find.byKey(const Key('cashier-nav-settings')), findsNothing);
+    expect(find.byKey(const Key('cashier-home-tile-members')), findsNothing);
+    expect(find.byKey(const Key('cashier-home-tile-manage')), findsNothing);
+    expect(find.byKey(const Key('cashier-home-tile-bills')), findsOneWidget);
+    expect(find.byKey(const Key('cashier-home-tile-shift')), findsOneWidget);
+
+    await tester.tap(find.byKey(const Key('cashier-home-tile-more')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('more-tile-dishStatus')), findsNothing);
+    expect(find.byKey(const Key('more-tile-settings')), findsNothing);
   });
 
   testWidgets('interface debug entry requires log view permission', (
@@ -686,8 +694,10 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    // 切换到设置页
-    await tester.tap(find.byKey(const Key('cashier-nav-settings')));
+    // 通过「更多 -> 系统设置」进入设置页
+    await tester.tap(find.byKey(const Key('cashier-home-tile-more')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('more-tile-settings')));
     await tester.pumpAndSettle();
 
     // 验证设置主页右上角存在「修改密码」按钮
@@ -734,7 +744,7 @@ void main() {
     await tester.pumpAndSettle();
 
     // 先切到账单页
-    await tester.tap(find.byKey(const Key('cashier-nav-bills')));
+    await tester.tap(find.byKey(const Key('cashier-home-tile-bills')));
     await tester.pumpAndSettle();
     final billsBefore = transport.requests
         .where((r) => r.uri.path == '/cashier/order/today')
@@ -855,7 +865,7 @@ void main() {
     // 门店2（松源海鲜街）有 2 笔待处理外卖/自提单，门店3（江门店）为 0 笔待处理单（仅1笔已完成）
     final transport = FakeHttpTransport({
       ..._transport().routes,
-      'POST /admin/order/list': jsonEncode({
+      'POST /cashier/order/list': jsonEncode({
         'code': 200,
         'orderList': [
           {
@@ -917,7 +927,7 @@ void main() {
     );
 
     // 切换到「账单」页面（非点餐页）后，再切换门店到「江门店」(shopId=3)
-    await tester.tap(find.byKey(const Key('cashier-nav-bills')));
+    await tester.tap(find.byKey(const Key('cashier-home-tile-bills')));
     await tester.pumpAndSettle();
 
     await tester.tap(find.byKey(const Key('cashier-shop-picker')));
@@ -1034,6 +1044,10 @@ FakeHttpTransport _transport() => FakeHttpTransport({
     'modules': <Object?>[],
   }),
   'POST /admin/order/list': jsonEncode({
+    'code': 200,
+    'data': {'records': [], 'total': 0},
+  }),
+  'POST /cashier/order/list': jsonEncode({
     'code': 200,
     'data': {'records': [], 'total': 0},
   }),

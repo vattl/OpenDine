@@ -1,7 +1,9 @@
 import '../../../core/admin_api_client.dart';
 import '../../../core/api_contract.dart';
 import '../../../core/cashier_operation_audit.dart';
+import '../../cashier_bills/domain/bill_void_models.dart';
 import '../../cashier_settings/domain/receipt_preview_models.dart';
+import '../../kds_local/runtime/cashier_offline_failover_manager.dart';
 import '../../tables/domain/dining_table.dart';
 import '../domain/pos_models.dart';
 import 'pos_repository.dart';
@@ -9,6 +11,7 @@ import 'pos_repository.dart';
 class RealPosRepository
     implements
         PosRepository,
+        DiningInvitationRepository,
         PosCashCheckoutRepository,
         PosPickupOrderRepository,
         PosOrderKdsRebuildRepository,
@@ -26,6 +29,17 @@ class RealPosRepository
 
   final AdminApiClient client;
   final void Function()? onKitchenOrderChanged;
+
+  @override
+  Future<String> issueDiningInvitation(String orderNo) async {
+    final value = await client.post(
+      cashierDiningInvitationEndpoint,
+      body: {'order_no': orderNo},
+    );
+    final code = value is Map ? value['code_text'] : null;
+    if (code is! String || code.isEmpty) throw StateError('未取得同桌加入码');
+    return code;
+  }
 
   static int? _linesAmountFen(List<PosCartLine> lines) {
     if (lines.isEmpty) return null;
@@ -103,17 +117,40 @@ class RealPosRepository
 
   @override
   Future<PosWorkspace> loadWorkspace(DiningTable table) async {
-    final requests = <Future<Object?>>[
-      _bestEffort(client.get(categoryListAllEndpoint)),
-      client.post(
-        dishListEndpoint,
-        body: const {'pageNum': 1, 'pageSize': 100, 'query': ''},
-      ),
-      _bestEffort(client.get(customerDishListAllEndpoint)),
-      if (table.isOccupied)
-        client.get(tableStatusEndpoint, query: {'number': table.number}),
-    ];
-    final responses = await Future.wait<Object?>(requests);
+    final shopId = client.shopId ?? 1;
+    List<Object?> responses;
+    var offlineMode = false;
+    try {
+      final requests = <Future<Object?>>[
+        _bestEffort(client.get(categoryListAllEndpoint)),
+        client.post(
+          dishListEndpoint,
+          body: const {'pageNum': 1, 'pageSize': 100, 'query': ''},
+        ),
+        _bestEffort(client.get(customerDishListAllEndpoint)),
+        if (table.isOccupied)
+          client.get(tableStatusEndpoint, query: {'number': table.number}),
+      ];
+      responses = await Future.wait<Object?>(requests);
+      CashierOfflineFailoverManager.instance.saveMenuSnapshot(shopId, {
+        'categories_raw': responses[0],
+        'dishes_raw': responses[1],
+        'customer_dishes_raw': responses[2],
+      });
+    } catch (error) {
+      if (!CashierOfflineFailoverManager.isCloudUnreachableError(error)) {
+        rethrow;
+      }
+      final cached =
+          CashierOfflineFailoverManager.instance.loadMenuSnapshot(shopId);
+      if (cached == null) rethrow;
+      offlineMode = true;
+      responses = <Object?>[
+        cached['categories_raw'],
+        cached['dishes_raw'],
+        cached['customer_dishes_raw'],
+      ];
+    }
     final dishPayload = _map(responses[1]);
     final customerMenuCategories = _namedList(_map(responses[2]), const [
       'allDish',
@@ -250,6 +287,57 @@ class RealPosRepository
       }
       tableOrders.add(parsedOrder);
     }
+    final pendingOffline = CashierOfflineFailoverManager.instance
+        .pendingOfflineOrdersForTable(shopId, resolvedTable.number);
+    for (final rawOffline in pendingOffline) {
+      final rawLines = rawOffline['lines'] as List? ?? const [];
+      var offlineTotal = 0.0;
+      final parsedLines = <PosOrderLine>[];
+      for (final rawLine in rawLines) {
+        if (rawLine is! Map) continue;
+        final qty = rawLine['quantity'] is num
+            ? (rawLine['quantity'] as num).toInt()
+            : (int.tryParse('${rawLine['quantity'] ?? 1}') ?? 1);
+        final lineTotal = rawLine['total_price'] is num
+            ? (rawLine['total_price'] as num).toDouble()
+            : (double.tryParse('${rawLine['total_price'] ?? 0}') ?? 0.0);
+        offlineTotal += lineTotal;
+        parsedLines.add(
+          PosOrderLine(
+            id: rawLine['local_detail_id'] is num
+                ? (rawLine['local_detail_id'] as num).toInt()
+                : 0,
+            name: '${rawLine['name'] ?? rawLine['dish_name'] ?? '离线菜品'}',
+            quantity: qty > 0 ? qty : 1,
+            total: lineTotal,
+            specification: '${rawLine['specification'] ?? ''}',
+            refunded: false,
+            orderNo: '${rawOffline['order_no'] ?? ''}',
+            kdsStatusText: '离线待同步',
+          ),
+        );
+      }
+      final createdMs = rawOffline['created_at_ms'] is num
+          ? (rawOffline['created_at_ms'] as num).toInt()
+          : DateTime.now().millisecondsSinceEpoch;
+      tableOrders.add(
+        PosOrder(
+          id: rawOffline['local_order_id'] is num
+              ? (rawOffline['local_order_id'] as num).toInt()
+              : 0,
+          orderNo: '${rawOffline['order_no'] ?? ''}',
+          tableNumber: resolvedTable.number,
+          diners: rawOffline['number_of_diners'] is num
+              ? (rawOffline['number_of_diners'] as num).toInt()
+              : 2,
+          total: offlineTotal,
+          grossAmount: offlineTotal,
+          createdAt: DateTime.fromMillisecondsSinceEpoch(createdMs),
+          receivingStatus: '离线待同步',
+          lines: parsedLines,
+        ),
+      );
+    }
     PosOrder? order;
     if (tableOrders.isNotEmpty) {
       order = tableOrders.firstWhere(
@@ -257,9 +345,14 @@ class RealPosRepository
         orElse: () => tableOrders.first,
       );
     }
-    final paymentConfiguration = await _loadCashierPaymentMethods(
-      orderNo: order?.orderNo ?? '',
-    );
+    final orderNoForPayment = (order?.orderNo ?? '').startsWith('OFF')
+        ? ''
+        : (order?.orderNo ?? '');
+    final paymentConfiguration = offlineMode
+        ? (methods: const <PosPaymentMethod>[], available: false)
+        : await _loadCashierPaymentMethods(
+            orderNo: orderNoForPayment,
+          );
     return PosWorkspace(
       table: resolvedTable,
       categories: categories,
@@ -449,23 +542,51 @@ class RealPosRepository
       'quick-order',
       supplied: clientRequestId,
     );
-    final data = await client.post(
-      cashierQuickOrderEndpoint,
-      headers: {'X-Client-Request-Id': requestId},
-      body: {
-        'tableNumber': tableNumber,
-        'dineInOrTakeOut': '堂食',
-        'number_of_diners': diners,
-        'goods_list': _submissionLines(lines),
-        if (remark.trim().isNotEmpty) 'remark': remark.trim(),
-      },
-    );
+    final goodsPayload = _submissionLines(lines);
+    Object? data;
+    var offlineDegraded = false;
+    try {
+      data = await client.post(
+        cashierQuickOrderEndpoint,
+        headers: {'X-Client-Request-Id': requestId},
+        body: {
+          'tableNumber': tableNumber,
+          'dineInOrTakeOut': '堂食',
+          'number_of_diners': diners,
+          'goods_list': goodsPayload,
+          if (remark.trim().isNotEmpty) 'remark': remark.trim(),
+        },
+      );
+    } catch (error) {
+      if (!CashierOfflineFailoverManager.isCloudUnreachableError(error)) {
+        rethrow;
+      }
+      offlineDegraded = true;
+      final sid = client.shopId ?? 1;
+      final rec = CashierOfflineFailoverManager.instance.enqueueOfflineOrder(
+        shopId: sid,
+        tableNumber: tableNumber,
+        diningType: '堂食',
+        diners: diners,
+        remark: remark.trim(),
+        goodsList: goodsPayload,
+      );
+      CashierOfflineFailoverManager.instance.startAutoRecovery(
+        getClient: () => client,
+        getShopId: () => client.shopId ?? sid,
+      );
+      data = {
+        'order_id': rec['local_order_id'],
+        'order_no': rec['order_no'],
+        'offline_degraded': true,
+      };
+    }
     final result = _submissionResult(data);
     onKitchenOrderChanged?.call();
     CashierOperationAuditStore.instance.record(
       CashierOperationAuditDraft(
         module: 'pos',
-        action: 'create_order',
+        action: offlineDegraded ? 'create_order_offline' : 'create_order',
         result: 'success',
         targetType: 'table',
         targetId: tableNumber,
@@ -475,6 +596,7 @@ class RealPosRepository
           'diners': diners,
           'lines': lines.length,
           'order_no': result.orderNo,
+          if (offlineDegraded) 'degraded_mode': true,
         },
       ),
     );
@@ -488,28 +610,56 @@ class RealPosRepository
     String? clientRequestId,
   }) async {
     _validateOrderLines(lines);
-    final data = await client.post(
-      cashierQuickOrderEndpoint,
-      headers: {
-        'X-Client-Request-Id': _clientRequestId(
-          'pickup-order',
-          supplied: clientRequestId,
-        ),
-      },
-      body: {
-        'tableNumber': '打包',
-        'number_of_diners': 1,
-        'dineInOrTakeOut': '打包',
-        'goods_list': _submissionLines(lines),
-        if (remark.trim().isNotEmpty) 'remark': remark.trim(),
-      },
-    );
+    final goodsPayload = _submissionLines(lines);
+    Object? data;
+    var offlineDegraded = false;
+    try {
+      data = await client.post(
+        cashierQuickOrderEndpoint,
+        headers: {
+          'X-Client-Request-Id': _clientRequestId(
+            'pickup-order',
+            supplied: clientRequestId,
+          ),
+        },
+        body: {
+          'tableNumber': '打包',
+          'number_of_diners': 1,
+          'dineInOrTakeOut': '打包',
+          'goods_list': goodsPayload,
+          if (remark.trim().isNotEmpty) 'remark': remark.trim(),
+        },
+      );
+    } catch (error) {
+      if (!CashierOfflineFailoverManager.isCloudUnreachableError(error)) {
+        rethrow;
+      }
+      offlineDegraded = true;
+      final sid = client.shopId ?? 1;
+      final rec = CashierOfflineFailoverManager.instance.enqueueOfflineOrder(
+        shopId: sid,
+        tableNumber: '打包',
+        diningType: '打包',
+        diners: 1,
+        remark: remark.trim(),
+        goodsList: goodsPayload,
+      );
+      CashierOfflineFailoverManager.instance.startAutoRecovery(
+        getClient: () => client,
+        getShopId: () => client.shopId ?? sid,
+      );
+      data = {
+        'order_id': rec['local_order_id'],
+        'order_no': rec['order_no'],
+        'offline_degraded': true,
+      };
+    }
     final result = _submissionResult(data);
     onKitchenOrderChanged?.call();
     CashierOperationAuditStore.instance.record(
       CashierOperationAuditDraft(
         module: 'pos',
-        action: 'create_order',
+        action: offlineDegraded ? 'create_order_offline' : 'create_order',
         result: 'success',
         targetType: 'takeout',
         targetId: '打包',
@@ -518,6 +668,7 @@ class RealPosRepository
           'fulfillment': '打包',
           'lines': lines.length,
           'order_no': result.orderNo,
+          if (offlineDegraded) 'degraded_mode': true,
         },
       ),
     );
@@ -1392,13 +1543,96 @@ class RealPosRepository
   }
 
   @override
+  Future<BillVoidPreviewResult> previewVoidOrder({
+    required String orderNo,
+  }) async {
+    final normalizedOrderNo = orderNo.trim();
+    if (normalizedOrderNo.isEmpty) {
+      throw const ApiException('全单退单预检失败：缺少订单号');
+    }
+    final response = await client.get(
+      cashierOrderVoidPreviewEndpoint.withPathParams({
+        'orderNo': normalizedOrderNo,
+      }),
+      query: {'orderNo': normalizedOrderNo},
+    );
+    final map = response is Map ? response.cast<String, dynamic>() : <String, dynamic>{};
+    final data = map['data'] is Map
+        ? (map['data'] as Map).cast<String, dynamic>()
+        : map;
+    return BillVoidPreviewResult.fromJson(data);
+  }
+
+  @override
+  Future<BillVoidSubmitResult> submitVoidOrder({
+    required String orderNo,
+    required String reason,
+    String? stockAction,
+    bool offlineRefundConfirmed = false,
+    String? approvalToken,
+  }) async {
+    final normalizedOrderNo = orderNo.trim();
+    final normalizedReason = reason.trim();
+    if (normalizedOrderNo.isEmpty) {
+      throw const ApiException('全单退单失败：缺少订单号');
+    }
+    if (normalizedReason.isEmpty) {
+      throw const ApiException('请填写退单原因');
+    }
+    final Object? response;
+    try {
+      response = await client.post(
+        cashierOrderVoidSubmitEndpoint.withPathParams({
+          'orderNo': normalizedOrderNo,
+        }),
+        headers: {'X-Client-Request-Id': _clientRequestId('void')},
+        body: {
+          'orderNo': normalizedOrderNo,
+          'reason': normalizedReason,
+          if (stockAction != null && stockAction.trim().isNotEmpty)
+            'stockAction': stockAction.trim(),
+          if (offlineRefundConfirmed) 'offlineRefundConfirmed': true,
+          if (approvalToken != null && approvalToken.isNotEmpty)
+            'approvalToken': approvalToken,
+        },
+      );
+    } on ApiException catch (error) {
+      final receipt = error.data;
+      if (receipt is! Map ||
+          receipt['status'] != 'MANUAL_INTERVENTION' ||
+          receipt['orderNo'] != normalizedOrderNo ||
+          receipt['voidNo'] is! String ||
+          (receipt['voidNo'] as String).isEmpty) {
+        rethrow;
+      }
+      return BillVoidSubmitResult.fromJson(receipt.cast<String, dynamic>());
+    }
+    final map = response is Map ? response.cast<String, dynamic>() : <String, dynamic>{};
+    final data = map['data'] is Map
+        ? (map['data'] as Map).cast<String, dynamic>()
+        : map;
+    final result = BillVoidSubmitResult.fromJson(data);
+    if (result.isCompleted) {
+      onKitchenOrderChanged?.call();
+    }
+    return result;
+  }
+
+  @override
   Future<void> openTable(String tableNumber) async {
     final idempotencyKey = _tableIdempotencyKey('open');
-    await client.post(
-      cashierTableOpenEndpoint,
-      headers: {'Idempotency-Key': idempotencyKey},
-      body: {'tableNumber': tableNumber, 'idempotencyKey': idempotencyKey},
-    );
+    try {
+      await client.post(
+        cashierTableOpenEndpoint,
+        headers: {'Idempotency-Key': idempotencyKey},
+        body: {'tableNumber': tableNumber, 'idempotencyKey': idempotencyKey},
+      );
+    } catch (error) {
+      if (!CashierOfflineFailoverManager.isCloudUnreachableError(error)) {
+        rethrow;
+      }
+      // KDS-CA-2.0: 云端不可达时允许本地离线开台进入点餐，离线单补录时云端自动建单关联桌台。
+    }
   }
 
   @override
@@ -1490,6 +1724,19 @@ class RealPosRepository
     );
     return result;
   }
+
+  @override
+  Future<Map<String, dynamic>> syncWechatPayment(String orderNo) async {
+    final normalizedOrderNo = orderNo.trim();
+    if (normalizedOrderNo.isEmpty) {
+      throw const ApiException('订单号不能为空');
+    }
+    final response = await client.post(
+      cashierOrderSyncWechatEndpoint,
+      body: {'order_no': normalizedOrderNo},
+    );
+    return _map(response);
+  }
 }
 
 void _validateOrderLines(List<PosCartLine> lines) {
@@ -1511,6 +1758,11 @@ PosSubmissionResult _submissionResult(Object? data) {
   final result = PosSubmissionResult.fromJson(data);
   if (result.isReadyForLocalKds) return result;
   final map = data is Map ? data.cast<Object?, Object?>() : const {};
+  if (map['offline_degraded'] == true &&
+      result.id > 0 &&
+      result.orderNo.trim().startsWith('OFF')) {
+    return result;
+  }
   final message = '${map['msg'] ?? map['message'] ?? map['error'] ?? ''}'
       .trim();
   if (result.id > 0 && result.orderNo.trim().isNotEmpty) {
@@ -1728,7 +1980,10 @@ List<PosCategory> _uniqueCategories(List<Map<String, Object?>> rows) {
     final category = PosCategory.fromJson(row);
     if (category.id <= 0 && category.code.isEmpty) continue;
     final key = category.id > 0 ? 'id:${category.id}' : 'cid:${category.code}';
-    categories[key] = category;
+    final existing = categories[key];
+    if (existing == null || (existing.sorting == 0 && category.sorting > 0)) {
+      categories[key] = category;
+    }
   }
   final result = categories.values.toList();
   result.sort((a, b) => a.sorting.compareTo(b.sorting));

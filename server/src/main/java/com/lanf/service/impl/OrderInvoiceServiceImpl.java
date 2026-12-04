@@ -11,7 +11,8 @@ import com.lanf.mapper.OrderInvoiceMapper;
 import com.lanf.payment.channel.wechat.WechatMerchantKeyStore;
 import com.lanf.payment.channel.wechat.WechatPayV3Crypto;
 import com.lanf.service.IOrderInvoiceService;
-import com.lanf.util.OrderNetRevenue;
+import com.lanf.util.ExactMoney;
+import org.springframework.transaction.annotation.Transactional;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.*;
@@ -46,60 +47,25 @@ public class OrderInvoiceServiceImpl extends ServiceImpl<OrderInvoiceMapper, Ord
     private com.lanf.service.IShopService shopService;
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public R createInvoiceQrcode(Order order, Double invoiceAmountReq, Double taxRateReq, Integer operatorId) {
         if (order == null || !StringUtils.hasText(order.getOrder_no())) {
             return R.error(400, "订单不存在或订单号为空");
         }
 
         String orderNo = order.getOrder_no().trim();
-        Integer shopId = order.getShop_id() != null ? order.getShop_id() : 1;
-
-        // 1. 支付状态前置校验：仅已支付订单允许申请或开具发票
-        boolean isPaid = ("success".equalsIgnoreCase(order.getTransac_status()) || "settled".equalsIgnoreCase(order.getTransac_status()))
-                && order.getPay_time() != null;
-        if (!isPaid) {
-            return R.error(400, "未支付订单不可开具发票");
-        }
-
-        // 2. 严格计算可开票金额（扣除已退款及赠送金）
-        double maxInvoiceable = OrderNetRevenue.netRevenueYuan(order);
-        if (maxInvoiceable <= 0 && order.getSett_amount() != null) {
-            maxInvoiceable = order.getSett_amount();
-        }
-        if (maxInvoiceable <= 0) {
-            return R.error(400, "订单有效可开票金额不足或已全额退款");
-        }
-
-        // 3. 累计有效发票金额检查（排除已冲红或作废，统计 TITLE_SUBMITTED, ISSUING, SUCCESS）
-        List<OrderInvoice> activeInvoices = list(new QueryWrapper<OrderInvoice>()
-                .eq("order_no", orderNo)
-                .in("invoice_status", Arrays.asList(
-                        OrderInvoice.STATUS_TITLE_SUBMITTED,
-                        OrderInvoice.STATUS_ISSUING,
-                        OrderInvoice.STATUS_SUCCESS
-                )));
-        double usedAmount = 0.0;
-        if (activeInvoices != null && !activeInvoices.isEmpty()) {
-            for (OrderInvoice ai : activeInvoices) {
-                if (ai.getInvoice_amount() != null) {
-                    usedAmount += ai.getInvoice_amount().doubleValue();
-                }
-            }
-        }
-
-        double remainingAmount = Math.max(0.0, maxInvoiceable - usedAmount);
-        if (remainingAmount <= 0.001) {
-            return R.error(400, "该订单已足额开具或申请发票，无可开票余额");
-        }
-
-        double finalInvoiceAmount = (invoiceAmountReq != null && invoiceAmountReq > 0)
-                ? invoiceAmountReq : remainingAmount;
-        if (finalInvoiceAmount > remainingAmount + 0.001) {
-            return R.error(400, "开票金额超出剩余可开票金额: " + String.format("%.2f", remainingAmount));
-        }
-
-        BigDecimal amountBd = BigDecimal.valueOf(finalInvoiceAmount).setScale(2, RoundingMode.HALF_UP);
-        BigDecimal taxRateBd = BigDecimal.valueOf(taxRateReq != null ? taxRateReq : 0.06).setScale(4, RoundingMode.HALF_UP);
+        Order current=lockOrder(orderNo);
+        if(current==null) return R.error(400,"订单不存在");
+        if(!Objects.equals(current.getShop_id(),order.getShop_id())) return R.error(403,"订单门店不一致");
+        order=current;
+        Integer shopId=order.getShop_id();
+        Quota quota=quota(order,lockedInvoices(orderNo),null);
+        if(!quota.eligible || quota.remaining<=0) return R.error(400,"订单有效可开票金额不足或已全额退款，无可开票余额；未支付订单不可开具发票");
+        long requested=invoiceAmountReq==null?quota.remaining:ExactMoney.fen(invoiceAmountReq);
+        if(requested<=0 || requested>quota.remaining) return R.error(400,"开票金额超出剩余可开票金额");
+        BigDecimal amountBd=ExactMoney.yuan(requested);
+        if(taxRateReq!=null && (!Double.isFinite(taxRateReq)||taxRateReq<0||taxRateReq>=1)) return R.error(400,"税率非法");
+        BigDecimal taxRateBd=BigDecimal.valueOf(taxRateReq==null?0.06:taxRateReq).setScale(4,RoundingMode.UNNECESSARY);
 
         // 4. 生成发票申请单号与安全令牌（单号商户下唯一，令牌使用高熵 UUID 且存储 SHA-256 哈希）
         String fapiaoApplyId = "INV" + System.currentTimeMillis() + (int) (Math.random() * 900 + 100);
@@ -108,7 +74,7 @@ public class OrderInvoiceServiceImpl extends ServiceImpl<OrderInvoiceMapper, Ord
         Date tokenExpireAt = new Date(System.currentTimeMillis() + 86400000L); // 24小时有效
 
         // 普通商户安全闭环方案：使用受控的门店登记页面，杜绝调用微信服务商专属抬头收集接口
-        String qrUrl = "https://www.laofei.com.cn/invoice/apply.html?orderNo=" + orderNo + "&applyId=" + fapiaoApplyId + "&token=" + token;
+        String qrUrl = "https://api.opendine.example.com/invoice/apply.html?orderNo=" + orderNo + "&applyId=" + fapiaoApplyId + "&token=" + token;
         String notice = "顾客微信扫码后可自主填写企业或个人抬头开具增值税电子发票";
 
         // 5. 持久化存储开票申请记录
@@ -135,9 +101,9 @@ public class OrderInvoiceServiceImpl extends ServiceImpl<OrderInvoiceMapper, Ord
                 .last("LIMIT 1"));
         if (exist != null) {
             invoice.setId(exist.getId());
-            updateById(invoice);
+            requireWrite(updateById(invoice));
         } else {
-            save(invoice);
+            requireWrite(save(invoice));
         }
 
         // 6. 构造返回契约
@@ -161,6 +127,8 @@ public class OrderInvoiceServiceImpl extends ServiceImpl<OrderInvoiceMapper, Ord
         }
 
         String orderNo = order.getOrder_no().trim();
+        Order current=loadOrder(orderNo);
+        if(current==null || !Objects.equals(current.getShop_id(),order.getShop_id())) return R.error(400,"订单不存在或门店不一致");
         List<OrderInvoice> list = list(new QueryWrapper<OrderInvoice>()
                 .eq("order_no", orderNo)
                 .orderByDesc("id"));
@@ -170,6 +138,7 @@ public class OrderInvoiceServiceImpl extends ServiceImpl<OrderInvoiceMapper, Ord
             data.put("orderNo", orderNo);
             data.put("hasInvoice", false);
             data.put("invoiceStatus", "NONE");
+            putQuota(data,quota(current,Collections.emptyList(),null));
             return R.ok("success").put("code", 200).put("data", data);
         }
 
@@ -196,6 +165,7 @@ public class OrderInvoiceServiceImpl extends ServiceImpl<OrderInvoiceMapper, Ord
         data.put("failReason", latest.getError_msg());
         data.put("errorMsg", latest.getError_msg());
         data.put("createdAt", latest.getCreated_at());
+        putQuota(data,quota(current,list,null));
 
         return R.ok("success").put("code", 200).put("data", data);
     }
@@ -245,6 +215,9 @@ public class OrderInvoiceServiceImpl extends ServiceImpl<OrderInvoiceMapper, Ord
         data.put("fapiaoNumber", invoice.getFapiao_number());
         data.put("fapiaoCode", invoice.getFapiao_code());
         data.put("fapiaoFileUrl", sanitizeFileUrl(invoice.getFapiao_file_url()));
+        Order current=loadOrder(invoice.getOrder_no());
+        if(current==null) return R.error(400,"订单不存在");
+        putQuota(data,quota(current,list(new QueryWrapper<OrderInvoice>().eq("order_no",invoice.getOrder_no())),null));
         if (OrderInvoice.STATUS_REJECTED.equalsIgnoreCase(invoice.getInvoice_status())) {
             data.put("rejectReason", invoice.getError_msg());
         }
@@ -253,6 +226,7 @@ public class OrderInvoiceServiceImpl extends ServiceImpl<OrderInvoiceMapper, Ord
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public R submitInvoiceTitleFromCustomer(String orderNo, String applyId, String token,
                                              String titleType, String buyerTitle, String buyerTaxNo,
                                              String buyerEmail, String buyerPhone) {
@@ -308,6 +282,9 @@ public class OrderInvoiceServiceImpl extends ServiceImpl<OrderInvoiceMapper, Ord
             }
         }
 
+        Order current=lockOrder(orderNo.trim());
+        if(current==null) return R.error(400,"订单不存在");
+        List<OrderInvoice> locked=lockedInvoices(orderNo.trim());
         String rawOrderKey = orderNo.trim();
         QueryWrapper<OrderInvoice> qw = new QueryWrapper<OrderInvoice>().eq("order_no", rawOrderKey);
         if (StringUtils.hasText(applyId)) {
@@ -335,6 +312,12 @@ public class OrderInvoiceServiceImpl extends ServiceImpl<OrderInvoiceMapper, Ord
             return R.error(400, "发票已开具完成，不可重复修改抬头");
         }
 
+        if(!Arrays.asList(OrderInvoice.STATUS_PENDING_SCAN,OrderInvoice.STATUS_TITLE_SUBMITTED,OrderInvoice.STATUS_REJECTED,OrderInvoice.STATUS_FAILED).contains(invoice.getInvoice_status()))
+            return R.error(400,"当前开票状态不允许修改抬头");
+        Quota currentQuota=quota(current,locked,invoice.getId());
+        if(!Objects.equals(current.getShop_id(),invoice.getShop_id()) || !currentQuota.eligible
+                || ExactMoney.fen(invoice.getInvoice_amount())<=0 || ExactMoney.fen(invoice.getInvoice_amount())>currentQuota.remaining)
+            return R.error(400,"当前订单可开票额度不足，请核对退款及已有发票");
         invoice.setBuyer_title(buyerTitle.trim());
         invoice.setBuyer_tax_no(cleanTaxNo);
         if (StringUtils.hasText(cleanEmail)) {
@@ -348,7 +331,7 @@ public class OrderInvoiceServiceImpl extends ServiceImpl<OrderInvoiceMapper, Ord
         invoice.setToken_used_at(new Date());
         invoice.setUpdated_at(new Date());
 
-        updateById(invoice);
+        requireWrite(updateById(invoice));
 
         // 脱敏日志输出，防止敏感隐私信息泄露
         log.info("[invoice] customer submitted title successfully: orderNo={}, title={}, taxNo={}, email={}, phone={}",
@@ -358,6 +341,7 @@ public class OrderInvoiceServiceImpl extends ServiceImpl<OrderInvoiceMapper, Ord
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public R issueInvoice(String orderNo, String fapiaoNumber, String fapiaoCode, String fapiaoFileUrl, Integer operatorId) {
         if (!StringUtils.hasText(orderNo)) {
             return R.error(400, "订单号不能为空");
@@ -366,6 +350,9 @@ public class OrderInvoiceServiceImpl extends ServiceImpl<OrderInvoiceMapper, Ord
             return R.error(400, "发票号码不能为空");
         }
 
+        Order current=lockOrder(orderNo.trim());
+        if(current==null) return R.error(400,"订单不存在");
+        List<OrderInvoice> locked=lockedInvoices(orderNo.trim());
         OrderInvoice invoice = getOne(new QueryWrapper<OrderInvoice>()
                 .eq("order_no", orderNo.trim())
                 .orderByDesc("id")
@@ -385,6 +372,12 @@ public class OrderInvoiceServiceImpl extends ServiceImpl<OrderInvoiceMapper, Ord
             return R.error(400, "开票申请已被驳回，需等待顾客修改重提后再开具");
         }
 
+        Quota currentQuota=quota(current,locked,invoice.getId());
+        if(!Objects.equals(current.getShop_id(),invoice.getShop_id()) || !currentQuota.eligible
+                || ExactMoney.fen(invoice.getInvoice_amount())<=0 || ExactMoney.fen(invoice.getInvoice_amount())>currentQuota.remaining)
+            return R.error(400,"当前订单可开票额度不足，请核对退款及已有发票");
+        if(!OrderInvoice.STATUS_TITLE_SUBMITTED.equals(invoice.getInvoice_status()) && !OrderInvoice.STATUS_ISSUING.equals(invoice.getInvoice_status()))
+            return R.error(400,"开票状态不允许登记");
         invoice.setFapiao_number(fapiaoNumber.trim());
         if (StringUtils.hasText(fapiaoCode)) {
             invoice.setFapiao_code(fapiaoCode.trim());
@@ -401,10 +394,11 @@ public class OrderInvoiceServiceImpl extends ServiceImpl<OrderInvoiceMapper, Ord
         }
         invoice.setUpdated_at(new Date());
 
-        // 执行插卡逻辑并写入发票实体
+        // Persist the manual registration before attempting delivery.
+        requireWrite(updateById(invoice));
         doInsertWechatCard(invoice);
 
-        updateById(invoice);
+        requireWrite(updateById(invoice));
 
         log.info("[invoice] invoice issued successfully: orderNo={}, number={}, code={}, cardStatus={}",
                 orderNo, fapiaoNumber, fapiaoCode, invoice.getCard_insert_status());
@@ -416,6 +410,7 @@ public class OrderInvoiceServiceImpl extends ServiceImpl<OrderInvoiceMapper, Ord
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public R rejectInvoice(String orderNo, String rejectReason, Integer operatorId) {
         if (!StringUtils.hasText(orderNo)) {
             return R.error(400, "订单号不能为空");
@@ -424,6 +419,9 @@ public class OrderInvoiceServiceImpl extends ServiceImpl<OrderInvoiceMapper, Ord
             return R.error(400, "驳回原因不能为空");
         }
 
+        Order current=lockOrder(orderNo.trim());
+        if(current==null) return R.error(400,"订单不存在");
+        List<OrderInvoice> locked=lockedInvoices(orderNo.trim());
         OrderInvoice invoice = getOne(new QueryWrapper<OrderInvoice>()
                 .eq("order_no", orderNo.trim())
                 .orderByDesc("id")
@@ -440,6 +438,11 @@ public class OrderInvoiceServiceImpl extends ServiceImpl<OrderInvoiceMapper, Ord
             return R.error(400, "顾客尚未提交发票抬头，无需驳回");
         }
 
+        if(!Objects.equals(current.getShop_id(),invoice.getShop_id())) return R.error(403,"发票与当前订单门店不一致");
+        if(!Arrays.asList(OrderInvoice.STATUS_TITLE_SUBMITTED,OrderInvoice.STATUS_ISSUING,OrderInvoice.STATUS_FAILED,OrderInvoice.STATUS_REJECTED).contains(invoice.getInvoice_status()))
+            return R.error(400,"当前开票状态不允许驳回");
+        // Reject may release an existing reservation after refund, but cannot repair corrupt facts by laundering state.
+        quota(current,locked,null);
         invoice.setInvoice_status(OrderInvoice.STATUS_REJECTED);
         invoice.setError_msg(rejectReason.trim());
         if (operatorId != null) {
@@ -447,7 +450,7 @@ public class OrderInvoiceServiceImpl extends ServiceImpl<OrderInvoiceMapper, Ord
         }
         invoice.setUpdated_at(new Date());
 
-        updateById(invoice);
+        requireWrite(updateById(invoice));
 
         log.info("[invoice] invoice rejected: orderNo={}, reason={}, operatorId={}",
                 orderNo, rejectReason, operatorId);
@@ -474,11 +477,36 @@ public class OrderInvoiceServiceImpl extends ServiceImpl<OrderInvoiceMapper, Ord
                     .or().like("buyer_phone", kw)
                     .or().like("fapiao_number", kw));
         }
+        com.lanf.entity.Shop shop = (shopService != null && shopId != null && shopId > 0)
+                ? shopService.getById(shopId)
+                : null;
+        java.time.LocalTime settleTime =
+                com.lanf.util.ShopBusinessWindowResolver.resolveSettleTimeOrDefault(shop);
         if (StringUtils.hasText(startDate)) {
-            qw.ge("created_at", startDate.trim());
+            String rawStart = startDate.trim();
+            try {
+                java.time.LocalDateTime parsedStart =
+                        com.lanf.util.OrderListTimeRangeResolver.parseDateTime(rawStart, true, settleTime);
+                qw.ge("created_at", com.lanf.util.OrderListTimeRangeResolver.format(parsedStart));
+            } catch (IllegalArgumentException ignored) {
+                qw.ge("created_at", rawStart);
+            }
         }
         if (StringUtils.hasText(endDate)) {
-            qw.le("created_at", endDate.trim());
+            String rawEnd = endDate.trim();
+            try {
+                boolean pureEnd = com.lanf.util.OrderListTimeRangeResolver.isPureDate(rawEnd);
+                java.time.LocalDateTime parsedEnd =
+                        com.lanf.util.OrderListTimeRangeResolver.parseDateTime(rawEnd, false, settleTime);
+                String formattedEnd = com.lanf.util.OrderListTimeRangeResolver.format(parsedEnd);
+                if (pureEnd) {
+                    qw.lt("created_at", formattedEnd);
+                } else {
+                    qw.le("created_at", formattedEnd);
+                }
+            } catch (IllegalArgumentException ignored) {
+                qw.le("created_at", rawEnd);
+            }
         }
         qw.orderByDesc("id");
 
@@ -541,6 +569,11 @@ public class OrderInvoiceServiceImpl extends ServiceImpl<OrderInvoiceMapper, Ord
             }
         }
 
+        for(OrderInvoice invoice:mpPage.getRecords()) {
+            Quota q=quota(loadOrder(invoice.getOrder_no()),list(new QueryWrapper<OrderInvoice>().eq("order_no",invoice.getOrder_no())),null);
+            invoice.setInvoiceable_amount(ExactMoney.yuan(q.net)); invoice.setRemaining_invoice_amount(ExactMoney.yuan(q.remaining));
+            invoice.setQuota_review_required(q.review); invoice.setQuota_review_reason(q.review?"已登记票据需人工核对及税务红冲处理":"");
+        }
         Map<String, Object> data = new LinkedHashMap<>();
         data.put("total", mpPage.getTotal());
         data.put("page", curPage);
@@ -655,11 +688,15 @@ public class OrderInvoiceServiceImpl extends ServiceImpl<OrderInvoiceMapper, Ord
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public R insertInvoiceToWechatCard(String orderNo, Integer operatorId) {
         if (!StringUtils.hasText(orderNo)) {
             return R.error(400, "订单号不能为空");
         }
 
+        Order current=lockOrder(orderNo.trim());
+        if(current==null) return R.error(400,"订单不存在");
+        List<OrderInvoice> locked=lockedInvoices(orderNo.trim());
         OrderInvoice invoice = getOne(new QueryWrapper<OrderInvoice>()
                 .eq("order_no", orderNo.trim())
                 .orderByDesc("id")
@@ -677,9 +714,13 @@ public class OrderInvoiceServiceImpl extends ServiceImpl<OrderInvoiceMapper, Ord
             return R.error(400, "发票号码为空，无法插卡");
         }
 
+        Quota currentQuota=quota(current,locked,invoice.getId());
+        if(!Objects.equals(current.getShop_id(),invoice.getShop_id()) || !currentQuota.eligible
+                || ExactMoney.fen(invoice.getInvoice_amount())<=0 || ExactMoney.fen(invoice.getInvoice_amount())>currentQuota.remaining)
+            return R.error(400,"当前订单可开票额度不足，请核对退款及已有发票");
         doInsertWechatCard(invoice);
         invoice.setUpdated_at(new Date());
-        updateById(invoice);
+        requireWrite(updateById(invoice));
 
         if (OrderInvoice.CARD_STATUS_SUCCESS.equals(invoice.getCard_insert_status())) {
             return R.ok("已成功推送到微信卡包")
@@ -695,6 +736,7 @@ public class OrderInvoiceServiceImpl extends ServiceImpl<OrderInvoiceMapper, Ord
     }
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public R handleWechatInvoiceNotify(Map<String, String> headers, String requestBody) {
         log.info("[invoice] received wechat invoice notification: bodyLength={}",
                 requestBody != null ? requestBody.length() : 0);
@@ -728,21 +770,71 @@ public class OrderInvoiceServiceImpl extends ServiceImpl<OrderInvoiceMapper, Ord
                                 .eq("fapiao_apply_id", applyId)
                                 .last("LIMIT 1"));
                         if (invoice != null) {
+                            Order current=lockOrder(invoice.getOrder_no());
+                            if(current==null) return R.error(400,"订单不存在");
+                            List<OrderInvoice> rows=lockedInvoices(invoice.getOrder_no());
+                            final Long targetId=invoice.getId();
+                            invoice=rows.stream().filter(row->Objects.equals(row.getId(),targetId)).findFirst().orElse(null);
+                            if(invoice==null || !OrderInvoice.STATUS_SUCCESS.equals(invoice.getInvoice_status())) return R.error(400,"发票尚未登记");
                             if (StringUtils.hasText(cardId)) invoice.setCard_id(cardId);
                             if (StringUtils.hasText(cardCode)) invoice.setCard_code(cardCode);
                             invoice.setCard_insert_status(OrderInvoice.CARD_STATUS_SUCCESS);
                             invoice.setCard_insert_msg("微信回调确认卡包插入成功");
                             invoice.setCard_inserted_at(new Date());
                             invoice.setUpdated_at(new Date());
-                            updateById(invoice);
+                            requireWrite(updateById(invoice));
                         }
                     }
                 }
             }
         } catch (Exception e) {
-            log.warn("[invoice] parse wechat invoice notification exception: {}", e.getMessage());
+            throw new IllegalStateException("发票通知处理失败",e);
         }
         return R.ok("SUCCESS");
+    }
+
+    private Order loadOrder(String no) {
+        if(orderService==null) throw new IllegalStateException("订单服务不可用");
+        return orderService.getOne(new QueryWrapper<Order>().eq("order_no",no).last("LIMIT 1"));
+    }
+    private Order lockOrder(String no) {
+        if(orderService==null) throw new IllegalStateException("订单服务不可用");
+        return orderService.getOne(new QueryWrapper<Order>().eq("order_no",no).last("LIMIT 1 FOR UPDATE"));
+    }
+    private List<OrderInvoice> lockedInvoices(String no) {
+        return list(new QueryWrapper<OrderInvoice>().eq("order_no",no).orderByAsc("id").last("FOR UPDATE"));
+    }
+    private void requireWrite(boolean ok) { if(!ok) throw new IllegalStateException("发票记录写入失败"); }
+    private static class Quota {
+        long net,used,remaining; boolean eligible,review;
+    }
+    private Quota quota(Order order,List<OrderInvoice> rows,Long excluded) {
+        if(order==null || order.getShop_id()==null) throw new IllegalArgumentException("权威订单缺失");
+        Quota q=new Quota();
+        long gross=ExactMoney.add(ExactMoney.fen(order.getSett_amount()),ExactMoney.optionalFen(order.getService_fee()));
+        long deductions=ExactMoney.add(ExactMoney.optionalFen(order.getDiscount_amount()),ExactMoney.optionalFen(order.getRefund_amount()));
+        deductions=ExactMoney.add(deductions,ExactMoney.optionalFen(order.getPay_amount_gift()));
+        q.net=Math.max(0L,gross-deductions);
+        q.eligible=("success".equalsIgnoreCase(order.getTransac_status())||"settled".equalsIgnoreCase(order.getTransac_status())) && order.getPay_time()!=null;
+        long issued=0L;
+        if(rows!=null) for(OrderInvoice row:rows) {
+            if(!Objects.equals(row.getShop_id(),order.getShop_id())) throw new IllegalArgumentException("发票门店不一致");
+            String state=row.getInvoice_status();
+            if(!Arrays.asList("PENDING_SCAN","TITLE_SUBMITTED","ISSUING","SUCCESS","FAILED","REJECTED","REVERSED").contains(state)) throw new IllegalArgumentException("发票状态损坏");
+            if(row.getTax_rate()!=null && (row.getTax_rate().signum()<0 || row.getTax_rate().compareTo(BigDecimal.ONE)>=0 || row.getTax_rate().stripTrailingZeros().scale()>4))
+                throw new IllegalArgumentException("发票税率损坏");
+            long amount=ExactMoney.fen(row.getInvoice_amount());
+            if(amount<=0) throw new IllegalArgumentException("发票金额无效");
+            if("SUCCESS".equals(state)) issued=ExactMoney.add(issued,amount);
+            if(!Objects.equals(excluded,row.getId()) && Arrays.asList("TITLE_SUBMITTED","ISSUING","SUCCESS").contains(state)) q.used=ExactMoney.add(q.used,amount);
+        }
+        q.remaining=q.eligible?Math.max(0L,q.net-q.used):0L;
+        q.review=issued>q.net || (issued>0&&!q.eligible);
+        return q;
+    }
+    private void putQuota(Map<String,Object> data,Quota q) {
+        data.put("invoiceableAmount",ExactMoney.yuan(q.net)); data.put("remainingInvoiceAmount",ExactMoney.yuan(q.remaining));
+        data.put("quotaReviewRequired",q.review); data.put("quotaReviewReason",q.review?"已登记发票超过当前有效订单额度，需人工核对及税务红冲处理":"");
     }
 
     // --- 安全工具与脱敏方法 ---

@@ -118,9 +118,6 @@ public class AdminOrderController {
         if (pageBean.getPageSize() <= 0) pageBean.setPageSize(10);
         Integer shopId = AdminShopRequest.getResolvedShopId(httpServletRequest);
         Shop shop = shopId != null ? shopService.getById(shopId) : null;
-        if (shop == null && shopId == null) {
-            shop = shopService.getById(1);
-        }
         LocalTime settleTime = ShopBusinessWindowResolver.resolveSettleTimeOrDefault(shop);
         OrderListTimeRangeResolver.Range range;
         try {
@@ -130,11 +127,75 @@ public class AdminOrderController {
             return R.error(400, e.getMessage());
         }
         Map<String,Object> map=new HashMap<>();
-        map.put("transac_status", pageBean.getQuery() != null ? pageBean.getQuery().trim() : "");
+        String explicitStatus = pageBean.getTransac_status() != null ? pageBean.getTransac_status().trim() : "";
+        String rawQuery = pageBean.getQuery() != null ? pageBean.getQuery().trim() : "";
+        String resolvedStatus = explicitStatus;
+        String resolvedKeyword = pageBean.getKeyword() != null ? pageBean.getKeyword().trim() : "";
+        if (resolvedStatus.isEmpty() && !rawQuery.isEmpty()) {
+            if (isKnownTransacStatus(rawQuery)) {
+                resolvedStatus = rawQuery;
+            } else if (resolvedKeyword.isEmpty()) {
+                resolvedKeyword = rawQuery;
+            }
+        }
+        String resolvedOrderNo = pageBean.getOrderNo() != null ? pageBean.getOrderNo().trim() : "";
+        String resolvedPhone = pageBean.getPhone() != null ? pageBean.getPhone().trim() : "";
+        String resolvedTableNumber = pageBean.getTableNumber() != null ? pageBean.getTableNumber().trim() : "";
+        String resolvedPaymentMethod = pageBean.getPaymentMethod() != null ? pageBean.getPaymentMethod().trim() : "";
+        String resolvedOrderChannel = pageBean.getOrderChannel() != null ? pageBean.getOrderChannel().trim() : "";
+        String resolvedDineInOrTakeOut = pageBean.getDineInOrTakeOut() != null ? pageBean.getDineInOrTakeOut().trim() : "";
+        String resolvedAuditFilter = pageBean.getAuditFilter() != null ? pageBean.getAuditFilter().trim().toLowerCase() : "";
+
+        map.put("transac_status", resolvedStatus);
+        if (!resolvedOrderNo.isEmpty()) {
+            map.put("orderNo", resolvedOrderNo);
+        }
+        if (!resolvedTableNumber.isEmpty()) {
+            map.put("tableNumber", resolvedTableNumber);
+        }
+        if (!resolvedPaymentMethod.isEmpty()) {
+            map.put("paymentMethod", resolvedPaymentMethod);
+        }
+        if (!resolvedOrderChannel.isEmpty()) {
+            map.put("orderChannel", resolvedOrderChannel);
+        }
+        if (!resolvedDineInOrTakeOut.isEmpty()) {
+            map.put("dineInOrTakeOut", resolvedDineInOrTakeOut);
+        }
+        if (pageBean.getMinAmount() != null) {
+            map.put("minAmount", pageBean.getMinAmount());
+        }
+        if (pageBean.getMaxAmount() != null) {
+            map.put("maxAmount", pageBean.getMaxAmount());
+        }
+        if (!resolvedAuditFilter.isEmpty()) {
+            map.put("auditFilter", resolvedAuditFilter);
+        }
+        if (!resolvedPhone.isEmpty()) {
+            map.put("phone", resolvedPhone);
+            map.put("phoneMatchedOpenids", com.lanf.util.OrderMemberPhoneEnricher
+                    .findUserOpenidsByPhone(resolvedPhone, UserService));
+            map.put("phoneMatchedOrderIds", com.lanf.util.OrderMemberPhoneEnricher
+                    .findTakeoutOrderIdsByPhone(shopId, resolvedPhone, takeoutDeliveryService));
+        }
+        if (!resolvedKeyword.isEmpty()) {
+            map.put("keyword", resolvedKeyword);
+            map.put("keywordMatchedOpenids", com.lanf.util.OrderMemberPhoneEnricher
+                    .findUserOpenidsByKeyword(resolvedKeyword, UserService));
+            map.put("keywordMatchedOrderIds", com.lanf.util.OrderMemberPhoneEnricher
+                    .findTakeoutOrderIdsByPhone(shopId, resolvedKeyword, takeoutDeliveryService));
+        }
         map.put("start",pageBean.getStart());
         map.put("pageSize",pageBean.getPageSize());
-        map.put("startTime", OrderListTimeRangeResolver.format(range.getStart()));
-        map.put("endTime", OrderListTimeRangeResolver.format(range.getEnd()));
+
+        // 精确单号/交易流水号搜索或显式勾选跨日检索时自动放开单日时间窗，避免搜昨日单号返回空
+        boolean bypassTimeRange = Boolean.TRUE.equals(pageBean.getIgnoreTimeRange())
+                || (!Boolean.FALSE.equals(pageBean.getIgnoreTimeRange())
+                        && (!resolvedOrderNo.isEmpty() || looksLikeOrderIdentifier(resolvedKeyword)));
+        if (!bypassTimeRange) {
+            map.put("startTime", OrderListTimeRangeResolver.format(range.getStart()));
+            map.put("endTime", OrderListTimeRangeResolver.format(range.getEnd()));
+        }
         if (shopId != null) {
             map.put("shop_id", shopId);
         }
@@ -142,6 +203,7 @@ public class AdminOrderController {
         Long total = orderService.getTotal(map);
         long todayCount = orderService.getTodayOrderCount(shopId);
         takeoutDeliveryService.enrichOrders(list);
+        com.lanf.util.OrderMemberPhoneEnricher.enrichOrdersMemberPhone(list, UserService);
         kdsOrderEnrichService.enrichOrders(list);
         if (list != null && !list.isEmpty() && adminService != null) {
             com.lanf.util.AdminNameResolver.enrichOrdersCashierInfo(list, adminService);
@@ -153,6 +215,24 @@ public class AdminOrderController {
         resultMap.put("startTime", map.get("startTime"));
         resultMap.put("endTime", map.get("endTime"));
         return R.ok(resultMap);
+    }
+
+    private static boolean looksLikeOrderIdentifier(String keyword) {
+        if (keyword == null || keyword.isEmpty()) return false;
+        String upper = keyword.trim().toUpperCase();
+        if (upper.startsWith("ORD") && upper.length() >= 8) return true;
+        if (upper.matches("\\d{12,}")) return true; // 微信支付流水号或纯数字长单号
+        return false;
+    }
+
+    private static boolean isKnownTransacStatus(String value) {
+        if (value == null) return false;
+        String lower = value.trim().toLowerCase();
+        return "unsettled".equals(lower)
+                || "success".equals(lower)
+                || "cancelled".equals(lower)
+                || "refunded".equals(lower)
+                || "void".equals(lower);
     }
 
     /**
@@ -728,7 +808,11 @@ public class AdminOrderController {
 
         resultOrder.setTransac_status(order.getTransac_status());
         resultOrder.setPay_time(order.getPay_time());
-        resultOrder.setMerchantId("1");
+        if (StringUtils.hasText(order.getMerchantId())) {
+            resultOrder.setMerchantId(order.getMerchantId().trim());
+        } else if (!StringUtils.hasText(resultOrder.getMerchantId())) {
+            resultOrder.setMerchantId("1");
+        }
         
         if(resultOrder.getPayment_method() == null || resultOrder.getPayment_method().trim().isEmpty()){
             resultOrder.setPayment_method(PaymentChannelCatalog.normalizePaymentMethod(order.getPayment_method()));
@@ -950,11 +1034,13 @@ public class AdminOrderController {
         if (shopId == null || shopId <= 0) {
             return R.error(4001, "缺少门店上下文");
         }
-        String resourceId = asText(firstValue(body, "orderNo", "order_no"));
-        if (!StringUtils.hasText(resourceId)) {
-            resourceId = asText(firstValue(body, "transaction_id", "transactionId"));
-        }
-        java.math.BigDecimal amount = decimal(firstValue(body, "refundAmount", "refund_amount"));
+        final OrderController.PreparedRefund prepared;
+        try { prepared = orderController.prepareRefund(body, shopId); }
+        catch (IllegalArgumentException invalid) { return R.error(400, invalid.getMessage()); }
+        catch (com.lanf.common.ApiException invalid) { return R.error(invalid.getHttpStatus(), invalid.getMessage()); }
+        if (prepared == null) return R.error(409, "退款金额权威上下文不可用");
+        String resourceId = prepared.getResourceId();
+        java.math.BigDecimal amount = prepared.getAmount();
         String terminalId = httpServletRequest.getHeader("X-Terminal-Id");
         if (!StringUtils.hasText(terminalId)) {
             terminalId = asText(firstValue(body, "terminalId", "terminal_id"));
@@ -990,7 +1076,7 @@ public class AdminOrderController {
         }
         httpServletRequest.setAttribute("com.lanf.security.sensitiveAuthorizedAdminId",
                 authorization.getAuthorizedAdminId());
-        return orderController.refund(body, shopId);
+        return orderController.refundPrepared(prepared, shopId);
     }
 
     private static java.math.BigDecimal decimal(Object value) {
@@ -1107,13 +1193,26 @@ public class AdminOrderController {
         }
         if (minAmount != null) params.put("minAmount", minAmount);
         if (maxAmount != null) params.put("maxAmount", maxAmount);
+        Object rawHasBalance = firstValue(body, "hasBalance", "has_balance");
+        boolean hasBalance = (rawHasBalance instanceof Boolean && (Boolean) rawHasBalance)
+                || (rawHasBalance != null && ("true".equalsIgnoreCase(rawHasBalance.toString().trim())
+                || "1".equals(rawHasBalance.toString().trim())));
+        if (hasBalance) {
+            params.put("hasBalance", true);
+        }
+        Integer minPoints = asInteger(firstValue(body, "minPoints", "min_points"));
+        if (minPoints != null && minPoints > 0) {
+            params.put("minPoints", minPoints);
+        }
 
         String amountSort = normalizeAmountSort(body);
         if (amountSort != null) {
             params.put("amountSort", amountSort);
         }
         // D023：默认轻量返回（仅 t_user 基础字段 + 分页，无聚合）；带金额过滤/排序自动升级为全量聚合
-        boolean includeStats = Boolean.TRUE.equals(parseBoolObject(firstValue(body, "includeStats", "withStats")));
+        Object rawIncludeStats = firstValue(body, "includeStats", "withStats");
+        Boolean explicitIncludeStats = rawIncludeStats != null ? parseBoolObject(rawIncludeStats) : null;
+        boolean includeStats = Boolean.TRUE.equals(explicitIncludeStats);
         if (includeStats || minAmount != null || maxAmount != null || amountSort != null) {
             params.put("includeStats", true);
         }
@@ -1141,9 +1240,18 @@ public class AdminOrderController {
         }
         if (shopId != null && shopId > 0) {
             params.put("shopId", shopId);
-            params.put("includeStats", true);
         }
-
+        // 性能优化：默认走轻量 t_user 分页（不扫 t_order/t_invite_record/t_user_coupon 全表聚合）；
+        // 仅在显式 includeStats=true 或按消费金额筛选/排序时才开启聚合查询。
+        boolean needHeavyStats = Boolean.TRUE.equals(explicitIncludeStats)
+                || minAmount != null
+                || maxAmount != null
+                || amountSort != null;
+        if (needHeavyStats && !Boolean.FALSE.equals(explicitIncludeStats)) {
+            params.put("includeStats", true);
+        } else {
+            params.remove("includeStats");
+        }
         Map<String, Object> page = UserService.pageUserListWithStats(params);
         return R.ok().put("user", page.get("records")).put("total", page.get("total"));
     }
@@ -1444,14 +1552,21 @@ public class AdminOrderController {
         } else if (rawAmount != null) {
             try {
                 invoiceAmountReq = Double.parseDouble(rawAmount.toString().trim());
-            } catch (NumberFormatException ignored) {}
+            } catch (NumberFormatException invalid) { return R.error(400,"开票金额格式非法"); }
         }
 
         Double taxRate = null;
         Object rawTaxRate = firstValue(body, "taxRate", "tax_rate");
         if (rawTaxRate instanceof Number) {
             taxRate = ((Number) rawTaxRate).doubleValue();
+        } else if (rawTaxRate != null) {
+            try { taxRate=Double.parseDouble(rawTaxRate.toString().trim()); }
+            catch(NumberFormatException invalid) { return R.error(400,"税率格式非法"); }
         }
+        try {
+            if(invoiceAmountReq!=null && com.lanf.util.ExactMoney.fen(invoiceAmountReq)<=0) return R.error(400,"开票金额须大于零");
+            if(taxRate!=null && (!Double.isFinite(taxRate)||taxRate<0||taxRate>=1 || java.math.BigDecimal.valueOf(taxRate).stripTrailingZeros().scale()>4)) return R.error(400,"税率非法");
+        } catch(IllegalArgumentException invalid) { return R.error(400,invalid.getMessage()); }
 
         Integer operatorId = httpServletRequest != null ? (Integer) httpServletRequest.getAttribute(SysInterceptor.ATTR_ADMIN_ID) : null;
 
@@ -1790,5 +1905,204 @@ public class AdminOrderController {
         data.put("events", events);
 
         return R.ok("success").put("code", 200).put("data", data);
+    }
+
+    /**
+     * 查询堂食提前预定单列表与待接单数量（WI-147，需 order:view，严格按门店隔离）。
+     *
+     * @param status pending | accepted | all（默认 all）
+     * @param day    all | today | future（默认 all）
+     */
+    @GetMapping("/reservation/list")
+    public R reservationList(
+            @RequestParam(value = "status", required = false, defaultValue = "all") String status,
+            @RequestParam(value = "day", required = false, defaultValue = "all") String day) {
+        int targetShopId;
+        if (adminShopScopeGuard != null) {
+            int[] holder = new int[1];
+            R guardR = adminShopScopeGuard.resolveTargetShopId(null, holder);
+            if (guardR != null) {
+                return guardR;
+            }
+            targetShopId = holder[0];
+        } else {
+            Integer resolved = AdminShopRequest.getResolvedShopId(httpServletRequest);
+            if (resolved == null || resolved <= 0) {
+                return R.error(4001, "缺少门店上下文");
+            }
+            targetShopId = resolved;
+        }
+
+        List<Order> allPaidReservations = orderService.list(new QueryWrapper<Order>()
+                .eq("shop_id", targetShopId)
+                .eq("is_reservation", 1)
+                .eq("transac_status", "success")
+                .orderByAsc("reservation_time")
+                .orderByAsc("id"));
+        if (allPaidReservations == null) {
+            allPaidReservations = Collections.emptyList();
+        }
+
+        int pendingCount = 0;
+        int acceptedCount = 0;
+        for (Order o : allPaidReservations) {
+            if (isReservationAccepted(o)) {
+                acceptedCount++;
+            } else if (isReservationPending(o)) {
+                pendingCount++;
+            }
+        }
+
+        String normalizedStatus = status == null ? "all" : status.trim().toLowerCase(Locale.ROOT);
+        String normalizedDay = day == null ? "all" : day.trim().toLowerCase(Locale.ROOT);
+        java.time.LocalDate today = java.time.LocalDate.now();
+
+        List<Order> filtered = new ArrayList<>();
+        for (Order o : allPaidReservations) {
+            if ("pending".equals(normalizedStatus) && !isReservationPending(o)) {
+                continue;
+            }
+            if ("accepted".equals(normalizedStatus) && !isReservationAccepted(o)) {
+                continue;
+            }
+            if ("today".equals(normalizedDay) || "future".equals(normalizedDay)) {
+                if (o.getReservation_time() == null) {
+                    continue;
+                }
+                java.time.LocalDate resDate = o.getReservation_time().toInstant()
+                        .atZone(java.time.ZoneId.systemDefault()).toLocalDate();
+                if ("today".equals(normalizedDay) && !resDate.equals(today)) {
+                    continue;
+                }
+                if ("future".equals(normalizedDay) && !resDate.isAfter(today)) {
+                    continue;
+                }
+            }
+            List<OrderDetail> details = orderDetailService.list(
+                    new QueryWrapper<OrderDetail>().eq("mId", o.getId()));
+            o.setGoods_list(details != null ? details : Collections.emptyList());
+            filtered.add(o);
+        }
+
+        return R.ok()
+                .put("list", filtered)
+                .put("total", filtered.size())
+                .put("pendingCount", pendingCount)
+                .put("acceptedCount", acceptedCount);
+    }
+
+    /**
+     * 收银端手动接单堂食预定单（WI-147，需 order:operate，严格按门店隔离）：
+     * 校验已支付待接单预定单 -> 可选绑定桌号 -> 置为「已接单」并记录接单人/时间 -> 触发后厨出票与 KDS 推送。
+     */
+    @PostMapping("/reservation/accept")
+    @AuditLog(module = "order", action = "admin_order_reservation_accept", target = "#p0['orderId']")
+    public R acceptReservation(@RequestBody Map<String, Object> body) {
+        if (body == null) {
+            return R.error(400, "请求体不能为空");
+        }
+        int targetShopId;
+        if (adminShopScopeGuard != null) {
+            int[] holder = new int[1];
+            R guardR = adminShopScopeGuard.resolveTargetShopId(null, holder);
+            if (guardR != null) {
+                return guardR;
+            }
+            targetShopId = holder[0];
+        } else {
+            Integer resolved = AdminShopRequest.getResolvedShopId(httpServletRequest);
+            if (resolved == null || resolved <= 0) {
+                return R.error(4001, "缺少门店上下文");
+            }
+            targetShopId = resolved;
+        }
+
+        Integer orderId = asInteger(firstValue(body, "orderId", "id", "order_id"));
+        String orderNo = asText(firstValue(body, "orderNo", "order_no"));
+        if (orderId == null && !StringUtils.hasText(orderNo)) {
+            return R.error(400, "orderId 与 orderNo 至少传一项");
+        }
+        Order order = orderId != null
+                ? orderService.getById(orderId)
+                : orderService.getOne(new QueryWrapper<Order>().eq("order_no", orderNo).last("LIMIT 1"));
+        if (order == null) {
+            return R.error(404, "预定单不存在");
+        }
+        if (order.getShop_id() == null || order.getShop_id() != targetShopId) {
+            return R.error(403, "无权操作其他门店的预定单");
+        }
+        if (!order.isReservationOrder()) {
+            return R.error(400, "该订单不是堂食预定单");
+        }
+        if (!"success".equals(order.getTransac_status())) {
+            return R.error(409, "仅已支付成功的预定单允许到店接单");
+        }
+        if (!isReservationPending(order)) {
+            return R.error(409, "该预定单已接单或状态已变更");
+        }
+
+        String tableNumber = asText(firstValue(body, "tableNumber", "table_number"));
+        Date acceptedAt = new Date();
+        Integer acceptedBy = currentAdminId(httpServletRequest);
+        com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Order> acceptUpdate =
+                new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<Order>()
+                        .eq("id", order.getId())
+                        .eq("shop_id", targetShopId)
+                        .eq("is_reservation", 1)
+                        .eq("transac_status", "success")
+                        .and(w -> w.isNull("order_receiving")
+                                .or().eq("order_receiving", "")
+                                .or().eq("order_receiving", "待接单")
+                                .or().eq("order_receiving", "mis_order")
+                                .or().eq("order_receiving", "wait_order"))
+                        .set("order_receiving", "已接单")
+                        .set("reservation_accepted_at", acceptedAt)
+                        .set("reservation_accepted_by", acceptedBy);
+        if (StringUtils.hasText(tableNumber)) {
+            acceptUpdate.set("table_number", tableNumber.trim());
+        }
+        if (!orderService.update(null, acceptUpdate)) {
+            return R.error(409, "该预定单已被接单或状态已变更");
+        }
+        if (StringUtils.hasText(tableNumber)) {
+            order.setTable_number(tableNumber.trim());
+        }
+        order.setOrder_receiving("已接单");
+        order.setReservation_accepted_at(acceptedAt);
+        order.setReservation_accepted_by(acceptedBy);
+
+        if (orderController != null) {
+            try {
+                orderController.paymentDoAutoAcceptAndPrint(order);
+            } catch (Exception ex) {
+                log.warn("预定单手动接单打印异常: orderNo={}, err={}", order.getOrder_no(), ex.getMessage());
+            }
+        }
+        if (kdsOrderHook != null) {
+            try {
+                kdsOrderHook.afterOrderCommitted(order, null, KdsOrderHook.Trigger.MANUAL);
+            } catch (Exception ex) {
+                log.warn("预定单手动接单 KDS 推送异常: orderNo={}, err={}", order.getOrder_no(), ex.getMessage());
+            }
+        }
+
+        List<OrderDetail> details = orderDetailService.list(
+                new QueryWrapper<OrderDetail>().eq("mId", order.getId()));
+        order.setGoods_list(details != null ? details : Collections.emptyList());
+        return R.ok().put("order", order);
+    }
+
+    private static boolean isReservationPending(Order order) {
+        if (order == null) return false;
+        String status = order.getOrder_receiving();
+        return !StringUtils.hasText(status)
+                || "待接单".equals(status)
+                || "mis_order".equals(status);
+    }
+
+    private static boolean isReservationAccepted(Order order) {
+        if (order == null) return false;
+        String status = order.getOrder_receiving();
+        return "已接单".equals(status) || "rec_order".equals(status);
     }
 }

@@ -20,7 +20,7 @@ class ApiPermissionMappingAuthorityContractTest {
             "\\('\\*',\\s*'([^']+)',\\s*'([^']+)'\\)");
 
     @Test
-    void databaseAuthorityMigrationContainsEveryReviewedInventoryMappingExactly() throws Exception {
+    void historicalAuthoritySnapshotAndMcpForwardMigrationRemainCompatible() throws Exception {
         String sql = migration();
         Matcher matcher = SQL_MAPPING.matcher(sql);
         Map<String, String> migrationMappings = new LinkedHashMap<>();
@@ -28,8 +28,22 @@ class ApiPermissionMappingAuthorityContractTest {
             migrationMappings.put(matcher.group(1), matcher.group(2));
         }
 
-        assertEquals(ApiPermissionMapping.inventory(), migrationMappings,
-                "V041 database authority migration must exactly match the reviewed route inventory");
+        // Historical V041 is immutable, rather than rewritten to match a later application inventory.
+        byte[] bytes=sql.replace("\r\n","\n").getBytes(StandardCharsets.UTF_8);
+        StringBuilder digest=new StringBuilder();
+        for(byte b:java.security.MessageDigest.getInstance("SHA-256").digest(bytes)) digest.append(String.format("%02x",b&255));
+        assertEquals("937e3280d7062f07dc590e409bd3accc1b413927af18d60caa2935ec88439407",digest.toString());
+        assertFalse(migrationMappings.isEmpty());
+        String mcp = new String(Files.readAllBytes(Paths.get("src/main/resources/db/migration/V075__mcp_strategy_commands.sql")),StandardCharsets.UTF_8);
+        Map<String,String> additions=new LinkedHashMap<>();
+        additions.put("/admin/mcp/v1/tools","ai:ops:view"); additions.put("/admin/mcp/v1/config","ai:ops:view");
+        additions.put("/admin/mcp/v1/strategy","ai:ops:view"); additions.put("/admin/mcp/v1/strategy/preview","ai:strategy:manage");
+        additions.put("/admin/mcp/v1/tools/","ai:ops:view"); additions.put("/admin/mcp/v1/chat","ai:ops:view");
+        for(Map.Entry<String,String> entry:additions.entrySet()) {
+            assertTrue(mcp.contains("'"+entry.getKey()+"','"+entry.getValue()+"'"));
+            assertEquals(entry.getValue(),ApiPermissionMapping.inventory().get(entry.getKey()));
+        }
+        assertTrue(Files.exists(Paths.get("src/main/resources/db/migration/V074__member_merge_owner.sql")));
     }
 
     @Test

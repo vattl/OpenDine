@@ -1,6 +1,8 @@
 package com.lanf.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lanf.entity.SubscribeSceneTemplate;
 import com.lanf.entity.SubscribeSendLog;
 import com.lanf.entity.UserSubscribeQuota;
@@ -11,10 +13,13 @@ import com.lanf.service.IWechatSubscribeQuotaService;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 @Slf4j
 @Service
@@ -29,8 +34,16 @@ public class WechatSubscribeQuotaServiceImpl implements IWechatSubscribeQuotaSer
     @Autowired(required = false)
     private SubscribeSendLogMapper sendLogMapper;
 
+    private final ObjectMapper objectMapper = new ObjectMapper();
+    private static final Pattern PLACEHOLDER_PATTERN = Pattern.compile("\\{([a-zA-Z0-9_]+)\\}");
+
     @Override
     public Map<String, Object> getPromptDecision(String openid, String sceneCode) {
+        return getPromptDecision(openid, sceneCode, null);
+    }
+
+    @Override
+    public Map<String, Object> getPromptDecision(String openid, String sceneCode, String triggerPoint) {
         Map<String, Object> out = new LinkedHashMap<>();
         if (!StringUtils.hasText(openid)) {
             out.put("need_prompt", false);
@@ -41,9 +54,25 @@ public class WechatSubscribeQuotaServiceImpl implements IWechatSubscribeQuotaSer
 
         // 1. 获取目标场景列表（启用中）
         QueryWrapper<SubscribeSceneTemplate> qw = new QueryWrapper<SubscribeSceneTemplate>().eq("is_active", 1);
-        if (StringUtils.hasText(sceneCode)) {
-            qw.eq("scene_code", sceneCode.trim());
+        if (StringUtils.hasText(triggerPoint)) {
+            qw.eq("trigger_point", triggerPoint.trim());
         }
+
+        if (StringUtils.hasText(sceneCode)) {
+            String[] parts = sceneCode.split("[,;\\s]+");
+            List<String> codes = new ArrayList<>();
+            for (String part : parts) {
+                if (StringUtils.hasText(part)) {
+                    codes.add(part.trim());
+                }
+            }
+            if (codes.size() == 1) {
+                qw.eq("scene_code", codes.get(0));
+            } else if (codes.size() > 1) {
+                qw.in("scene_code", codes);
+            }
+        }
+        qw.orderByDesc("priority").orderByAsc("id");
         List<SubscribeSceneTemplate> scenes = sceneTemplateMapper != null ? sceneTemplateMapper.selectList(qw) : Collections.emptyList();
         if (scenes.isEmpty()) {
             out.put("need_prompt", false);
@@ -52,14 +81,20 @@ public class WechatSubscribeQuotaServiceImpl implements IWechatSubscribeQuotaSer
             return out;
         }
 
-        // 2. 查询用户各场景已有的配额记录
+        // 2. 查询用户各场景已有的配额记录（同时按 scene_code 与 (scene_code:template_id) 建立索引）
         List<UserSubscribeQuota> userQuotas = quotaMapper != null
                 ? quotaMapper.selectList(new QueryWrapper<UserSubscribeQuota>().eq("openid", openid.trim()))
                 : Collections.emptyList();
-        Map<String, UserSubscribeQuota> quotaMap = new HashMap<>();
+        Map<String, UserSubscribeQuota> quotaBySceneAndTmpl = new HashMap<>();
+        Map<String, UserSubscribeQuota> legacyQuotaByScene = new HashMap<>();
         for (UserSubscribeQuota q : userQuotas) {
             if (q != null && q.getScene_code() != null) {
-                quotaMap.put(q.getScene_code(), q);
+                String sc = q.getScene_code().trim();
+                if (StringUtils.hasText(q.getTemplate_id())) {
+                    quotaBySceneAndTmpl.put(sc + ":" + q.getTemplate_id().trim(), q);
+                } else {
+                    legacyQuotaByScene.put(sc, q);
+                }
             }
         }
 
@@ -68,9 +103,15 @@ public class WechatSubscribeQuotaServiceImpl implements IWechatSubscribeQuotaSer
         boolean anyNeedPrompt = false;
 
         for (SubscribeSceneTemplate st : scenes) {
-            String sc = st.getScene_code();
-            String tmplId = st.getTemplate_id();
-            UserSubscribeQuota uq = quotaMap.get(sc);
+            String sc = st.getScene_code() != null ? st.getScene_code().trim() : "";
+            String tmplId = st.getTemplate_id() != null ? st.getTemplate_id().trim() : "";
+            UserSubscribeQuota uq = null;
+            if (StringUtils.hasText(tmplId)) {
+                uq = quotaBySceneAndTmpl.get(sc + ":" + tmplId);
+            }
+            if (uq == null) {
+                uq = legacyQuotaByScene.get(sc);
+            }
 
             int quota = (uq != null && uq.getAvailable_quota() != null) ? uq.getAvailable_quota() : 0;
             int banStatus = (uq != null && uq.getBan_status() != null) ? uq.getBan_status() : 0;
@@ -79,6 +120,7 @@ public class WechatSubscribeQuotaServiceImpl implements IWechatSubscribeQuotaSer
             item.put("scene_code", sc);
             item.put("template_id", tmplId);
             item.put("title", st.getTitle());
+            item.put("priority", st.getPriority() != null ? st.getPriority() : 0);
             item.put("available_quota", quota);
 
             if (quota > 0) {
@@ -94,8 +136,8 @@ public class WechatSubscribeQuotaServiceImpl implements IWechatSubscribeQuotaSer
                 item.put("need_prompt", true);
                 item.put("reason", "QUOTA_EXHAUSTED");
                 anyNeedPrompt = true;
-                if (StringUtils.hasText(tmplId) && !promptTmplIds.contains(tmplId.trim())) {
-                    promptTmplIds.add(tmplId.trim());
+                if (StringUtils.hasText(tmplId) && !promptTmplIds.contains(tmplId)) {
+                    promptTmplIds.add(tmplId);
                 }
             }
             sceneDecisions.add(item);
@@ -142,9 +184,14 @@ public class WechatSubscribeQuotaServiceImpl implements IWechatSubscribeQuotaSer
 
             if (!StringUtils.hasText(tmplId)) continue;
 
-            String resolvedScene = StringUtils.hasText(sceneCode) ? sceneCode.trim() : tmplToScene.get(tmplId);
+            // 优先从已激活场景模板映射中提取真实业务场景；若未命中且上报附带了单场景编码，则兜底继承；多场景组合或无场景时兜底 COMMON
+            String resolvedScene = tmplToScene.get(tmplId);
             if (!StringUtils.hasText(resolvedScene)) {
-                resolvedScene = "COMMON";
+                if (StringUtils.hasText(sceneCode) && !sceneCode.contains(",") && !sceneCode.contains(";")) {
+                    resolvedScene = sceneCode.trim();
+                } else {
+                    resolvedScene = "COMMON";
+                }
             }
 
             if ("accept".equals(result)) {
@@ -180,72 +227,116 @@ public class WechatSubscribeQuotaServiceImpl implements IWechatSubscribeQuotaSer
         if (!StringUtils.hasText(openid) || !StringUtils.hasText(sceneCode) || quotaMapper == null) {
             return false;
         }
-        UserSubscribeQuota q = quotaMapper.selectOne(new QueryWrapper<UserSubscribeQuota>()
+        List<UserSubscribeQuota> list = quotaMapper.selectList(new QueryWrapper<UserSubscribeQuota>()
                 .eq("openid", openid.trim())
-                .eq("scene_code", sceneCode.trim()));
-        return q != null && q.getAvailable_quota() != null && q.getAvailable_quota() > 0;
+                .eq("scene_code", sceneCode.trim())
+                .gt("available_quota", 0));
+        return list != null && !list.isEmpty();
     }
 
     @Override
     public SubscribeSceneTemplate getActiveTemplateByScene(String sceneCode) {
-        if (!StringUtils.hasText(sceneCode) || sceneTemplateMapper == null) {
-            return null;
-        }
-        return sceneTemplateMapper.selectOne(new QueryWrapper<SubscribeSceneTemplate>()
-                .eq("scene_code", sceneCode.trim())
-                .eq("is_active", 1));
+        List<SubscribeSceneTemplate> list = listActiveTemplatesByScene(sceneCode);
+        return (list != null && !list.isEmpty()) ? list.get(0) : null;
     }
 
     @Override
-    @Transactional(rollbackFor = Exception.class)
+    public List<SubscribeSceneTemplate> listActiveTemplatesByScene(String sceneCode) {
+        if (!StringUtils.hasText(sceneCode) || sceneTemplateMapper == null) {
+            return Collections.emptyList();
+        }
+        List<SubscribeSceneTemplate> list = sceneTemplateMapper.selectList(new QueryWrapper<SubscribeSceneTemplate>()
+                .eq("scene_code", sceneCode.trim())
+                .eq("is_active", 1)
+                .orderByDesc("priority")
+                .orderByAsc("id"));
+        return list != null ? list : Collections.emptyList();
+    }
+
+    @Override
+    public SubscribeSceneTemplate getAvailableTemplateForUser(String openid, String sceneCode) {
+        if (!StringUtils.hasText(sceneCode)) {
+            return null;
+        }
+        List<SubscribeSceneTemplate> templates = listActiveTemplatesByScene(sceneCode);
+        if (templates.isEmpty()) {
+            return null;
+        }
+        if (!StringUtils.hasText(openid) || quotaMapper == null) {
+            return templates.get(0);
+        }
+
+        List<UserSubscribeQuota> quotas = quotaMapper.selectList(new QueryWrapper<UserSubscribeQuota>()
+                .eq("openid", openid.trim())
+                .eq("scene_code", sceneCode.trim())
+                .gt("available_quota", 0));
+        if (quotas != null && !quotas.isEmpty()) {
+            Set<String> quotaTmplIds = new HashSet<>();
+            for (UserSubscribeQuota q : quotas) {
+                if (q.getTemplate_id() != null) {
+                    quotaTmplIds.add(q.getTemplate_id().trim());
+                }
+            }
+            for (SubscribeSceneTemplate t : templates) {
+                if (t != null && t.getTemplate_id() != null && quotaTmplIds.contains(t.getTemplate_id().trim())) {
+                    return t;
+                }
+            }
+        }
+        return templates.get(0);
+    }
+
+    @Override
+    @Transactional(propagation = Propagation.REQUIRES_NEW, rollbackFor = Exception.class)
     public void handleSendResult(String openid, String sceneCode, String templateId,
                                   int errcode, String errmsg, String bizNo,
                                   long durationMs, String payloadSummary) {
-        int quotaBefore = 0;
-        int quotaAfter = 0;
-
-        if (quotaMapper != null && StringUtils.hasText(openid) && StringUtils.hasText(sceneCode)) {
-            UserSubscribeQuota cur = quotaMapper.selectOne(new QueryWrapper<UserSubscribeQuota>()
-                    .eq("openid", openid.trim())
-                    .eq("scene_code", sceneCode.trim()));
-            if (cur != null && cur.getAvailable_quota() != null) {
-                quotaBefore = cur.getAvailable_quota();
-            }
-
+        if (quotaMapper == null || sendLogMapper == null) {
+            throw new IllegalStateException("订阅配额或发送日志存储未配置");
+        }
+        if (!StringUtils.hasText(openid) || !StringUtils.hasText(sceneCode)) {
+            throw new IllegalArgumentException("openid和sceneCode不能为空");
+        }
+        String user = openid.trim();
+        String scene = sceneCode.trim();
+        String template = StringUtils.hasText(templateId) ? templateId.trim() : "";
+        // 同一事务锁住精确记录；无模板只认legacy空记录，未知模板不回退其他额度。
+        UserSubscribeQuota current = quotaMapper.selectForSendResult(user, scene, template);
+        int quotaBefore = current != null ? current.getAvailable_quota() : 0;
+        if (current != null) {
             if (errcode == 0) {
-                // 发送成功，配额递减
-                quotaMapper.decrementQuota(openid.trim(), sceneCode.trim());
-                quotaAfter = Math.max(0, quotaBefore - 1);
+                if (StringUtils.hasText(template)) {
+                    quotaMapper.decrementQuotaByTemplate(user, scene, template);
+                } else {
+                    quotaMapper.decrementQuota(user, scene);
+                }
             } else if (errcode == 43101) {
-                // 43101: 用户拒绝或额度耗尽，自动自愈校准配额归零
-                quotaMapper.resetQuotaToZero(openid.trim(), sceneCode.trim());
-                quotaAfter = 0;
-                log.warn("[subscribe-quota] Errcode 43101 received for openid={}, reset quota to 0", openid);
-            } else {
-                quotaAfter = quotaBefore;
+                if (StringUtils.hasText(template)) {
+                    quotaMapper.resetQuotaToZeroByTemplate(user, scene, template);
+                } else {
+                    quotaMapper.resetQuotaToZero(user, scene);
+                }
             }
         }
+        UserSubscribeQuota stored = quotaMapper.selectForSendResult(user, scene, template);
+        int quotaAfter = stored != null ? stored.getAvailable_quota() : 0;
 
-        // 落盘审计日志
-        if (sendLogMapper != null) {
-            try {
-                SubscribeSendLog sendLog = new SubscribeSendLog();
-                sendLog.setBiz_no(bizNo);
-                sendLog.setOpenid(openid);
-                sendLog.setScene_code(sceneCode);
-                sendLog.setTemplate_id(templateId);
-                sendLog.setSend_status(errcode == 0 ? "SUCCESS" : "FAILED");
-                sendLog.setErrcode(errcode);
-                sendLog.setErrmsg(errmsg != null && errmsg.length() > 250 ? errmsg.substring(0, 250) : errmsg);
-                sendLog.setQuota_before(quotaBefore);
-                sendLog.setQuota_after(quotaAfter);
-                sendLog.setDuration_ms(durationMs);
-                sendLog.setPayload_summary(payloadSummary != null && payloadSummary.length() > 500 ? payloadSummary.substring(0, 500) : payloadSummary);
-                sendLog.setCreated_at(new Date());
-                sendLogMapper.insert(sendLog);
-            } catch (Exception e) {
-                log.error("[subscribe-quota] Record send log failed: {}", e.getMessage());
-            }
+        // 日志记录真实存储值；持久化失败必须传播，由事务回滚，不能伪装成功。
+        SubscribeSendLog sendLog = new SubscribeSendLog();
+        sendLog.setBiz_no(bizNo);
+        sendLog.setOpenid(user);
+        sendLog.setScene_code(scene);
+        sendLog.setTemplate_id(template);
+        sendLog.setSend_status(errcode == 0 ? "SUCCESS" : "FAILED");
+        sendLog.setErrcode(errcode);
+        sendLog.setErrmsg(errmsg != null && errmsg.length() > 250 ? errmsg.substring(0, 250) : errmsg);
+        sendLog.setQuota_before(quotaBefore);
+        sendLog.setQuota_after(quotaAfter);
+        sendLog.setDuration_ms(durationMs);
+        sendLog.setPayload_summary(payloadSummary != null && payloadSummary.length() > 500 ? payloadSummary.substring(0, 500) : payloadSummary);
+        sendLog.setCreated_at(new Date());
+        if (sendLogMapper.insert(sendLog) != 1) {
+            throw new IllegalStateException("订阅发送日志未实际写入");
         }
     }
 
@@ -285,8 +376,20 @@ public class WechatSubscribeQuotaServiceImpl implements IWechatSubscribeQuotaSer
         if (template == null || !StringUtils.hasText(template.getScene_code()) || sceneTemplateMapper == null) {
             return false;
         }
-        SubscribeSceneTemplate exist = sceneTemplateMapper.selectOne(new QueryWrapper<SubscribeSceneTemplate>()
-                .eq("scene_code", template.getScene_code().trim()));
+        if (template.getPriority() == null) {
+            template.setPriority(0);
+        }
+        SubscribeSceneTemplate exist = null;
+        if (template.getId() != null) {
+            exist = sceneTemplateMapper.selectById(template.getId());
+        } else if (StringUtils.hasText(template.getTemplate_id())) {
+            List<SubscribeSceneTemplate> list = sceneTemplateMapper.selectList(new QueryWrapper<SubscribeSceneTemplate>()
+                    .eq("scene_code", template.getScene_code().trim())
+                    .eq("template_id", template.getTemplate_id().trim()));
+            if (list != null && !list.isEmpty()) {
+                exist = list.get(0);
+            }
+        }
         if (exist != null) {
             template.setId(exist.getId());
             template.setUpdated_at(new Date());
@@ -327,5 +430,74 @@ public class WechatSubscribeQuotaServiceImpl implements IWechatSubscribeQuotaSer
         int l = limit > 0 && limit <= 200 ? limit : 50;
         qw.last("LIMIT " + l);
         return sendLogMapper.selectList(qw);
+    }
+
+    @Override
+    public Map<String, Object> renderTemplateData(String sceneCode, Map<String, Object> variables) {
+        if (!StringUtils.hasText(sceneCode)) {
+            return Collections.emptyMap();
+        }
+        SubscribeSceneTemplate active = getActiveTemplateByScene(sceneCode.trim());
+        if (active == null || !StringUtils.hasText(active.getParam_mapping_json())) {
+            return Collections.emptyMap();
+        }
+        return renderTemplateDataByMapping(active.getParam_mapping_json(), variables);
+    }
+
+    @Override
+    public Map<String, Object> renderTemplateDataByMapping(String paramMappingJson, Map<String, Object> variables) {
+        if (!StringUtils.hasText(paramMappingJson)) {
+            return Collections.emptyMap();
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        try {
+            Map<String, Object> mapping = objectMapper.readValue(paramMappingJson.trim(), new TypeReference<Map<String, Object>>() {});
+            Map<String, Object> varContext = variables != null ? variables : Collections.emptyMap();
+            for (Map.Entry<String, Object> entry : mapping.entrySet()) {
+                String wechatKey = entry.getKey();
+                if (wechatKey == null || wechatKey.trim().isEmpty()) continue;
+                wechatKey = wechatKey.trim();
+
+                Object valObj = entry.getValue();
+                String rawVal = valObj != null ? String.valueOf(valObj) : "";
+                Matcher matcher = PLACEHOLDER_PATTERN.matcher(rawVal);
+                StringBuffer sb = new StringBuffer();
+                while (matcher.find()) {
+                    String placeholder = matcher.group(1);
+                    Object resolved = varContext.get(placeholder);
+                    String repl = resolved != null ? String.valueOf(resolved) : "";
+                    matcher.appendReplacement(sb, Matcher.quoteReplacement(repl));
+                }
+                matcher.appendTail(sb);
+                String rendered = sb.toString();
+
+                String sanitized = sanitizeWechatValue(wechatKey, rendered);
+                result.put(wechatKey, Collections.singletonMap("value", sanitized));
+            }
+        } catch (Exception e) {
+            log.warn("[subscribe-quota] renderTemplateDataByMapping failed: {}", e.getMessage());
+        }
+        return result;
+    }
+
+    private String sanitizeWechatValue(String key, String value) {
+        if (value == null) return "";
+        String v = value.trim();
+        String lowerKey = key.toLowerCase(Locale.ROOT);
+        if (lowerKey.startsWith("short_thing")) {
+            return v.length() > 5 ? v.substring(0, 5) : v;
+        } else if (lowerKey.startsWith("thing")) {
+            return v.length() > 20 ? v.substring(0, 20) : v;
+        } else if (lowerKey.startsWith("phrase")) {
+            String noPunct = v.replaceAll("[\\p{P}\\p{S}]", "");
+            return noPunct.length() > 5 ? noPunct.substring(0, 5) : noPunct;
+        } else if (lowerKey.startsWith("character_string")) {
+            return v.length() > 32 ? v.substring(0, 32) : v;
+        } else if (lowerKey.startsWith("phone_number")) {
+            return v.length() > 17 ? v.substring(0, 17) : v;
+        } else if (lowerKey.startsWith("number")) {
+            return v.replaceAll("[^0-9]", "");
+        }
+        return v;
     }
 }

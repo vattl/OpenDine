@@ -11,6 +11,7 @@ import org.springframework.test.util.ReflectionTestUtils;
 
 import javax.servlet.http.HttpServletRequest;
 import java.util.HashMap;
+import java.util.Arrays;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -56,14 +57,54 @@ class AdminCategoryControllerSortTest {
         assertEquals(4001, result.get("code"));
     }
 
+    @Test
+    void delegatesBatchSortToCurrentShop() {
+        when(request.getAttribute(SysInterceptor.ATTR_RESOLVED_SHOP_ID)).thenReturn(5);
+
+        Map<String, Object> body = new HashMap<>();
+        body.put("categoryIds", Arrays.asList(3, 1, 2));
+
+        R result = controller.sort(body);
+
+        assertEquals(0, result.get("code"));
+        verify(sortService).sortCategoriesBatch(5, Arrays.asList(3, 1, 2));
+    }
+
+    @Test
+    void delegatesBatchSortWithDirectList() {
+        when(request.getAttribute(SysInterceptor.ATTR_RESOLVED_SHOP_ID)).thenReturn(5);
+
+        R result = controller.sort(Arrays.asList(3, 1, 2));
+
+        assertEquals(0, result.get("code"));
+        verify(sortService).sortCategoriesBatch(5, Arrays.asList(3, 1, 2));
+    }
+
+    @Test
+    void delegatesBatchSortWithObjectList() {
+        when(request.getAttribute(SysInterceptor.ATTR_RESOLVED_SHOP_ID)).thenReturn(5);
+
+        Map<String, Object> c1 = new HashMap<>();
+        c1.put("id", 3);
+        Map<String, Object> c2 = new HashMap<>();
+        c2.put("id", 1);
+        Map<String, Object> body = new HashMap<>();
+        body.put("categoryList", Arrays.asList(c1, c2));
+
+        R result = controller.sort(body);
+
+        assertEquals(0, result.get("code"));
+        verify(sortService).sortCategoriesBatch(5, Arrays.asList(3, 1));
+    }
+
     private static Category category(int id) {
         Category category = new Category();
         category.setId(id);
         return category;
     }
 
-    private static Map<String, Integer> sortBody(int id, int targetIndex) {
-        Map<String, Integer> body = new HashMap<>();
+    private static Map<String, Object> sortBody(int id, int targetIndex) {
+        Map<String, Object> body = new HashMap<>();
         body.put("id", id);
         body.put("targetIndex", targetIndex);
         return body;

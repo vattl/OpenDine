@@ -1,17 +1,18 @@
+import 'package:pos_app/src/features/cashier_bills/domain/bill_void_models.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/features/auth/data/access_approval_repository.dart';
-import 'package:admin_panel_flutter/src/features/auth/domain/access_approval_models.dart';
-import 'package:admin_panel_flutter/src/features/cashier_bills/data/cashier_bill_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_bills/domain/cashier_bill.dart';
-import 'package:admin_panel_flutter/src/features/cashier_bills/presentation/cashier_bill_page.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/domain/cashier_settings.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/domain/receipt_preview_models.dart';
-import 'package:admin_panel_flutter/src/features/pos/domain/pos_models.dart';
-import 'package:admin_panel_flutter/src/features/pos/presentation/occupied_table_view.dart';
-import 'package:admin_panel_flutter/src/features/pos/presentation/pos_notice_dialog.dart';
-import 'package:admin_panel_flutter/src/features/tables/domain/dining_table.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/features/auth/data/access_approval_repository.dart';
+import 'package:pos_app/src/features/auth/domain/access_approval_models.dart';
+import 'package:pos_app/src/features/cashier_bills/data/cashier_bill_repository.dart';
+import 'package:pos_app/src/features/cashier_bills/domain/cashier_bill.dart';
+import 'package:pos_app/src/features/cashier_bills/presentation/cashier_bill_page.dart';
+import 'package:pos_app/src/features/cashier_settings/domain/cashier_settings.dart';
+import 'package:pos_app/src/features/cashier_settings/domain/receipt_preview_models.dart';
+import 'package:pos_app/src/features/pos/domain/pos_models.dart';
+import 'package:pos_app/src/features/pos/presentation/occupied_table_view.dart';
+import 'package:pos_app/src/features/pos/presentation/pos_notice_dialog.dart';
+import 'package:pos_app/src/features/tables/domain/dining_table.dart';
 import 'fake_http_transport.dart';
 
 class _FakeAccessApprovalRepository implements AccessApprovalRepository {
@@ -121,10 +122,19 @@ class _FakeBillRepo implements CashierBillRepository {
   Future<void> unCheckout({
     required String orderNo,
     required String reason,
+    bool offlineRefundConfirmed = false,
     String? approvalToken,
   }) async {
     unCheckedOrders.add(orderNo);
   }
+
+  @override
+  Future<void> toggleTestMark({
+    required int orderId,
+    required bool targetIsTest,
+    bool rollbackMemberAssets = true,
+    String? remark,
+  }) async {}
 
   @override
   Future<void> deleteBill(
@@ -210,7 +220,30 @@ class _FakeBillRepo implements CashierBillRepository {
   @override
   Future<CashierAuditTimeline> loadAuditTimeline(String orderNo) async =>
       CashierAuditTimeline(orderNo: orderNo, events: const []);
+
+  @override
+  Future<Map<String, dynamic>> syncWechatPayment(String orderNo) async =>
+      const {'code': 0, 'msg': '微信对账成功'};
+
+  @override
+  Future<BillVoidPreviewResult> previewVoidOrder({required String orderNo}) async =>
+      BillVoidPreviewResult(orderNo: orderNo);
+
+  @override
+  Future<BillVoidSubmitResult> submitVoidOrder({
+    required String orderNo,
+    required String reason,
+    String? stockAction,
+    bool offlineRefundConfirmed = false,
+    String? approvalToken,
+  }) async =>
+      BillVoidSubmitResult(voidNo: 'VOID-TEST', orderNo: orderNo, status: 'COMPLETED', message: '作废成功');
+
+  @override
+  Future<BillVoidDetailResult> getVoidDetail({required String voidNo}) async =>
+      BillVoidDetailResult(voidNo: voidNo, orderNo: '', status: 'COMPLETED');
 }
+
 
 void main() {
   group('Cashier Lifecycle Safeguards Tests', () {

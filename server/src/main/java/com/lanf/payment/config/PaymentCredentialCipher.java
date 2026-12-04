@@ -34,9 +34,16 @@ public class PaymentCredentialCipher {
     @org.springframework.beans.factory.annotation.Autowired
     public PaymentCredentialCipher(@Value("${payment.config-master-key:}") String masterKeyProp,
                                    @Value("${payment.allow-plaintext-credentials:false}") boolean allowPlaintext) {
+        this(masterKeyProp, allowPlaintext, true);
+    }
+
+    PaymentCredentialCipher(String masterKeyProp, boolean allowPlaintext, boolean allowEnvFallback) {
         this.allowPlaintext = allowPlaintext;
         String mk = masterKeyProp;
-        if (!StringUtils.hasText(mk)) {
+        if (allowEnvFallback && !StringUtils.hasText(mk)) {
+            mk = com.lanf.config.EnvFileLoader.get("PAYMENT_CONFIG_MASTER_KEY");
+        }
+        if (allowEnvFallback && !StringUtils.hasText(mk)) {
             mk = System.getenv("PAYMENT_CONFIG_MASTER_KEY");
         }
         if (StringUtils.hasText(mk)) {
@@ -55,6 +62,10 @@ public class PaymentCredentialCipher {
     /** 测试及旧调用兼容；不允许明文写入。 */
     public PaymentCredentialCipher(String masterKeyProp) {
         this(masterKeyProp, false);
+    }
+
+    public boolean hasMasterKey() {
+        return aesKey != null;
     }
 
     public String encrypt(String plain) {

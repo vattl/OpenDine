@@ -1,0 +1,43 @@
+{
+  "actionId": "map.poi.search",
+  "version": 1,
+  "description": "通过高德地图搜索指定城市或当前门店周边的商圈、写字楼、小区、地铁站、同行竞品或任意地点 POI",
+  "risk": "READ",
+  "permission": "shop:manage",
+  "entitlement": "ai.chat.use",
+  "roles": [
+    "OWNER",
+    "MANAGER",
+    "STAFF"
+  ],
+  "preconditions": [
+    "ACTIVE_STORE"
+  ],
+  "executorKey": "merchantReadQueryService",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "keywords": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      },
+      "city": {
+        "type": "string",
+        "maxLength": 64
+      },
+      "aroundShop": {
+        "type": "boolean"
+      },
+      "radiusMeters": {
+        "type": "integer",
+        "minimum": 200,
+        "maximum": 50000
+      }
+    },
+    "required": [
+      "keywords"
+    ]
+  }
+}

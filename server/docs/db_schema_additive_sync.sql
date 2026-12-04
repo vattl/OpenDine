@@ -1729,6 +1729,7 @@ CALL `p_add_col_if_missing`('t_category','cid','`cid` varchar(30) NULL DEFAULT N
 CALL `p_add_col_if_missing`('t_category','sorting','`sorting` int NULL DEFAULT NULL COMMENT \'排序\' AFTER `cid`');
 CALL `p_add_col_if_missing`('t_combo','id','`id` bigint NOT NULL AUTO_INCREMENT FIRST');
 CALL `p_add_col_if_missing`('t_combo','dish_id','`dish_id` int NOT NULL COMMENT \'套餐头菜品 t_dish.id，唯一\' AFTER `id`');
+CALL `p_add_col_if_missing`('t_combo','shop_id','`shop_id` int NOT NULL DEFAULT 0 COMMENT \'门店ID，0表示总部默认模板\' AFTER `dish_id`');
 CALL `p_add_col_if_missing`('t_combo','combo_type','`combo_type` varchar(16) NOT NULL DEFAULT \'groups\' COMMENT \'fixed=仅固定子项; groups=含可选组\' AFTER `dish_id`');
 CALL `p_add_col_if_missing`('t_combo','status','`status` tinyint NOT NULL DEFAULT 1 COMMENT \'1启用 0停用\' AFTER `combo_type`');
 CALL `p_add_col_if_missing`('t_combo','limit_per_order','`limit_per_order` int NULL DEFAULT NULL COMMENT \'单笔订单限购份数，NULL或<=0表示不限\' AFTER `status`');

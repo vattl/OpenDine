@@ -1,7 +1,7 @@
 import 'dart:io';
 
-import 'package:admin_panel_flutter/src/features/kds_local/runtime/cashier_kds_cert_generator.dart';
-import 'package:admin_panel_flutter/src/features/kds_local/runtime/cashier_kds_tls.dart';
+import 'package:pos_app/src/features/kds_local/runtime/cashier_kds_cert_generator.dart';
+import 'package:pos_app/src/features/kds_local/runtime/cashier_kds_tls.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;

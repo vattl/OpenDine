@@ -42,4 +42,27 @@ class PaymentMerchantReadinessTest {
 
         assertTrue(PaymentMerchantReadiness.missingFields(row).isEmpty());
     }
+
+    @Test
+    void missingFields_shouldCheckAlipayChannelWhenSpecified() {
+        List<String> missing = PaymentMerchantReadiness.missingFields(null, "alipay");
+        assertEquals(Arrays.asList(
+                "enabled",
+                "appId",
+                "privateKeyRef",
+                "alipayAppCertRef",
+                "alipayPublicCertRef",
+                "alipayRootCertRef"), missing);
+
+        PaymentMerchantConfigEntity row = new PaymentMerchantConfigEntity();
+        row.setEnabled(1);
+        row.setChannel("alipay");
+        row.setApp_id("20210001");
+        row.setPrivate_key_ref("classpath:alipay_app_key.pem");
+        row.setAlipay_app_cert_ref("classpath:appCertPublicKey.crt");
+        row.setAlipay_public_cert_ref("classpath:alipayCertPublicKey_RSA2.crt");
+        row.setAlipay_root_cert_ref("classpath:alipayRootCert.crt");
+
+        assertTrue(PaymentMerchantReadiness.missingFields(row).isEmpty());
+    }
 }

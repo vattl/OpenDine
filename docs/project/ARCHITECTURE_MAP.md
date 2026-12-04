@@ -82,3 +82,10 @@ Controllers should not own credential loading or payment signing. Clients must n
 - Timeouts are unknown outcomes until authoritative query resolves them.
 - Cross-layer API changes require either same-Work-Item consumer changes or an explicit handoff.
 - Every backend instance must share the same independent `APPROVAL_TOKEN_ENVELOPE_KEY`; approval tokens must never be persisted as directly usable plaintext.
+
+
+## WI-099 MCP boundary (local verified, not released)
+
+Public MCP customer catalog/dispatch remains under `/mcp/v1`; five merchant tools, merchant chat and masked configuration require `/admin/mcp/v1` and the existing SysInterceptor lifecycle. McpMerchantGuard independently requires trusted admin/shop context, exact shop selectors and ai:ops:view, adding ai:strategy:manage for strategy changes. Permission grants are explicit, not automatic.
+
+McpStrategyCommandService owns strategy mutation. A MySQL/InnoDB row initialization/upsert and FOR UPDATE serialize the strategy row, immutable shop/key command receipts precede version checks for retries, and strict-v2 ApprovalService CAS shares the strategy/receipt transaction. New V074 adds strategy version and durable command history; no in-memory persistence fallback remains. Preview exposes the server fingerprint and exact approval context; existing cashier authorization requires cashier:operate plus exact authorizer approval permission. F15 synthetic business diagnostics and solver consumer integration remain unresolved and are not certified by this work.

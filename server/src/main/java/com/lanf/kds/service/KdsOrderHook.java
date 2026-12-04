@@ -1,10 +1,17 @@
 package com.lanf.kds.service;
 
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.lanf.entity.Order;
 import com.lanf.entity.OrderDetail;
+import com.lanf.kds.KdsFlowBatchStatus;
 import com.lanf.kds.KdsItemStatus;
+import com.lanf.kds.KdsOrderStatus;
+import com.lanf.kds.entity.KdsFlowBatch;
+import com.lanf.kds.entity.KdsOrder;
 import com.lanf.kds.entity.KdsTicket;
+import com.lanf.kds.mapper.KdsFlowBatchMapper;
+import com.lanf.kds.mapper.KdsOrderMapper;
 import com.lanf.kds.mapper.KdsTicketMapper;
 import com.lanf.kds.support.KdsOrderAcceptance;
 import com.lanf.kds.support.KdsPushPayloadBuilder;
@@ -22,6 +29,7 @@ import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 订单事件 → 持久化投影意图及可选 KDS 工单。意图失败必须回滚，可选工单失败单独记录。
@@ -45,6 +53,10 @@ public class KdsOrderHook {
     private KdsPushService pushService;
     @Autowired
     private KdsTicketMapper ticketMapper;
+    @Autowired
+    private KdsFlowBatchMapper flowBatchMapper;
+    @Autowired
+    private KdsOrderMapper kdsOrderMapper;
     @Autowired
     private IOrderDetailService orderDetailService;
     @Autowired
@@ -161,6 +173,72 @@ public class KdsOrderHook {
             ticketService.voidByDetailIds(shopId, detailIds, "refund");
         } catch (Exception e) {
             log.warn("[kds] void failed shopId={}: {}", shopId, e.getMessage());
+        }
+    }
+
+    /** Bill-void terminal state depends on persisted cloud cancellation, including prior disabled-store artifacts. */
+    @Transactional(rollbackFor = Exception.class)
+    public void cancelForBillVoid(Order order) {
+        requireCloudOrderIdentity(order);
+        int shopId = order.getShop_id();
+        boolean enabled = configService.isKdsEnabled(shopId);
+        if (hasCloudArtifacts(order)) {
+            // Flow rollups can recompute ticket status. Finalize tickets after the flow is closed.
+            flowBatchService.voidByOrderId(shopId, order.getId(), "order_cancelled");
+            ticketMapper.update(null, new UpdateWrapper<KdsTicket>()
+                    .eq("shop_id", shopId).eq("order_id", order.getId())
+                    .and(q -> q.ne("item_status", KdsItemStatus.VOID).or().isNull("item_status"))
+                    .set("item_status", KdsItemStatus.VOID)
+                    .set("void_reason", "order_cancelled")
+                    .set("updated_at", new Date()));
+            orderStatusAggregator.aggregateAndSave(order.getId(), shopId, order.getOrder_no(), true);
+            verifyCloudCancellation(order);
+            if (enabled) {
+                Map<String, Object> payload = new LinkedHashMap<>();
+                payload.put("order_id", order.getId());
+                payload.put("order_no", order.getOrder_no());
+                KdsPushPayloadBuilder.enrichOrder(payload, order);
+                pushService.cancelOrder(shopId, payload);
+                if (kdsWorkflowV2Service != null) kdsWorkflowV2Service.broadcastOrderCancelled(shopId, order);
+            }
+        }
+        cashierKdsProjectionService.publishAfterCommit(order.getId(), "ORDER_CANCELLED", null, null, null);
+    }
+
+    /** Read-only cloud proof for historical completed bill voids. */
+    public void verifyCloudCancellation(Order order) {
+        requireCloudOrderIdentity(order);
+        if (!hasCloudArtifacts(order)) return;
+        KdsOrder closed = kdsOrderMapper.selectById(order.getId());
+        if (closed == null || !Objects.equals(closed.getKds_order_status(), KdsOrderStatus.CLOSED)
+                || ticketMapper.selectCount(new QueryWrapper<KdsTicket>()
+                        .eq("order_id", order.getId()).eq("shop_id", order.getShop_id())
+                        .and(q -> q.ne("item_status", KdsItemStatus.VOID).or().isNull("item_status"))) != 0
+                || flowBatchMapper.selectCount(new QueryWrapper<KdsFlowBatch>()
+                        .eq("order_id", order.getId()).eq("shop_id", order.getShop_id())
+                        .and(q -> q.ne("queue_status", KdsFlowBatchStatus.VOID).or().isNull("queue_status"))) != 0) {
+            throw new IllegalStateException("云端厨显作废状态未闭合");
+        }
+    }
+
+    private boolean hasCloudArtifacts(Order order) {
+        int orderId = order.getId();
+        KdsOrder projection = kdsOrderMapper.selectById(orderId);
+        if ((projection != null && (!Objects.equals(projection.getShop_id(), order.getShop_id())
+                        || !Objects.equals(projection.getOrder_no(), order.getOrder_no())))
+                || ticketMapper.selectCount(new QueryWrapper<KdsTicket>().eq("order_id", orderId)
+                        .and(q -> q.ne("shop_id", order.getShop_id()).or().isNull("shop_id"))) != 0
+                || flowBatchMapper.selectCount(new QueryWrapper<KdsFlowBatch>().eq("order_id", orderId)
+                        .and(q -> q.ne("shop_id", order.getShop_id()).or().isNull("shop_id"))) != 0) {
+            throw new IllegalStateException("云端厨显工单归属不一致");
+        }
+        return projection != null || ticketMapper.selectCount(new QueryWrapper<KdsTicket>().eq("order_id", orderId)) != 0
+                || flowBatchMapper.selectCount(new QueryWrapper<KdsFlowBatch>().eq("order_id", orderId)) != 0;
+    }
+
+    private static void requireCloudOrderIdentity(Order order) {
+        if (order == null || order.getId() == null || order.getShop_id() == null || order.getShop_id() <= 0) {
+            throw new IllegalArgumentException("云端厨显作废缺少订单归属");
         }
     }
 

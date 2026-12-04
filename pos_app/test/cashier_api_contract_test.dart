@@ -1,4 +1,4 @@
-import 'package:admin_panel_flutter/src/core/api_contract.dart';
+import 'package:pos_app/src/core/api_contract.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -13,6 +13,13 @@ void main() {
             bool attachShopHeader,
           })
         >[
+          (
+            endpoint: cashierDiningInvitationEndpoint,
+            method: 'POST',
+            path: '/cashier/order/dining/invitations',
+            permissionCode: 'cashier:operate',
+            attachShopHeader: true,
+          ),
           (
             endpoint: cashierOrderTodayEndpoint,
             method: 'GET',

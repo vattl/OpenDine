@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 class _FakeDailyCloseRepo implements CashierShiftRepository {
   DailyPrecheckResult result;
   String? lastLoadedStatDate;
+  String? lastLoadedMerchantKey;
 
   _FakeDailyCloseRepo(this.result);
 
@@ -15,8 +16,10 @@ class _FakeDailyCloseRepo implements CashierShiftRepository {
     String? statDate,
     int? shopId,
     int? minutes,
+    String? merchantKey,
   }) async {
     lastLoadedStatDate = statDate;
+    lastLoadedMerchantKey = merchantKey;
     return result;
   }
 
@@ -172,5 +175,95 @@ void main() {
     expect(find.text('¥ 3100.00'), findsNWidgets(2));
     expect(find.text('80 笔'), findsOneWidget);
     expect(find.text('微信支付'), findsOneWidget);
+  });
+
+
+  testWidgets('CashierDailyClosePage hides merchant selector and queries ALL when user lacks admin:super', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final repo = _FakeDailyCloseRepo(
+      const DailyPrecheckResult(
+        canSettle: false,
+        isAlreadySettled: false,
+        statDate: '2026-10-24',
+        availableMerchants: [
+          {'key': 'm1', 'name': '主商户'},
+          {'key': 'm2', 'name': '分商户'},
+        ],
+      ),
+    );
+
+    const dummySummary = CashierDailySummary(
+      statDate: '2026-10-24',
+      totalAmount: 0,
+      discountAmount: 0,
+      refundAmount: 0,
+      settled: false,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CashierDailyClosePage(
+          repository: repo,
+          summary: dummySummary,
+          targetBusinessDay: '2026-10-24',
+          permissions: const {'daily:settle'},
+          isSuperAdmin: false,
+          onSettle: ({context, precheck, targetBusinessDay}) async {},
+        ),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('cashier-daily-close-merchant-selector')), findsNothing);
+    expect(find.byKey(const Key('cashier-daily-close-merchant-dropdown')), findsNothing);
+    expect(repo.lastLoadedMerchantKey, 'ALL');
+  });
+
+  testWidgets('CashierDailyClosePage shows merchant selector when user has admin:super', (tester) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+
+    final repo = _FakeDailyCloseRepo(
+      const DailyPrecheckResult(
+        canSettle: false,
+        isAlreadySettled: false,
+        statDate: '2026-10-24',
+        availableMerchants: [
+          {'key': 'm1', 'name': '主商户'},
+          {'key': 'm2', 'name': '分商户'},
+        ],
+      ),
+    );
+
+    const dummySummary = CashierDailySummary(
+      statDate: '2026-10-24',
+      totalAmount: 0,
+      discountAmount: 0,
+      refundAmount: 0,
+      settled: false,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CashierDailyClosePage(
+          repository: repo,
+          summary: dummySummary,
+          targetBusinessDay: '2026-10-24',
+          permissions: const {'daily:settle', 'admin:super'},
+          isSuperAdmin: false,
+          onSettle: ({context, precheck, targetBusinessDay}) async {},
+        ),
+      ),
+    );
+
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('cashier-daily-close-merchant-selector')), findsOneWidget);
+    expect(find.byKey(const Key('cashier-daily-close-merchant-dropdown')), findsOneWidget);
   });
 }

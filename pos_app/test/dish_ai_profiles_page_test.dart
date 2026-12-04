@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:admin_panel_flutter/src/core/app_state.dart';
-import 'package:admin_panel_flutter/src/features/catalog/data/dish_ai_profile_repository.dart';
-import 'package:admin_panel_flutter/src/features/catalog/domain/dish_ai_profile_models.dart';
-import 'package:admin_panel_flutter/src/features/catalog/presentation/dish_ai_profiles_page.dart';
+import 'package:pos_app/src/core/app_state.dart';
+import 'package:pos_app/src/features/catalog/data/dish_ai_profile_repository.dart';
+import 'package:pos_app/src/features/catalog/domain/dish_ai_profile_models.dart';
+import 'package:pos_app/src/features/catalog/presentation/dish_ai_profiles_page.dart';
 
 class MockDishAiProfileRepository implements DishAiProfileRepository {
   List<DishWithProfileVO> mockDishes = [

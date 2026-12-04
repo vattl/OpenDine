@@ -1,225 +1,713 @@
 <template>
-  <view class="coupon-page">
-    <!-- 导航栏：保持原有功能，样式适配统一风格 -->
-    <view class="nav-bar">
-      <view class="nav-back" @click="goBack">
-        <image :src="staticUrl('images/back.png')" mode="widthFix" class="back-icon"></image>
+  <view class="coupon-center-page">
+    <!-- 1. 顶部兑换码 / 活动口令领券卡 + 我的卡包入口 -->
+    <view class="redeem-card">
+      <view class="redeem-top">
+        <text class="redeem-title">兑换码 / 活动口令领券</text>
+        <view class="my-wallet-link" @tap="goMyCoupons">
+          <text>我的卡包 ›</text>
+        </view>
       </view>
-      <view class="nav-title">优惠券中心</view>
-      <view class="nav-empty"></view>
+      <view class="redeem-row">
+        <input
+          class="redeem-input"
+          v-model="redeemCode"
+          placeholder="输入兑换码（私密券/活动券专用）"
+          placeholder-class="redeem-placeholder"
+          confirm-type="done"
+          @confirm="submitRedeemCode"
+        />
+        <view
+          class="redeem-btn"
+          :class="{ 'redeem-btn--disabled': redeeming || !redeemCodeTrimmed }"
+          @tap="submitRedeemCode"
+        >
+          {{ redeeming ? '兑换中' : '立即兑换' }}
+        </view>
+      </view>
     </view>
 
-    <!-- 优惠券列表：完全统一为目标样式 + 严谨的类型判断 -->
-    <view class="coupon-list" v-if="(couponList || []).length > 0">
-      <view class="coupon-item" v-for="(item, index) in couponList" :key="index" :class="{ disabled: item.stock === 0 && item.stock !== -1 }">
-        <!-- 优惠券主体 -->
-        <view class="coupon-main">
-          <!-- 左侧：优惠券名称 + 有效期 + 左上角类型标签 -->
-          <view class="coupon-left">
-            <view class="coupon-type-tag">{{ getCouponTypeName(item.coupon_type) }}</view>
-            <view class="coupon-name">{{ item.coupon_name || '未知优惠券' }}</view>
-            <view class="coupon-validity">有效期{{ formatDate(item.start_time) }}-{{ formatDate(item.end_time) }}</view>
-            <!-- 库存显示（适配目标样式位置） -->
-            <view class="coupon-stock" v-if="item.stock > 0" style="font-size: 22rpx; opacity: 0.8; margin-top: 8rpx;">
-              剩余{{ item.stock }}张
+    <!-- 2. 类型筛选胶囊 -->
+    <view class="filter-row" v-if="couponList.length > 0">
+      <view
+        class="filter-chip"
+        v-for="tab in filterTabs"
+        :key="tab.value"
+        :class="{ 'filter-chip--active': activeType === tab.value }"
+        @tap="activeType = tab.value"
+      >
+        <text>{{ tab.label }}</text>
+      </view>
+    </view>
+
+    <!-- 3. 公开可领优惠券列表 -->
+    <view class="ticket-list" v-if="filteredCoupons.length > 0">
+      <view
+        class="ticket-card"
+        v-for="item in filteredCoupons"
+        :key="item.id"
+        :class="{ 'ticket-card--muted': isSoldOut(item) && !isLimitReached(item) }"
+      >
+        <view class="ticket-main">
+          <!-- 左侧品牌红面额票根 -->
+          <view class="ticket-stub">
+            <view class="stub-val" v-if="item.coupon_type === 'discount'">
+              <text class="stub-num">{{ formatDiscountValue(item.discount_value) }}</text>
+              <text class="stub-sym">折</text>
             </view>
-            <view class="coupon-stock" v-if="item.stock === -1" style="font-size: 22rpx; opacity: 0.8; margin-top: 8rpx;">
-              无限量
+            <view class="stub-val" v-else>
+              <text class="stub-sym">¥</text>
+              <text class="stub-num">{{ formatAmountValue(item.discount_value) }}</text>
             </view>
+            <text class="stub-cond">{{ formatThresholdText(item) }}</text>
           </view>
 
-          <!-- 中间：满减/折扣/立减金额（优化类型判断逻辑） -->
-          <view class="coupon-middle">
-            <!-- 折扣券：显示X.X折，处理异常值 -->
-            <template v-if="item.coupon_type === 'discount'">
-              <view class="coupon-value">
-                {{ formatDiscountValue(item.discount_value) }}折
+          <!-- 右侧信息与操作 -->
+          <view class="ticket-info">
+            <view>
+              <text class="ticket-name">{{ item.coupon_name || '门店优惠券' }}</text>
+              <view class="ticket-tags">
+                <text
+                  class="t-tag t-tag--amber"
+                  v-if="hasClaimCondition(item)"
+                >
+                  {{ formatConditionSummary(item) }}
+                </text>
+                <text class="t-tag">{{ formatDiningType(item.apply_dining_type) }}</text>
+                <text class="t-tag" v-if="item.has_dish_limit">指定菜品可用</text>
+                <text class="t-tag t-tag--red" v-if="!isLimitReached(item)">
+                  每人限领 {{ getPerUserLimit(item) }} 张
+                </text>
+                <text class="t-tag" v-else>
+                  已领 {{ getReceivedCount(item) }}/{{ getPerUserLimit(item) }} 张
+                </text>
               </view>
-              <view class="coupon-desc" v-if="item.min_amount > 0">满{{ item.min_amount || 0 }}元可用</view>
-              <view class="coupon-desc" v-else>无门槛折扣</view>
-            </template>
+            </view>
 
-            <!-- 满减券：显示¥XX，必须满XX元 -->
-            <template v-else-if="item.coupon_type === 'full_reduction'">
-              <view class="coupon-value">¥{{ formatAmountValue(item.discount_value) }}</view>
-              <view class="coupon-desc">满{{ item.min_amount || 0 }}元减</view>
-            </template>
+            <view class="ticket-bottom">
+              <view class="ticket-meta">
+                <text class="ticket-date">{{ formatValidityText(item) }}</text>
+                <text
+                  class="ticket-ineligible-tip"
+                  v-if="isLoggedIn && !isLimitReached(item) && !isSoldOut(item) && item.eligible === false && item.ineligible_reason"
+                >
+                  {{ item.ineligible_reason }}
+                </text>
+                <text
+                  class="ticket-stock"
+                  v-else
+                  :class="{ 'ticket-stock--ok': item.stock === -1 || isSoldOut(item) }"
+                >
+                  {{ formatStockText(item) }}
+                </text>
+              </view>
 
-            <!-- 立减券：显示¥XX，无门槛 -->
-            <template v-else-if="item.coupon_type === 'direct_reduction'">
-              <view class="coupon-value">¥{{ formatAmountValue(item.discount_value) }}</view>
-              <view class="coupon-desc">无门槛立减</view>
-            </template>
-
-            <!-- 未知类型：显示默认文案 -->
-            <template v-else>
-              <view class="coupon-value">¥0</view>
-              <view class="coupon-desc">未知优惠券类型</view>
-            </template>
-			<!-- 立即领取按钮（适配目标样式位置和风格） -->
-			<view class="use-btn" @click="receiveCoupon(item.id)" v-if="!item.has_received && item.stock !== 0">
-			  立即领取
-			</view>
-			<!-- 已领取/已抢完状态标签（适配目标样式） -->
-			<view class="status-tag" v-if="item.has_received">已领取</view>
-			<view class="status-tag expired" v-if="item.stock === 0 && !item.has_received">已抢完</view>
+              <!-- 状态 1：已达限领上限 -> 去使用 -->
+              <view
+                class="claim-btn claim-btn--use"
+                v-if="isLimitReached(item)"
+                @tap="goUseCoupon"
+              >
+                去使用
+              </view>
+              <!-- 状态 2：库存已抢光 -->
+              <view
+                class="claim-btn claim-btn--done"
+                v-else-if="isSoldOut(item)"
+              >
+                已抢完
+              </view>
+              <!-- 状态 3：已登录但未达条件，且有明确引导动作 -->
+              <view
+                class="claim-btn claim-btn--guide"
+                v-else-if="isLoggedIn && item.eligible === false && hasGuideAction(item)"
+                @tap="handleIneligibleAction(item)"
+              >
+                {{ getGuideButtonText(item.guide_action) }}
+              </view>
+              <!-- 状态 4：已登录但未达条件，无跳转动作 -->
+              <view
+                class="claim-btn claim-btn--done"
+                v-else-if="isLoggedIn && item.eligible === false"
+                @tap="handleIneligibleAction(item)"
+              >
+                暂不可领
+              </view>
+              <!-- 状态 5：可领取（或未登录点击触发登录弹窗后领取） -->
+              <view
+                class="claim-btn"
+                v-else
+                :class="{ 'claim-btn--loading': claimingId === item.id }"
+                @tap="receiveCoupon(item)"
+              >
+                {{ claimingId === item.id ? '领取中' : '立即领取' }}
+              </view>
+            </view>
           </view>
-
-          
         </view>
 
-        <!-- 规则展开区域（完全统一目标样式） -->
-        <view class="coupon-rule">
-          <view class="rule-content" :class="{ expanded: getShowRuleStatus(index) }">
-            {{ item.description || '暂无详细规则' }}
-          </view>
-          <view class="toggle-triangle" @click="toggleRule(index)">
-            <image class="triangle-down" :class="{ active: getShowRuleStatus(index) }" :src="staticUrl('images/triangle-down.png')" mode="widthFix"></image>
-          </view>
+        <!-- 底部使用规则折叠条 -->
+        <view class="ticket-rule-bar" @tap="toggleRule(item.id)">
+          <text
+            class="ticket-rule-text"
+            :class="{ 'ticket-rule-text--expanded': !!showRuleMap[item.id] }"
+          >
+            {{ showRuleMap[item.id] ? buildRuleDetailText(item) : '查看使用规则' }}
+          </text>
+          <text class="ticket-rule-arrow">{{ showRuleMap[item.id] ? '收起 ∧' : '展开 ∨' }}</text>
         </view>
       </view>
     </view>
 
-    <!-- 空状态：样式完全统一 -->
-    <view class="empty-state" v-if="(couponList || []).length === 0 && !isLoading">
-      <image :src="staticUrl('images/empty-coupon.png')" mode="widthFix" class="empty-img"></image>
-      <view class="empty-text">暂无可领取的优惠券</view>
+    <!-- 4. 空状态 -->
+    <view class="empty-card" v-else-if="!isLoading">
+      <view class="empty-icon">
+        <text class="empty-icon-text">券</text>
+      </view>
+      <text class="empty-title">
+        {{ couponList.length > 0 ? '该分类下暂无可领优惠券' : '当前门店暂无公开可领优惠券' }}
+      </text>
+      <text class="empty-desc">
+        专属活动券、邀请券与补偿券仅支持定向发放或通过上方兑换码领取，您也可以前往卡包查看已到账的优惠券。
+      </text>
+      <view class="empty-cta" @tap="goMyCoupons">查看我的卡包</view>
     </view>
 
-    <!-- 加载中：样式完全统一 -->
+    <!-- 5. 加载中 -->
     <view class="loading-state" v-if="isLoading">
-      <text>加载中...</text>
+      <text>正在加载可领优惠券...</text>
     </view>
+
+    <!-- 6. 原地登录 / 手机号绑定半屏弹窗（未登录仍可公开看券，操作时唤起） -->
+    <InlineAuthSheet
+      ref="authSheet"
+      :visible="showAuthSheet"
+      :mode="authSheetMode"
+      :title="authSheetTitle"
+      :description="authSheetDesc"
+      :benefits="authSheetBenefits"
+      @close="onAuthSheetClose"
+      @cancel="onAuthSheetClose"
+      @login-success="onLoginSuccess"
+      @success="onPhoneBindSuccess"
+    />
   </view>
 </template>
 
 <script>
-import { getBaseUrl, requestUtil } from "../../utils/requestUtil.js";
-import { staticUrl } from "../../utils/staticAssetUrl.js";
+import { requestUtil } from "../../utils/requestUtil.js";
+import { getCurrentShopId } from "../../utils/shopContext.js";
+import { getStoredUserToken } from "../../utils/userAuthToken.js";
+import { matchesApplyShopIds } from "../../utils/couponRules.js";
 import { requestSceneSubscribe } from "../../utils/wechatSubscribeManager.js";
+import InlineAuthSheet from "../../components/InlineAuthSheet.vue";
+
 const app = getApp();
 
 export default {
+  components: {
+    InlineAuthSheet,
+  },
+
   data() {
     return {
-      baseUrl: getBaseUrl(),
-      couponList: [], // 可领取优惠券列表
+      couponList: [],
       isLoading: false,
-      showRuleMap: {} // 规则展开状态
+      hasLoadedOnce: false,
+      isLoggedIn: false,
+      lastAuthSignature: "",
+      claimingId: null,
+      activeType: "all",
+      redeemCode: "",
+      redeeming: false,
+      showRuleMap: {},
+      showAuthSheet: false,
+      authSheetMode: "login",
+      authSheetTitle: "登录后领取优惠券",
+      authSheetDesc: "完成微信登录后即可领取门店优惠券、使用兑换码并同步卡包权益。",
+      authSheetBenefits: [],
+      pendingAction: null,
+      filterTabs: [
+        { label: "全部", value: "all" },
+        { label: "满减券", value: "full_reduction" },
+        { label: "折扣券", value: "discount" },
+        { label: "立减券", value: "direct_reduction" },
+      ],
     };
   },
-  onLoad() {
-    if (!app.globalData.isLogin) {
-      wx.showToast({
-        title: "请先登录",
-        icon: "none",
-      });
-      const pages = getCurrentPages();
-      if (pages && pages.length > 1) {
-        wx.navigateBack();
-      } else {
-        wx.switchTab({ url: "/pages/my/my" });
+
+  computed: {
+    redeemCodeTrimmed() {
+      return String(this.redeemCode || "").trim();
+    },
+    filteredCoupons() {
+      const list = this.couponList || [];
+      if (this.activeType === "all") return list;
+      return list.filter((c) => String(c.coupon_type || "").toLowerCase() === this.activeType);
+    },
+  },
+
+  onLoad(options) {
+    if (options && options.redeem_code) {
+      try {
+        this.redeemCode = decodeURIComponent(String(options.redeem_code)).trim();
+      } catch (e) {
+        this.redeemCode = String(options.redeem_code).trim();
       }
-      return;
     }
+    this.syncAuthState();
     this.getAvailableCoupons();
   },
+
+  onShow() {
+    const prevSig = this.lastAuthSignature;
+    this.syncAuthState();
+    // 从完善生日资料、邀请好友页或登录授权返回后自动静默刷新资格与进度
+    if (this.hasLoadedOnce && (this.lastAuthSignature !== prevSig || this.isLoggedIn)) {
+      this.getAvailableCoupons({ silent: true });
+    }
+  },
+
+  onPullDownRefresh() {
+    this.syncAuthState();
+    this.getAvailableCoupons().finally(() => {
+      wx.stopPullDownRefresh();
+    });
+  },
+
   methods: {
-    staticUrl,
-    // 返回上一页
-    goBack() {
-      wx.navigateBack();
+    checkExplicitLogin() {
+      const openid = (app && app.globalData && app.globalData.openid) || wx.getStorageSync("openid") || "";
+      const token = getStoredUserToken();
+      if (app && typeof app.isExplicitlyLoggedIn === "function") {
+        return Boolean(app.isExplicitlyLoggedIn() && openid && token);
+      }
+      return Boolean(app && app.globalData && app.globalData.isLogin && openid && token);
     },
 
-    // 获取可领取优惠券列表
-    async getAvailableCoupons() {
-      this.isLoading = true;
+    getActiveOpenid() {
+      if (!this.checkExplicitLogin()) return "";
+      return (app && app.globalData && app.globalData.openid) || wx.getStorageSync("openid") || "";
+    },
+
+    syncAuthState() {
+      const logged = this.checkExplicitLogin();
+      const openid = logged ? this.getActiveOpenid() : "";
+      const u = (app && app.globalData && app.globalData.userInfo) || wx.getStorageSync("userInfo") || {};
+      const phone = (u && u.phone) || "";
+      const birthday = (u && u.birthday) || "";
+      this.isLoggedIn = logged;
+      this.lastAuthSignature = `${logged ? 1 : 0}|${openid}|${phone}|${birthday}`;
+    },
+
+    openLoginSheet(action, customTitle) {
+      this.pendingAction = action || null;
+      this.authSheetMode = "login";
+      this.authSheetTitle = customTitle || "登录后继续领券";
+      this.authSheetDesc = "完成微信登录后即可领取优惠券、兑换专属口令并查看卡包资产。";
+      this.authSheetBenefits = [];
+      this.showAuthSheet = true;
+    },
+
+    openPhoneBindSheet(action, customTitle) {
+      this.pendingAction = action || null;
+      this.authSheetMode = "phone";
+      this.authSheetTitle = customTitle || "绑定手机号解锁领券权益";
+      this.authSheetDesc = "授权微信手机号后即可解锁会员专属优惠券，并享堂食先吃后付权益。";
+      this.authSheetBenefits = [
+        "立即解锁「绑定手机号 / 会员专享」优惠券领取资格",
+        "支持扫码堂食先吃后付，用餐完毕再统一结账",
+        "同步会员积分、储值余额与优惠券临期提醒",
+      ];
+      this.showAuthSheet = true;
+    },
+
+    onAuthSheetClose() {
+      this.showAuthSheet = false;
+      this.pendingAction = null;
+    },
+
+    async onLoginSuccess() {
+      this.showAuthSheet = false;
+      this.syncAuthState();
+      const action = this.pendingAction;
+      this.pendingAction = null;
+      await this.getAvailableCoupons({ silent: true });
+      if (!action) return;
+      if (action.type === "wallet") {
+        wx.navigateTo({ url: "/packageOther/coupon-list/coupon-list?from=my" });
+        return;
+      }
+      if (action.type === "redeem") {
+        this.submitRedeemCode();
+        return;
+      }
+      if (action.type === "claim" && action.couponId) {
+        const latest = (this.couponList || []).find((c) => c.id === action.couponId);
+        if (!latest) return;
+        if (this.isLimitReached(latest)) {
+          wx.showToast({ title: "您已领取过该优惠券", icon: "none" });
+          return;
+        }
+        if (latest.eligible === false) {
+          this.handleIneligibleAction(latest);
+          return;
+        }
+        this.receiveCoupon(latest);
+      }
+    },
+
+    async onPhoneBindSuccess() {
+      this.showAuthSheet = false;
+      this.syncAuthState();
+      const action = this.pendingAction;
+      this.pendingAction = null;
+      await this.getAvailableCoupons({ silent: true });
+      if (!action) return;
+      if (action.type === "redeem") {
+        this.submitRedeemCode();
+        return;
+      }
+      if ((action.type === "claim" || action.type === "claim_after_phone") && action.couponId) {
+        const latest = (this.couponList || []).find((c) => c.id === action.couponId);
+        if (latest && latest.eligible !== false && !this.isLimitReached(latest) && !this.isSoldOut(latest)) {
+          this.receiveCoupon(latest);
+        }
+      }
+    },
+
+    goMyCoupons() {
+      wx.navigateTo({ url: "/packageOther/coupon-list/coupon-list?from=my" });
+    },
+
+    goUseCoupon() {
+      wx.switchTab({ url: "/pages/home-page/page" });
+    },
+
+    getPerUserLimit(item) {
+      const n = Number(item && item.per_user_limit);
+      return Number.isFinite(n) && n > 0 ? Math.floor(n) : 1;
+    },
+
+    getReceivedCount(item) {
+      const n = Number(item && item.received_count);
+      if (Number.isFinite(n) && n >= 0) return Math.floor(n);
+      return item && item.has_received ? this.getPerUserLimit(item) : 0;
+    },
+
+    isLimitReached(item) {
+      if (!item || !this.isLoggedIn) return false;
+      if (item.has_received) return true;
+      return this.getReceivedCount(item) >= this.getPerUserLimit(item);
+    },
+
+    isSoldOut(item) {
+      if (!item) return true;
+      return item.stock !== -1 && Number(item.stock || 0) <= 0;
+    },
+
+    hasClaimCondition(item) {
+      return Boolean(item && item.claim_condition_type && item.claim_condition_type !== "NONE");
+    },
+
+    hasGuideAction(item) {
+      return Boolean(item && item.guide_action && item.guide_action !== "none");
+    },
+
+    formatConditionSummary(item) {
+      if (!item) return "";
+      const base = item.claim_condition_label || "专属条件券";
+      const type = item.claim_condition_type;
+      if (
+        this.isLoggedIn &&
+        (type === "MIN_ORDERS" || type === "INVITE_COUNT") &&
+        Number(item.target_progress) > 0
+      ) {
+        const cur = Math.min(Number(item.current_progress) || 0, Number(item.target_progress));
+        const unit = type === "MIN_ORDERS" ? "单" : "人";
+        return `${base} (${cur}/${item.target_progress}${unit})`;
+      }
+      return base;
+    },
+
+    getGuideButtonText(action) {
+      const map = {
+        bind_phone: "去绑手机",
+        edit_profile: "去完善生日",
+        order: "去点餐",
+        invite: "去邀请",
+      };
+      return map[action] || "查看条件";
+    },
+
+    handleIneligibleAction(item) {
+      if (!item) return;
+      const action = item.guide_action;
+      if (action === "bind_phone") {
+        this.openPhoneBindSheet({ type: "claim_after_phone", couponId: item.id });
+        return;
+      }
+      if (action === "edit_profile") {
+        wx.navigateTo({ url: "/packageOther/profile-edit/profile-edit" });
+        return;
+      }
+      if (action === "invite") {
+        wx.navigateTo({ url: "/packageOther/invite-friend/invite-friend" });
+        return;
+      }
+      if (action === "order") {
+        wx.switchTab({ url: "/pages/home-page/page" });
+        return;
+      }
+      wx.showToast({
+        title: item.ineligible_reason || "暂不满足该优惠券领取条件",
+        icon: "none",
+        duration: 2600,
+      });
+    },
+
+    formatDiningType(val) {
+      const s = String(val || "all").toLowerCase();
+      if (s === "dine_in") return "仅限堂食";
+      if (s === "take_out") return "仅限打包/外卖";
+      return "堂食/打包/外卖通用";
+    },
+
+    formatThresholdText(item) {
+      if (!item) return "";
+      const min = Number(item.min_amount || 0);
+      if (item.coupon_type === "direct_reduction" || min <= 0) {
+        return item.coupon_type === "discount" ? "无门槛折扣" : "无门槛立减";
+      }
+      return `满 ${this.formatAmountValue(min)} 元可用`;
+    },
+
+    formatDiscountValue(value) {
+      const num = Number(value);
+      if (!Number.isFinite(num) || num <= 0) return "0.0";
+      const fold = num > 10 ? num / 10 : num;
+      const fixed = fold.toFixed(1);
+      return fixed.endsWith(".0") ? fixed.slice(0, -2) : fixed;
+    },
+
+    formatAmountValue(value) {
+      const num = Number(value);
+      if (!Number.isFinite(num)) return "0";
+      return Number.isInteger(num) ? String(num) : num.toFixed(2).replace(/\.?0+$/, "");
+    },
+
+    formatDate(timestamp) {
+      if (!timestamp) return "";
+      let date;
+      if (typeof timestamp === "string" && timestamp.indexOf(" ") !== -1) {
+        date = new Date(timestamp.replace(" ", "T"));
+      } else {
+        date = new Date(timestamp);
+      }
+      if (isNaN(date.getTime())) return "";
+      const y = date.getFullYear();
+      const m = String(date.getMonth() + 1).padStart(2, "0");
+      const d = String(date.getDate()).padStart(2, "0");
+      return `${y}.${m}.${d}`;
+    },
+
+    formatValidityText(item) {
+      if (!item) return "";
+      const hours = Number(item.validity_time);
+      // 过滤超过 10 年（87600 小时）的历史哨兵值，回退展示模板起止日期
+      if (Number.isFinite(hours) && hours > 0 && hours <= 87600) {
+        if (hours % 24 === 0) {
+          return `领取后 ${hours / 24} 天内有效`;
+        }
+        return `领取后 ${hours} 小时有效`;
+      }
+      const start = this.formatDate(item.start_time);
+      const end = this.formatDate(item.end_time);
+      if (start && end) return `${start} - ${end}`;
+      if (end) return `有效期至 ${end}`;
+      return "长期有效";
+    },
+
+    formatStockText(item) {
+      if (!item) return "";
+      if (item.stock === -1) return "不限量";
+      const s = Number(item.stock || 0);
+      if (s <= 0) return "已抢光";
+      return s <= 30 ? `仅剩 ${s} 张` : `剩余 ${s} 张`;
+    },
+
+    buildRuleDetailText(item) {
+      if (!item) return "";
+      const parts = [];
+      if (item.description && String(item.description).trim()) {
+        parts.push(String(item.description).trim());
+      } else {
+        parts.push("小程序下单满足门槛即可抵扣，不与套餐及部分特价活动同享。");
+      }
+      if (item.has_dish_limit) {
+        parts.push("仅限指定活动菜品参与抵扣。");
+      }
+      if (String(item.apply_dining_type || "").toLowerCase() === "dine_in") {
+        parts.push("堂食先吃后付订单可在用餐完毕结账时选用；堂食预付单可在提交时直接选用。");
+      }
+      return parts.join(" ");
+    },
+
+    toggleRule(id) {
+      this.$set(this.showRuleMap, id, !this.showRuleMap[id]);
+    },
+
+    isMemberAccessRequiredResponse(res) {
+      if (!res || typeof res !== "object") return false;
+      const errCode = String(res.error_code || res.error || "");
+      const msg = String(res.msg || res.message || "");
+      return (
+        errCode === "MEMBER_ACCESS_REQUIRED" ||
+        errCode === "Original identity access denied" ||
+        msg.indexOf("验证手机号") !== -1
+      );
+    },
+
+    async getAvailableCoupons(opts = {}) {
+      const silent = Boolean(opts && opts.silent);
+      if (!silent) {
+        this.isLoading = true;
+      }
       try {
+        const shopId = getCurrentShopId();
+        const openid = this.getActiveOpenid();
+        const payload = {};
+        if (openid) {
+          payload.openid = openid;
+        }
+        if (shopId && Number(shopId) > 0) {
+          payload.shop_id = Number(shopId);
+        }
         const res = await requestUtil({
           url: "/coupon/getAvailable",
-          data: { openid: app.globalData.openid },
+          data: payload,
           method: "post",
+          showLoading: false,
         });
-        if (res.code === 0) {
-          this.showRuleMap = {};
-          this.couponList = (res.data || []).map((coupon, index) => {
-            this.showRuleMap[index] = false;
-            // 确保优惠券类型字段存在
-            return { 
-              coupon_type: coupon.coupon_type || '',
-              discount_value: coupon.discount_value || 0,
-              min_amount: coupon.min_amount || 0,
-              ...coupon 
-            };
-          });
-        } else {
+        if (res && res.code === 0) {
+          this.hasLoadedOnce = true;
+          if (!silent) {
+            this.showRuleMap = {};
+          }
+          this.couponList = (res.data || []).map((coupon) => ({
+            coupon_type: coupon.coupon_type || "",
+            discount_value: coupon.discount_value || 0,
+            min_amount: coupon.min_amount || 0,
+            ...coupon,
+          }));
+        } else if (!silent) {
           wx.showToast({
-            title: res.msg || "获取优惠券列表失败",
+            title: (res && res.msg) || "获取优惠券列表失败",
             icon: "none",
           });
         }
       } catch (e) {
         console.error("获取可领取优惠券失败:", e);
-        wx.showToast({
-          title: "网络异常，请重试",
-          icon: "none",
-        });
+        if (!silent) {
+          wx.showToast({
+            title: "网络异常，请重试",
+            icon: "none",
+          });
+        }
       } finally {
-        this.isLoading = false;
+        if (!silent) {
+          this.isLoading = false;
+        }
       }
     },
 
-    // 格式化日期
-    formatDate(timestamp) {
-      if (!timestamp) return "";
-      try {
-        const date = new Date(timestamp);
-        if (isNaN(date.getTime())) return "";
-        return `${date.getFullYear()}-${(date.getMonth() + 1).toString().padStart(2, "0")}-${date.getDate().toString().padStart(2, "0")}`;
-      } catch (error) {
-        console.error('格式化日期出错:', error);
-        return "";
+    receiveCoupon(item) {
+      if (!item || !item.id || this.claimingId != null) return;
+      if (this.isLimitReached(item) || this.isSoldOut(item)) return;
+
+      const needPhone =
+        item.claim_condition_type === "BIND_PHONE" ||
+        item.claim_condition_type === "MEMBER_ONLY" ||
+        item.guide_action === "bind_phone";
+
+      if (this.$refs.authSheet && typeof this.$refs.authSheet.runSubmitAuth === "function") {
+        this.$refs.authSheet.runSubmitAuth(
+          async () => {
+            this.syncAuthState();
+            await this.getAvailableCoupons({ silent: true });
+            const latest = (this.couponList || []).find((c) => c.id === item.id) || item;
+            if (this.isLimitReached(latest)) {
+              wx.showToast({ title: "您已领取过该优惠券", icon: "none" });
+              return;
+            }
+            if (this.isSoldOut(latest)) {
+              wx.showToast({ title: "优惠券已抢光", icon: "none" });
+              return;
+            }
+            if (latest.eligible === false) {
+              this.handleIneligibleAction(latest);
+              return;
+            }
+            await this._doReceiveCoupon(latest);
+          },
+          {
+            loginTitle: "登录后立即领券",
+            phoneTitle: needPhone ? "绑定手机号解锁专属券" : "绑定手机号同步卡包权益",
+            allowSkipPhone: !needPhone,
+            skipPhoneText: "暂不绑定，直接领取",
+          }
+        );
+        return;
       }
+      this._doReceiveCoupon(item);
     },
 
-    // 领取优惠券
-    async receiveCoupon(couponId) {
-      // 领券点击手势内智能决策订阅优惠券临期提醒并同步配额台账
-      await requestSceneSubscribe("COUPON_EXPIRING", {
-        openid: (app && app.globalData && app.globalData.openid) || wx.getStorageSync("openid"),
-        showToast: false,
-      });
+    async _doReceiveCoupon(item) {
+      if (!item || !item.id || this.claimingId != null) return;
+      const openid = this.getActiveOpenid();
+      if (!openid) return;
 
-      this.isLoading = true;
+      // 先加防重入锁再弹微信订阅通知，防止连点并发请求
+      this.claimingId = item.id;
       try {
+        await requestSceneSubscribe("COUPON_EXPIRING", {
+          openid,
+          showToast: false,
+        });
+
         const res = await requestUtil({
           url: "/coupon/receive",
           data: {
-            openid: app.globalData.openid,
-            coupon_id: couponId,
+            openid,
+            coupon_id: item.id,
           },
           method: "post",
+          showLoading: false,
         });
-        if (res.code === 0) {
+        if (res && res.code === 0) {
           wx.showToast({
             title: "领取成功",
             icon: "success",
           });
-          // 更新列表状态
-          this.couponList = this.couponList.map((item) => {
-            if (item.id === couponId) {
-              item.has_received = true;
-              // 如果是有限库存，领取后库存减1
-              if (item.stock > 0) {
-                item.stock--;
-              }
-            }
-            return item;
+          this.couponList = this.couponList.map((row) => {
+            if (row.id !== item.id) return row;
+            const limit = this.getPerUserLimit(row);
+            const nextCount = this.getReceivedCount(row) + 1;
+            const nextStock = row.stock > 0 ? row.stock - 1 : row.stock;
+            return {
+              ...row,
+              received_count: nextCount,
+              has_received: nextCount >= limit,
+              stock: nextStock,
+            };
           });
+        } else if (this.isMemberAccessRequiredResponse(res)) {
+          this.openPhoneBindSheet({ type: "claim", couponId: item.id }, "验证手机号继续领券");
         } else {
           wx.showToast({
-            title: res.msg || "领取失败",
+            title: (res && res.msg) || "领取失败",
             icon: "none",
+            duration: 2600,
           });
         }
       } catch (e) {
@@ -229,267 +717,470 @@ export default {
           icon: "none",
         });
       } finally {
-        this.isLoading = false;
+        this.claimingId = null;
       }
     },
 
-    // 获取优惠券类型名称（和目标页面统一）
-    getCouponTypeName(type) {
-      const typeMap = {
-        'full_reduction': '满减券',
-        'discount': '折扣券',
-        'direct_reduction': '立减券'
-      };
-      return typeMap[type] || '优惠券';
+    submitRedeemCode() {
+      const code = this.redeemCodeTrimmed;
+      if (!code || this.redeeming) return;
+
+      if (this.$refs.authSheet && typeof this.$refs.authSheet.runSubmitAuth === "function") {
+        this.$refs.authSheet.runSubmitAuth(
+          () => {
+            this.syncAuthState();
+            this._doSubmitRedeemCode(code);
+          },
+          {
+            loginTitle: "登录后兑换优惠券",
+            phoneTitle: "绑定手机号同步卡包权益",
+            allowSkipPhone: true,
+            skipPhoneText: "暂不绑定，直接兑换",
+          }
+        );
+        return;
+      }
+      this._doSubmitRedeemCode(code);
     },
 
-    // 格式化折扣值（处理异常值，确保显示X.X格式）
-    formatDiscountValue(value) {
-      if (!value || isNaN(Number(value))) return '0.0';
-      const num = Number(value) / 10;
-      return num.toFixed(1);
-    },
+    async _doSubmitRedeemCode(code) {
+      if (!code || this.redeeming) return;
+      this.redeeming = true;
+      try {
+        const res = await requestUtil({
+          url: `/coupon/redeem?redeem_code=${encodeURIComponent(code)}`,
+          method: "get",
+          showLoading: false,
+        });
+        if (res && res.code === 0) {
+          const detail = res.data || {};
+          const name = detail.couponName || detail.coupon_name || "专属优惠券";
+          const discountText = detail.discountText || detail.discount_text || "";
+          const validUntil = detail.validUntil || detail.valid_until || "";
+          const currentShopId = getCurrentShopId();
+          const shopMatched = matchesApplyShopIds(detail, currentShopId);
+          this.redeemCode = "";
+          this.getAvailableCoupons({ silent: true });
 
-    // 格式化金额值（处理异常值，确保显示正常数字）
-    formatAmountValue(value) {
-      if (!value || isNaN(Number(value))) return '0';
-      return Number(value).toString();
-    },
+          const summaryParts = [
+            discountText && discountText !== "-" ? `「${name}」（${discountText}）已发放到您的卡包。` : `「${name}」已发放到您的卡包。`,
+          ];
+          if (validUntil && validUntil !== "-") {
+            summaryParts.push(`有效期至 ${validUntil}。`);
+          }
+          if (!shopMatched) {
+            summaryParts.push("注意：该券仅限指定门店可用，当前所选门店不在适用范围内。");
+          } else {
+            summaryParts.push("点餐结算时可直接选用。");
+          }
 
-    // 规则展开/收起相关（和目标页面统一）
-    getShowRuleStatus(index) {
-      return this.showRuleMap[index] !== undefined ? this.showRuleMap[index] : false;
+          wx.showModal({
+            title: "兑换成功",
+            content: summaryParts.join(""),
+            confirmText: "去卡包",
+            cancelText: "继续逛逛",
+            success: (r) => {
+              if (r.confirm) {
+                this.goMyCoupons();
+              }
+            },
+          });
+        } else if (this.isMemberAccessRequiredResponse(res)) {
+          this.openPhoneBindSheet({ type: "redeem" }, "验证手机号继续兑换");
+        } else {
+          wx.showToast({
+            title: (res && res.msg) || "兑换码无效或已被使用",
+            icon: "none",
+            duration: 2600,
+          });
+        }
+      } catch (e) {
+        console.error("兑换码领券失败:", e);
+        wx.showToast({
+          title: "兑换失败，请稍后重试",
+          icon: "none",
+        });
+      } finally {
+        this.redeeming = false;
+      }
     },
-
-    toggleRule(index) {
-      this.showRuleMap[index] = !this.getShowRuleStatus(index);
-      this.$forceUpdate();
-    }
   },
 };
 </script>
 
 <style scoped>
-/* 全局样式完全统一目标页面 */
-.coupon-page {
-  background-color: #f5f5f5;
+.coupon-center-page {
   min-height: 100vh;
-}
-
-/* 导航栏：适配目标页面风格 */
-.nav-bar {
-  display: flex;
-  align-items: center;
-  padding: 20rpx 30rpx;
-  background-color: #fff;
-  border-bottom: 1rpx solid #eee;
-}
-.back-icon {
-  width: 36rpx;
-  height: 36rpx;
-}
-.nav-title {
-  flex: 1;
-  text-align: center;
-  font-size: 32rpx;
-  font-weight: bold;
-  color: #333;
-}
-.nav-empty {
-  width: 36rpx;
-}
-
-/* 优惠券列表：完全统一目标样式 */
-.coupon-list {
-  padding: 20rpx 30rpx;
+  background-color: #f6f6f6;
+  padding: 24rpx 28rpx calc(48rpx + env(safe-area-inset-bottom));
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  gap: 20rpx;
+  gap: 22rpx;
 }
 
-/* 优惠券项容器：渐变背景统一 */
-.coupon-item {
-  background: linear-gradient(to right, #ff5117, #e10606);
-  border-radius: 10rpx;
-  color: #fff;
-  overflow: hidden;
-  position: relative;
-  padding-bottom: 18rpx;
-}
-/* 已抢完状态样式统一 */
-.coupon-item.disabled {
-  background: linear-gradient(to right, #999, #666);
-  opacity: 0.8;
+/* 1. 顶部兑换码卡 */
+.redeem-card {
+  background-color: #ffffff;
+  border-radius: 28rpx;
+  padding: 26rpx;
+  box-shadow: 0 8rpx 28rpx rgba(0, 0, 0, 0.04);
 }
 
-/* 优惠券主体：布局统一 */
-.coupon-main {
-  display: flex;
-  align-items: baseline;
-  padding: 30rpx 30rpx 10rpx 30rpx;
-  cursor: pointer;
-}
-
-/* 左侧：名称 + 有效期 + 左上角类型标签 - 样式完全统一 */
-.coupon-left {
-  display: flex;
-  flex-direction: column;
-  gap: 8rpx;
-  position: relative;
-  padding-top: 30rpx;
-  flex: 1;
-}
-.coupon-type-tag {
-  position: absolute;
-  top: 0;
-  left: 0;
-  font-size: 20rpx;
-  background-color: rgba(255, 255, 255, 0.3);
-  padding: 4rpx 12rpx;
-  border-radius: 0 0 15rpx 0;
-  z-index: 1;
-}
-.coupon-item.disabled .coupon-type-tag {
-  background-color: rgba(255, 255, 255, 0.15);
-  color: #eee;
-}
-.coupon-name {
-  font-size: 36rpx;
-  font-weight: bold;
-  z-index: 2;
-}
-.coupon-validity {
-  font-size: 22rpx;
-  opacity: 0.8;
-  z-index: 2;
-}
-
-/* 中间：满减/折扣/立减 - 样式完全统一 */
-.coupon-middle {
-  margin-left: 13%;
-  margin-bottom: 10rpx;
-  flex-direction: column;
-  justify-content: center;
-  text-align: center;
-}
-.coupon-value {
-  font-size: 50rpx;
-  font-weight: bold;
-  line-height: 1;
-}
-.coupon-desc {
-  font-size: 22rpx;
-  opacity: 0.8;
-  margin-top: 10rpx;
-}
-
-/* 右侧：空容器 - 保持布局一致 */
-.coupon-right {
-  margin-right: 20rpx;
-}
-
-/* 立即领取按钮：样式统一目标页面 */
-.use-btn {
-  margin-top: 15rpx;
-  right: 30rpx;
-  background-color: #fff;
-  color: #e10606;
-  font-size: 24rpx;
-  padding: 10rpx 20rpx;
-  border-radius: 20rpx;
-  z-index: 1;
-}
-/* 已抢完/已领取状态标签：样式统一 */
-.status-tag {
-  margin-top: 15rpx;
-  right: 30rpx;
-  background-color: #fff;
-  color: #666;
-  font-size: 24rpx;
-  padding: 10rpx 20rpx;
-  border-radius: 20rpx;
-  z-index: 1;
-}
-.status-tag.expired {
-  color: #999;
-}
-
-/* 三角形样式：完全统一 */
-.triangle-down {
-  width: 16px;
-  height: 16px;
-  display: flex;
-  transition: transform 0.3s ease;
-  transform-origin: center center;
-}
-.toggle-triangle {
-  display: flex;
-  justify-content: center;
-  align-items: center;
-  cursor: pointer;
-}
-.triangle-down.active {
-  transform: rotate(180deg);
-}
-
-/* 规则展开区域：完全统一目标样式 */
-.coupon-rule {
+.redeem-top {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10rpx 20rpx;
-  margin: 0 30rpx;
-  background-color: rgba(0, 0, 0, 0.15);
-  border-radius: 8rpx;
-  max-height: 300rpx;
-  overflow-y: auto;
-  position: relative;
-  z-index: 0;
-}
-.rule-content {
-  flex: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  font-size: 20rpx;
-  line-height: 1.6;
-  opacity: 0.9;
-}
-/* 展开后样式：统一自动换行 */
-.rule-content.expanded {
-  white-space: normal;
-  overflow: visible;
-  text-overflow: clip;
-  min-height: 21px;
+  margin-bottom: 18rpx;
 }
 
-/* 空状态：完全统一目标样式 */
-.empty-state {
+.redeem-title {
+  font-size: 27rpx;
+  font-weight: 800;
+  color: #1a1a1a;
+}
+
+.my-wallet-link {
+  padding: 8rpx 18rpx;
+  border-radius: 999rpx;
+  background-color: #f5f5f6;
+  font-size: 23rpx;
+  font-weight: 600;
+  color: #595959;
+}
+
+.redeem-row {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+}
+
+.redeem-input {
+  flex: 1;
+  height: 76rpx;
+  border-radius: 999rpx;
+  background-color: #f6f6f7;
+  border: 1rpx solid #ebebed;
+  padding: 0 26rpx;
+  font-size: 25rpx;
+  color: #1a1a1a;
+  box-sizing: border-box;
+}
+
+.redeem-placeholder {
+  color: #9a9aa0;
+  font-size: 24rpx;
+}
+
+.redeem-btn {
+  height: 76rpx;
+  padding: 0 30rpx;
+  border-radius: 999rpx;
+  background-color: #1a1a1a;
+  color: #ffffff;
+  font-size: 25rpx;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.redeem-btn--disabled {
+  opacity: 0.45;
+}
+
+/* 2. 分类筛选胶囊 */
+.filter-row {
+  display: flex;
+  align-items: center;
+  gap: 14rpx;
+  flex-wrap: wrap;
+}
+
+.filter-chip {
+  padding: 12rpx 26rpx;
+  border-radius: 999rpx;
+  background-color: #ffffff;
+  border: 1rpx solid #eaeaea;
+  font-size: 24rpx;
+  font-weight: 600;
+  color: #595959;
+}
+
+.filter-chip--active {
+  background-color: #1a1a1a;
+  border-color: #1a1a1a;
+  color: #ffffff;
+}
+
+/* 3. 票根优惠券卡 */
+.ticket-list {
+  display: flex;
+  flex-direction: column;
+  gap: 22rpx;
+}
+
+.ticket-card {
+  background-color: #ffffff;
+  border-radius: 28rpx;
+  overflow: hidden;
+  box-shadow: 0 8rpx 28rpx rgba(0, 0, 0, 0.045);
+}
+
+.ticket-card--muted {
+  opacity: 0.72;
+}
+
+.ticket-main {
+  display: flex;
+  min-height: 214rpx;
+}
+
+.ticket-stub {
+  width: 214rpx;
+  background: linear-gradient(155deg, #e24345 0%, #c82629 100%);
+  color: #ffffff;
+  padding: 24rpx 16rpx;
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 100rpx 0;
-}
-.empty-img {
-  width: 200rpx;
-  height: 200rpx;
-  margin-bottom: 30rpx;
-}
-.empty-text {
-  font-size: 28rpx;
-  color: #999;
+  justify-content: center;
+  position: relative;
+  flex-shrink: 0;
+  box-sizing: border-box;
 }
 
-/* 加载中：完全统一目标样式 */
-.loading-state {
+.ticket-card--muted .ticket-stub {
+  background: linear-gradient(155deg, #9ca3af 0%, #6b7280 100%);
+}
+
+.stub-val {
+  display: flex;
+  align-items: baseline;
+  gap: 4rpx;
+  line-height: 1;
+}
+
+.stub-sym {
+  font-size: 26rpx;
+  font-weight: 700;
+}
+
+.stub-num {
+  font-size: 56rpx;
+  font-weight: 900;
+  letter-spacing: -1rpx;
+}
+
+.stub-cond {
+  margin-top: 12rpx;
+  font-size: 21rpx;
+  color: rgba(255, 255, 255, 0.92);
   text-align: center;
-  padding: 50rpx 0;
-  font-size: 28rpx;
-  color: #999;
 }
 
-/* 解决按钮默认样式冲突 */
-button::after {
-  border: none;
+.ticket-info {
+  flex: 1;
+  min-width: 0;
+  padding: 22rpx 24rpx 20rpx;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  box-sizing: border-box;
+}
+
+.ticket-name {
+  display: block;
+  font-size: 29rpx;
+  font-weight: 800;
+  color: #1a1a1a;
+  line-height: 1.3;
+}
+
+.ticket-tags {
+  margin-top: 12rpx;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10rpx;
+}
+
+.t-tag {
+  padding: 4rpx 14rpx;
+  border-radius: 10rpx;
+  background-color: #f5f5f6;
+  color: #595959;
+  font-size: 20rpx;
+  font-weight: 600;
+}
+
+.t-tag--red {
+  background-color: #fff1f0;
+  color: #d9383a;
+}
+
+.t-tag--amber {
+  background-color: #fff7ed;
+  color: #c2410c;
+}
+
+.ticket-bottom {
+  margin-top: 18rpx;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14rpx;
+}
+
+.ticket-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4rpx;
+  min-width: 0;
+  flex: 1;
+}
+
+.ticket-date {
+  font-size: 21rpx;
+  color: #8c8c8c;
+}
+
+.ticket-ineligible-tip {
+  font-size: 21rpx;
+  color: #c2410c;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+.ticket-stock {
+  font-size: 21rpx;
+  color: #b45309;
+  font-weight: 600;
+}
+
+.ticket-stock--ok {
+  color: #8c8c8c;
+  font-weight: 400;
+}
+
+.claim-btn {
+  padding: 12rpx 26rpx;
+  border-radius: 999rpx;
+  background-color: #1a1a1a;
+  color: #ffffff;
+  font-size: 24rpx;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.claim-btn--loading {
+  opacity: 0.65;
+}
+
+.claim-btn--use {
+  background-color: #ffffff;
+  color: #1a1a1a;
+  border: 1rpx solid #d4d4d8;
+}
+
+.claim-btn--guide {
+  background-color: #fff7ed;
+  color: #c2410c;
+  border: 1rpx solid #fed7aa;
+}
+
+.claim-btn--done {
+  background-color: #f3f4f6;
+  color: #9ca3af;
+}
+
+.ticket-rule-bar {
+  border-top: 1rpx solid #f2f2f2;
+  background-color: #fafafa;
+  padding: 16rpx 24rpx;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.ticket-rule-text {
+  flex: 1;
+  font-size: 22rpx;
+  color: #8c8c8c;
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ticket-rule-text--expanded {
+  white-space: normal;
+  color: #595959;
+}
+
+.ticket-rule-arrow {
+  font-size: 22rpx;
+  color: #8c8c8c;
+  flex-shrink: 0;
+}
+
+/* 4. 空状态 */
+.empty-card {
+  background-color: #ffffff;
+  border-radius: 28rpx;
+  padding: 84rpx 44rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 18rpx;
+  box-shadow: 0 8rpx 28rpx rgba(0, 0, 0, 0.04);
+}
+
+.empty-icon {
+  width: 112rpx;
+  height: 112rpx;
+  border-radius: 50%;
+  background-color: #f4f4f5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.empty-icon-text {
+  font-size: 46rpx;
+  font-weight: 800;
+  color: #9ca3af;
+}
+
+.empty-title {
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #1a1a1a;
+}
+
+.empty-desc {
+  font-size: 24rpx;
+  color: #8c8c8c;
+  line-height: 1.6;
+}
+
+.empty-cta {
+  margin-top: 10rpx;
+  padding: 18rpx 44rpx;
+  border-radius: 999rpx;
+  background-color: #1a1a1a;
+  color: #ffffff;
+  font-size: 26rpx;
+  font-weight: 700;
+}
+
+/* 5. 加载态 */
+.loading-state {
+  padding: 40rpx 0;
+  text-align: center;
+  font-size: 25rpx;
+  color: #8c8c8c;
 }
 </style>

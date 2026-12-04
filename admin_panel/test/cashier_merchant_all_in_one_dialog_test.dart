@@ -1069,6 +1069,7 @@ MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0Y3...
         MaterialApp(
           home: CashierPaymentConfigPage(
             repository: repo,
+            permissions: const {'admin:super'},
             canEdit: true,
           ),
         ),

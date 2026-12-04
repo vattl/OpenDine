@@ -1,4 +1,4 @@
-import 'package:admin_panel_flutter/src/features/mobile/data/app_version_repository.dart';
+import 'package:pos_app/src/features/mobile/data/app_version_repository.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

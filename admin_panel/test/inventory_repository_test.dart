@@ -126,6 +126,7 @@ void main() {
       );
 
       final result = await repository.createPurchase(
+        commandKey: 'purchase-attempt-21',
         supplierId: 2,
         warehouseId: 3,
         items: const [
@@ -136,6 +137,7 @@ void main() {
       expect(result.id, 21);
       expect(result.status, 'PENDING_REVIEW');
       expect(jsonDecode(transport.requests.last.body!), {
+        'commandKey': 'purchase-attempt-21',
         'supplierId': 2,
         'warehouseId': 3,
         'items': [

@@ -177,4 +177,60 @@ class PaymentRoutingRuleMatcherTest {
         neither.paidYuan = 50.00;
         assertFalse(matcher.isMatch(json, "ANY", neither));
     }
+
+    @Test
+    void matchesPlatformArray() {
+        String json = "{\"platforms\":[\"cashier\"]}";
+
+        PaymentRoutingContext ctxCashier = new PaymentRoutingContext();
+        ctxCashier.platform = "cashier";
+        assertTrue(matcher.isMatch(json, "ALL", ctxCashier));
+
+        PaymentRoutingContext ctxMini = new PaymentRoutingContext();
+        ctxMini.platform = "mini_program";
+        assertFalse(matcher.isMatch(json, "ALL", ctxMini));
+
+        PaymentRoutingContext ctxNull = new PaymentRoutingContext();
+        assertFalse(matcher.isMatch(json, "ALL", ctxNull));
+    }
+
+    @Test
+    void matchesPlatformWithChineseAliases() {
+        String jsonCashier = "{\"platforms\":[\"收银端\"]}";
+        PaymentRoutingContext ctx1 = new PaymentRoutingContext();
+        ctx1.platform = "cashier";
+        assertTrue(matcher.isMatch(jsonCashier, "ALL", ctx1));
+
+        String jsonMini = "{\"platforms\":[\"小程序\"]}";
+        PaymentRoutingContext ctx2 = new PaymentRoutingContext();
+        ctx2.platform = "mini_program";
+        assertTrue(matcher.isMatch(jsonMini, "ALL", ctx2));
+
+        PaymentRoutingContext ctxPos = new PaymentRoutingContext();
+        ctxPos.platform = "pos";
+        assertTrue(matcher.isMatch(jsonCashier, "ALL", ctxPos));
+    }
+
+    @Test
+    void matchesMultiConditionWithPlatformAndDiningAndAmount() {
+        String json = "{\"platforms\":[\"cashier\"],\"diningTypes\":[\"堂食\"],\"minPaidYuan\":50.00}";
+
+        PaymentRoutingContext allPass = new PaymentRoutingContext();
+        allPass.platform = "cashier";
+        allPass.diningType = "堂食";
+        allPass.paidYuan = 88.00;
+        assertTrue(matcher.isMatch(json, "ALL", allPass));
+
+        PaymentRoutingContext wrongPlatform = new PaymentRoutingContext();
+        wrongPlatform.platform = "mini_program";
+        wrongPlatform.diningType = "堂食";
+        wrongPlatform.paidYuan = 88.00;
+        assertFalse(matcher.isMatch(json, "ALL", wrongPlatform));
+    }
+
+    @Test
+    void validatesPlatformsConditionJson() {
+        assertDoesNotThrow(() -> matcher.validateConditionsJson("{\"platforms\":[\"cashier\",\"mini_program\"]}"));
+        assertThrows(IllegalArgumentException.class, () -> matcher.validateConditionsJson("{\"platforms\":\"cashier\"}"));
+    }
 }

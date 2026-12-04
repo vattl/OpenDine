@@ -48,10 +48,18 @@ public class AdminReconciliationController {
     }
 
     @GetMapping("/overview")
-    public R getOverview(@RequestParam(required = false) String stat_date) {
+    public R getOverview(@RequestParam(required = false) String stat_date,
+                         @RequestParam(required = false) String start_date,
+                         @RequestParam(required = false) String end_date,
+                         @RequestParam(required = false) String startDate,
+                         @RequestParam(required = false) String endDate) {
         Integer shopId = AdminShopRequest.getResolvedShopId(request);
+        String resolvedStart = firstNonEmpty(start_date, startDate);
+        String resolvedEnd = firstNonEmpty(end_date, endDate);
         try {
-            Map<String, Object> overview = reconciliationService.getReconciliationOverview(shopId, stat_date);
+            Map<String, Object> overview = (resolvedStart == null && resolvedEnd == null)
+                    ? reconciliationService.getReconciliationOverview(shopId, stat_date)
+                    : reconciliationService.getReconciliationOverview(shopId, stat_date, resolvedStart, resolvedEnd);
             return R.ok(overview);
         } catch (ApiException e) {
             return R.error(e.getHttpStatus(), e.getMessage());
@@ -60,29 +68,61 @@ public class AdminReconciliationController {
         }
     }
 
+    public R getOverview(String stat_date) {
+        return getOverview(stat_date, null, null, null, null);
+    }
+
     @GetMapping("/batches")
     public R getBatches(@RequestParam(required = false) String stat_date,
+                        @RequestParam(required = false) String start_date,
+                        @RequestParam(required = false) String end_date,
+                        @RequestParam(required = false) String startDate,
+                        @RequestParam(required = false) String endDate,
                         @RequestParam(required = false) String channel) {
         Integer shopId = AdminShopRequest.getResolvedShopId(request);
+        String resolvedStart = firstNonEmpty(start_date, startDate);
+        String resolvedEnd = firstNonEmpty(end_date, endDate);
         try {
-            List<ChannelStatementBatch> list = reconciliationService.getBatches(shopId, stat_date, channel);
+            List<ChannelStatementBatch> list = (resolvedStart == null && resolvedEnd == null)
+                    ? reconciliationService.getBatches(shopId, stat_date, channel)
+                    : reconciliationService.getBatches(shopId, stat_date, resolvedStart, resolvedEnd, channel);
             return R.ok().put("batches", list);
+        } catch (ApiException e) {
+            return R.error(e.getHttpStatus(), e.getMessage());
         } catch (Exception e) {
             return R.error("获取导入批次失败：" + e.getMessage());
         }
     }
 
+    public R getBatches(String stat_date, String channel) {
+        return getBatches(stat_date, null, null, null, null, channel);
+    }
+
     @GetMapping("/cases")
     public R getCases(@RequestParam(required = false) String stat_date,
+                      @RequestParam(required = false) String start_date,
+                      @RequestParam(required = false) String end_date,
+                      @RequestParam(required = false) String startDate,
+                      @RequestParam(required = false) String endDate,
                       @RequestParam(required = false) String status,
                       @RequestParam(required = false) String discrepancy_type) {
         Integer shopId = AdminShopRequest.getResolvedShopId(request);
+        String resolvedStart = firstNonEmpty(start_date, startDate);
+        String resolvedEnd = firstNonEmpty(end_date, endDate);
         try {
-            List<ReconciliationCase> list = reconciliationService.getCases(shopId, stat_date, status, discrepancy_type);
+            List<ReconciliationCase> list = (resolvedStart == null && resolvedEnd == null)
+                    ? reconciliationService.getCases(shopId, stat_date, status, discrepancy_type)
+                    : reconciliationService.getCases(shopId, stat_date, resolvedStart, resolvedEnd, status, discrepancy_type);
             return R.ok().put("cases", list);
+        } catch (ApiException e) {
+            return R.error(e.getHttpStatus(), e.getMessage());
         } catch (Exception e) {
             return R.error("获取差异单列表失败：" + e.getMessage());
         }
+    }
+
+    public R getCases(String stat_date, String status, String discrepancy_type) {
+        return getCases(stat_date, null, null, null, null, status, discrepancy_type);
     }
 
     @PostMapping("/cases/{id}/resolve")
@@ -102,5 +142,17 @@ public class AdminReconciliationController {
         } catch (Exception e) {
             return R.error("处理差异单失败：" + e.getMessage());
         }
+    }
+
+    private static String firstNonEmpty(String... values) {
+        if (values == null) {
+            return null;
+        }
+        for (String v : values) {
+            if (v != null && !v.trim().isEmpty()) {
+                return v.trim();
+            }
+        }
+        return null;
     }
 }

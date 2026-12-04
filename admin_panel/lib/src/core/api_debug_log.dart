@@ -142,12 +142,14 @@ class ApiDebugLogStore extends ChangeNotifier {
   static String _sanitizePlainText(String value) {
     var result = value;
     for (final pattern in [
+      // Truncation can cut off the closing quote of a short-lived approval proof.
+      RegExp(r'("confirmation[_-]?proof"\s*:\s*")[^"]*', caseSensitive: false),
       RegExp(
-        r'((?:authorization|password|passwd|pwd|secret|token|api[_-]?key|private[_-]?key|certificate|cert)\s*[=:]\s*)[^&\s,;]+',
+        r'((?:authorization|confirmation[_-]?proof|password|passwd|pwd|secret|token|api[_-]?key|private[_-]?key|certificate|cert)\s*[=:]\s*)[^&\s,;]+',
         caseSensitive: false,
       ),
       RegExp(
-        r'("(?:authorization|password|passwd|pwd|secret|token|api[_-]?key|private[_-]?key|certificate|cert)"\s*:\s*")[^"]*"',
+        r'("(?:authorization|confirmation[_-]?proof|password|passwd|pwd|secret|token|api[_-]?key|private[_-]?key|certificate|cert)"\s*:\s*")[^"]*"',
         caseSensitive: false,
       ),
     ]) {
@@ -162,6 +164,7 @@ class ApiDebugLogStore extends ChangeNotifier {
   static bool _isSensitiveKey(String key) {
     final normalized = key.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
     return normalized == 'authorization' ||
+        normalized == 'confirmationproof' ||
         normalized == 'cookie' ||
         normalized == 'setcookie' ||
         normalized.contains('password') ||

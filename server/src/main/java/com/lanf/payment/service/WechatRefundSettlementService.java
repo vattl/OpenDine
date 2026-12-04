@@ -1,6 +1,6 @@
 package com.lanf.payment.service;
 import com.lanf.audit.annotation.AuditLog;
-import com.lanf.audit.diff.OrderRefundDiffProvider;
+import com.lanf.audit.diff.WechatRefundDiffProvider;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.lanf.entity.Order;
@@ -8,7 +8,6 @@ import com.lanf.service.IOrderService;
 import com.lanf.service.InviteService;
 import com.lanf.service.PaymentLedgerService;
 import com.lanf.entity.PaymentLedger;
-import com.lanf.util.OrderPayChannelAmounts;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -16,13 +15,8 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
 
 /**
- * 微信退款成功入账服务：微信退款回调（{@code OrderController#handleRefundNotify}）与
- * 退款补偿定时任务（{@code WechatRefundQueryScheduler}）共用同一套「台账幂等 + 订单行锁 +
- * 剩余可退截断 + 渠道列扣减」入账逻辑，保证 refund_amount 只累计一次。
- *
- * <p>幂等基准为 {@code t_payment_refund_request} 台账：{@code beginCallback} 按 out_refund_no
- * 行锁并拒绝已 SUCCESS 的记录，入账完成后 {@code markSuccess} 落 SUCCESS；即使微信重复回调或
- * 回调与补偿任务并发，同一退款单也只会入账一次。</p>
+ * Applies full verified provider evidence atomically to the original payment, WeChat projection and financial void.
+ * Independent provider reservation/observation survives failure; local money is never independently committed.
  */
 @Service
 public class WechatRefundSettlementService {
@@ -37,6 +31,8 @@ public class WechatRefundSettlementService {
     private PaymentLedgerService paymentLedgerService;
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private com.lanf.service.IShopService shopService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private com.lanf.service.payment.BillVoidService billVoidService;
 
     public WechatRefundSettlementService(
             IOrderService orderService,
@@ -56,22 +52,28 @@ public class WechatRefundSettlementService {
      * @param source      入账来源：notify（微信回调）/ compensate（补偿查询）
      * @return true 表示本次实际入账；false 表示已处理过（幂等跳过）或无可入账金额
      */
-    @Transactional(rollbackFor = Exception.class)
-    @AuditLog(module = "refund", action = "refund_settle", target = "#p0", diff = OrderRefundDiffProvider.class)
-    public boolean settle(String orderNo, String outRefundNo, int refundFen, String source) {
-        return settleInternal(null, orderNo, outRefundNo, refundFen, source, null);
+    /** Legacy incomplete evidence entry is forbidden; real callers supply the full verified provider object. */
+    @Deprecated
+    public boolean settle(String orderNo,String outRefundNo,int refundFen,String source) {
+        throw new IllegalStateException("退款入账必须提供完整已核实渠道证据");
     }
-
-    /** 微信退款回调入口：以已登记退款申请为权威来源，不信任回调提供的订单归属。 */
-    @Transactional(rollbackFor = Exception.class)
-    public boolean settleNotification(String outRefundNo, int refundFen,
-                                      String transactionId, String mchId) {
-        PaymentRefundLedger.Entry entry = paymentRefundLedger.beginVerifiedCallback(
-                outRefundNo, refundFen, transactionId, mchId);
-        if (entry.isSuccessful()) {
-            return false;
-        }
-        return settleInternal(entry.shopId, entry.orderNo, outRefundNo, refundFen, "notify", entry);
+    @Deprecated
+    public boolean settleNotification(String outRefundNo,int refundFen,String transactionId,String mchId) {
+        throw new IllegalStateException("退款通知必须包含币种、原金额及微信退款单号");
+    }
+    @Transactional(rollbackFor=Exception.class)
+    @AuditLog(module="refund",action="refund_settle",target="#p0['out_refund_no']",diff=WechatRefundDiffProvider.class)
+    public boolean settleNotification(java.util.Map<String,Object> evidence) {
+        return settleProvider(evidence,String.valueOf(evidence.get("mchid")),"notify");
+    }
+    @Transactional(rollbackFor=Exception.class)
+    @AuditLog(module="refund",action="refund_settle",target="#p0['out_refund_no']",diff=WechatRefundDiffProvider.class)
+    public boolean settleProvider(java.util.Map<String,Object> evidence,String verifiedMchId,String source) {
+        String out=evidence.get("out_refund_no") instanceof String?(String)evidence.get("out_refund_no"):"";
+        PaymentRefundLedger.Entry e=paymentRefundLedger.observeProvider(out,evidence,verifiedMchId);
+        Object status=evidence.containsKey("status")?evidence.get("status"):evidence.get("refund_status");
+        if(!"SUCCESS".equals(status))return false;
+        return settleInternal(e.shopId,e.orderNo,e.outRefundNo,e.requestedFen,source,e);
     }
 
     private boolean settleInternal(Integer expectedShopId, String orderNo, String outRefundNo,
@@ -98,38 +100,30 @@ public class WechatRefundSettlementService {
             return false;
         }
         int shopId = order.getShop_id() != null ? order.getShop_id() : 0;
-        if (expected != null) {
-            if (!expected.expectedTransactionId.equals(order.getTransaction_id())) {
-                throw new IllegalStateException("退款申请绑定的微信交易号与订单不一致");
-            }
-            if (!expected.merchantConfigId.equals(order.getMerchant_config_id())
-                    || !expected.merchantConfigVersion.equals(order.getMerchant_config_version())) {
-                throw new IllegalStateException("退款申请绑定的商户凭据与订单不一致");
-            }
-        }
-        if (!paymentRefundLedger.beginCallback(shopId, order.getOrder_no(), outRefundNoTrim, refundFen)) {
-            log.info("退款单已入账（台账幂等跳过）: outRefundNo={} source={}", outRefundNoTrim, source);
+        PaymentRefundLedger.OriginalPayment original=paymentRefundLedger.originalPayment(expected.shopId,expected.orderNo,expected.expectedTransactionId);
+        if(!original.id.equals(expected.originalLedgerId)||!original.orderId.equals(order.getId().longValue())
+                || original.totalFen!=expected.totalFen)throw new IllegalStateException("退款原支付归属凭证冲突");
+        PaymentRefundLedger.Entry locked=paymentRefundLedger.beginVerifiedCallback(outRefundNoTrim,refundFen,expected.expectedTransactionId,expected.expectedMchId);
+        if(locked.isRejected())throw new IllegalStateException("退款终态与成功证据冲突，须核实");
+        if(locked.isSuccessful()) {
+            // Repair a historical financial void-finalization failure without another money write.
+            if(billVoidService!=null)billVoidService.onPaymentRefundSettled(orderNoTrim,PaymentLedger.CHANNEL_WECHAT,refundFen);
             return false;
         }
-
-        double paidYuan = nz(order.getSett_amount())
-                + nz(order.getService_fee())
-                - nz(order.getDiscount_amount());
-        int totalPaidFen = com.lanf.util.UserWalletSplitUtil.yuanToFen(paidYuan);
-        int previousRefundedFen = fen(order.getRefund_amount());
-        int remainingFen = Math.max(0, totalPaidFen - previousRefundedFen);
-        int channelFen = OrderPayChannelAmounts.totalPayChannelAmountFen(order);
-        int applyFen = Math.min(refundFen, remainingFen);
-        if (channelFen > 0) {
-            applyFen = Math.min(applyFen, channelFen);
+        int wechatFen=fen(order.getPay_amount_wechat());
+        if(refundFen>wechatFen)throw new IllegalStateException("已确认微信退款超过订单微信剩余额度，保留差异待核实");
+        int previousRefundedFen=fen(order.getRefund_amount());
+        int applyFen=refundFen; // A confirmed remote amount is never truncated into fabricated SUCCESS.
+        int newRefundedFen=Math.addExact(previousRefundedFen,refundFen);
+        int totalPaidFen=0;
+        for(PaymentLedger fact:paymentLedgerService.listByOrder(shopId,orderNoTrim)) {
+            if(PaymentLedger.ENTRY_TYPE_PAYMENT.equals(fact.getEntry_type())&&PaymentLedger.STATUS_SUCCEEDED.equals(fact.getStatus()))
+                totalPaidFen=Math.addExact(totalPaidFen,fact.getAmount_fen());
+            if(PaymentLedger.ENTRY_TYPE_PAYMENT.equals(fact.getEntry_type())&&PaymentLedger.STATUS_SUCCEEDED.equals(fact.getStatus())
+                    &&PaymentLedger.CHANNEL_WECHAT.equals(fact.getChannel())&&fact.getId()>original.id)
+                throw new IllegalStateException("订单已有后续微信支付代次，旧退款保留独立核实");
         }
-
-        if (applyFen <= 0) {
-            log.warn("退款入账无剩余可退额度，标记台账成功避免重复补偿: orderNo={} outRefundNo={} refundFen={}",
-                    orderNoTrim, outRefundNoTrim, refundFen);
-            paymentRefundLedger.markSuccess(outRefundNoTrim, 0);
-            return false;
-        }
+        if(newRefundedFen>totalPaidFen)throw new IllegalStateException("退款累计金额与原支付流水冲突，保留差异待核实");
 
         double deltaYuan = yuan(applyFen);
         double newRefundTotalYuan = yuan(previousRefundedFen + applyFen);
@@ -148,13 +142,13 @@ public class WechatRefundSettlementService {
             }
         } catch (Exception ignored) {
         }
-        Long originalLedgerId = findOriginalWechatPaymentId(order);
+        Long originalLedgerId = expected.originalLedgerId;
         paymentLedgerService.recordRefund(
                 order, PaymentLedger.CHANNEL_WECHAT, applyFen, null,
                 "REF_" + outRefundNoTrim, bDay, originalLedgerId, outRefundNoTrim);
 
         order.setRefund_amount(newRefundTotalYuan);
-        OrderPayChannelAmounts.applyRefundDeltaProportional(order, deltaYuan);
+        order.setPay_amount_wechat(yuan(wechatFen-applyFen));
         if (!orderService.updateById(order)) {
             throw new IllegalStateException("退款入账订单更新失败: " + orderNoTrim);
         }
@@ -166,31 +160,11 @@ public class WechatRefundSettlementService {
         } catch (Exception ex) {
             log.warn("邀请首单返现退款冲正异常（退款已入账）: orderNo={}, err={}", orderNoTrim, ex.getMessage(), ex);
         }
-        return true;
-    }
-
-    private Long findOriginalWechatPaymentId(Order order) {
-        java.util.List<PaymentLedger> ledgers = paymentLedgerService.listByOrder(
-                order.getShop_id(), order.getOrder_no());
-        PaymentLedger best = null;
-        if (ledgers != null) {
-            for (PaymentLedger ledger : ledgers) {
-                if (!PaymentLedger.ENTRY_TYPE_PAYMENT.equals(ledger.getEntry_type())
-                        || !PaymentLedger.STATUS_SUCCEEDED.equals(ledger.getStatus())
-                        || !PaymentLedger.CHANNEL_WECHAT.equals(ledger.getChannel())) {
-                    continue;
-                }
-                if (StringUtils.hasText(order.getTransaction_id())
-                        && order.getTransaction_id().equals(ledger.getProvider_transaction_id())) {
-                    return ledger.getId();
-                }
-                if (best == null || (ledger.getId() != null
-                        && (best.getId() == null || ledger.getId() > best.getId()))) {
-                    best = ledger;
-                }
-            }
+        if (billVoidService != null) {
+            // Financial finalization participates in this SAME transaction. A failure retries via durable request.
+            billVoidService.onPaymentRefundSettled(orderNoTrim,PaymentLedger.CHANNEL_WECHAT,applyFen);
         }
-        return best != null ? best.getId() : null;
+        return true;
     }
 
     private static double nz(Double value) {

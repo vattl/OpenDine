@@ -36,6 +36,8 @@ public interface IUserService extends IService<User> {
      */
     User getUserByOpenid(String openid);
 
+    void persistOfficialWechatLogin(String openid, String sessionKey);
+
     /**
      * 根据手机号手机号查询用户
      * @param phone 手机号
@@ -151,6 +153,29 @@ public interface IUserService extends IService<User> {
     /**
      * 从总余额钱包按「当前本金/赠送金」占比以分整数拆分后扣减；{@code balance} 为总余额须充足。
      */
+    com.lanf.dto.WalletDebitResult debitWalletProportionalIfEnough(Integer userId, BigDecimal totalYuan);
+
     boolean subtractWalletProportionalIfEnough(Integer userId, BigDecimal totalYuan);
+
+    /**
+     * 最小列范围更新活跃未合并会员的资料字段（仅写入非空的 name/avatar/birthday/phone，严禁触碰余额或积分列）。
+     * 若目标账号不存在或已被合并（merged_into_user_id != null），返回 false。
+     */
+    boolean updateProfileMetadata(Integer userId, String name, String avatar, String birthday, String phone);
+
+    /**
+     * 最小列范围更新活跃未合并会员的头像与可选昵称（严禁触碰余额、积分、手机号或合并状态列）。
+     */
+    boolean updateAvatarAndNickname(Integer userId, String avatar, String nickname);
+
+    /**
+     * 小程序登录时最小列范围更新活跃未合并会员的 session_key 及可选昵称/头像（严禁整行覆盖资产列）。
+     */
+    boolean updateMiniProgramLoginMetadata(Integer userId, String sessionKey);
+
+    /**
+     * 仅当活跃未合并会员的 invite_code 为空时原子写入邀请码（严禁触碰资产或身份列）。
+     */
+    boolean bindInviteCodeIfBlank(Integer userId, String inviteCode);
 
 }

@@ -73,7 +73,7 @@ class _MobileLoginPageState extends ConsumerState<MobileLoginPage> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Text(
-                        '老肥家门店助手',
+                        'OpenDine 门店助手',
                         textAlign: TextAlign.center,
                         style: Theme.of(context).textTheme.headlineMedium,
                       ),

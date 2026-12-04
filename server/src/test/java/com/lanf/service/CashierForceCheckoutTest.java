@@ -87,6 +87,7 @@ public class CashierForceCheckoutTest {
         order.setDineInOrTakeOut("打包");
 
         when(orderService.getOne(any(Wrapper.class))).thenReturn(order);
+        when(orderService.getById(anyInt())).thenReturn(order);
         when(capabilities.isCashierPaymentMethodEnabled(eq(1), anyString())).thenReturn(true);
         when(orderService.updateById(any(Order.class))).thenReturn(true);
     }
@@ -360,5 +361,86 @@ public class CashierForceCheckoutTest {
         assertNull(res.get("forced"));
         verify(collectionIntentService).validateCheckout(eq(1), eq("ORD-FORCE-1"), isNull(), anyInt(), anyInt(), eq(false));
         verify(collectionIntentService, never()).completeAllForOrder(anyInt(), anyString());
+    }
+
+    @Test
+    void forceCheckout_withWechatJsapiUncertainException_bypassesAndSucceeds() {
+        request.setAttribute("adminId", 1);
+        when(adminShopAccessService.isSuperAdmin(1)).thenReturn(true);
+
+        WechatJsapiPaymentService jsapiService = (WechatJsapiPaymentService) ReflectionTestUtils.getField(service, "wechatJsapiPaymentService");
+        when(jsapiService.prepareForAmountMutation(any(Order.class)))
+                .thenThrow(new IllegalStateException("微信支付状态暂不确定，不能修改订单金额，请稍后重试"));
+
+        order.setDineInOrTakeOut("堂食");
+        order.setTable_number("T99");
+        when(tableService.getOne(any(Wrapper.class))).thenReturn(null);
+
+        Map<String, Object> body = new HashMap<>();
+        body.put("order_no", "ORD-FORCE-1");
+        body.put("payment_method", "offline_wechat_qr");
+        body.put("force", true);
+
+        R res = service.checkout(1, body);
+
+        assertEquals(0, res.get("code"));
+        assertEquals(Boolean.TRUE, res.get("forced"));
+        assertEquals("success", order.getTransac_status());
+        verify(orderService).updateById(order);
+    }
+
+    @Test
+    void checkout_whenWechatAlreadyPaid_autoSyncsAndReturnsSuccess() {
+        WechatJsapiPaymentService jsapiService = (WechatJsapiPaymentService) ReflectionTestUtils.getField(service, "wechatJsapiPaymentService");
+        when(jsapiService.prepareForAmountMutation(any(Order.class)))
+                .thenThrow(new IllegalStateException("订单已被微信支付，不能直接改金额，请走支付后退款流程"));
+
+        order.setDineInOrTakeOut("堂食");
+        order.setTable_number("T99");
+        when(tableService.getOne(any(Wrapper.class))).thenReturn(null);
+
+        when(jsapiService.syncPaymentStatus(any(Order.class))).thenAnswer(invocation -> {
+            order.setTransac_status("success");
+            order.setPayment_method("微信支付");
+            return R.ok("微信支付已自动对账成功");
+        });
+
+        Map<String, Object> body = new HashMap<>();
+        body.put("order_no", "ORD-FORCE-1");
+        body.put("payment_method", "cash");
+        body.put("force", false);
+
+        R res = service.checkout(1, body);
+
+        assertEquals(0, res.get("code"));
+        verify(jsapiService).syncPaymentStatus(order);
+    }
+
+    @Test
+    void forceCheckout_whenWechatAlreadyPaidAndSyncDoesNotSettle_proceedsWithForceCheckout() {
+        request.setAttribute("adminId", 1);
+        when(adminShopAccessService.isSuperAdmin(1)).thenReturn(true);
+
+        WechatJsapiPaymentService jsapiService = (WechatJsapiPaymentService) ReflectionTestUtils.getField(service, "wechatJsapiPaymentService");
+        when(jsapiService.prepareForAmountMutation(any(Order.class)))
+                .thenThrow(new IllegalStateException("订单已被微信支付，不能直接改金额，请走支付后退款流程"));
+
+        when(jsapiService.syncPaymentStatus(any(Order.class))).thenReturn(R.error("微信支付未完成"));
+
+        order.setDineInOrTakeOut("堂食");
+        order.setTable_number("T99");
+        when(tableService.getOne(any(Wrapper.class))).thenReturn(null);
+
+        Map<String, Object> body = new HashMap<>();
+        body.put("order_no", "ORD-FORCE-1");
+        body.put("payment_method", "cash");
+        body.put("force", true);
+
+        R res = service.checkout(1, body);
+
+        assertEquals(0, res.get("code"));
+        assertEquals(Boolean.TRUE, res.get("forced"));
+        assertEquals("success", order.getTransac_status());
+        verify(orderService).updateById(order);
     }
 }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../../core/settlement_day.dart';
 import '../../cashier_shell/presentation/cashier_tokens.dart';
 import '../domain/cashier_bill.dart';
 
@@ -49,8 +50,10 @@ class _CashierBillDateRangeDialogState
 
   void _applyPreset(CashierDatePreset preset) {
     final now = DateTime.now();
-    final todayStart = DateTime(now.year, now.month, now.day, 0, 0, 0);
-    final todayEnd = DateTime(now.year, now.month, now.day, 23, 59, 59);
+    // 按门店 settle_time 切日：早于切日时刻仍属于前一营业日
+    final baseDay = ShopSettleTimeRegistry.resolveBusinessAnchorDate(now: now);
+    final todayStart = DateTime(baseDay.year, baseDay.month, baseDay.day, 0, 0, 0);
+    final todayEnd = DateTime(baseDay.year, baseDay.month, baseDay.day, 23, 59, 59);
 
     setState(() {
       _preset = preset;

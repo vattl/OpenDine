@@ -15,12 +15,25 @@ import '../../cashier_settings/presentation/cashier_settings_shared.dart';
 import '../../cashier_shell/presentation/cashier_approval_dialog.dart';
 import '../../cashier_shell/presentation/cashier_components.dart';
 import '../../cashier_shell/presentation/cashier_section_visibility.dart';
+import '../../../core/admin_api_client.dart' show ApiException;
 import '../../../core/cashier_operation_audit.dart';
 import '../../pos/presentation/pos_notice_dialog.dart';
 import '../data/cashier_bill_repository.dart';
 import '../domain/cashier_bill.dart';
+import '../domain/bill_void_models.dart';
 import 'cashier_bill_date_range_dialog.dart';
+import 'full_order_void_dialog.dart';
 import '../../cashier_shell/presentation/cashier_tokens.dart';
+
+class _UncheckoutDialogResult {
+  const _UncheckoutDialogResult({
+    required this.reason,
+    required this.offlineRefundConfirmed,
+  });
+
+  final String reason;
+  final bool offlineRefundConfirmed;
+}
 
 class CashierBillPage extends StatefulWidget {
   const CashierBillPage({
@@ -76,6 +89,7 @@ class _CashierBillPageState extends State<CashierBillPage>
   CashierBill? selectedBill;
   CashierBill? selectedBillDetail;
   bool detailLoading = false;
+  bool _testMarkLoading = false;
   CashierMemberProfile? memberProfile;
   List<MemberConsumptionRecord>? memberHistoryOrders;
   List<CashierPersonaTag>? memberPersonaTags;
@@ -83,6 +97,9 @@ class _CashierBillPageState extends State<CashierBillPage>
   final Set<String> _unmaskedOrderNos = <String>{};
 
   bool _initialRefundHandled = false;
+
+  bool get _isSuperAdmin =>
+      widget.isSuperAdmin || widget.permissions.contains('admin:super');
 
   @override
   void initState() {
@@ -203,9 +220,9 @@ class _CashierBillPageState extends State<CashierBillPage>
     for (final b in bills) {
       if (b.status == CashierBillStatus.success) {
         rev += b.paidAmount > 0 ? b.paidAmount : b.payableAmount;
+        disc += b.discountAmount;
         paid++;
       }
-      disc += b.discountAmount;
     }
     final cnt = bills.length;
     final avg = paid > 0 ? rev / paid : (cnt > 0 ? rev / cnt : 0.0);
@@ -393,12 +410,12 @@ class _CashierBillPageState extends State<CashierBillPage>
 
   Future<void> _refundBill(CashierBill bill) async {
     if (actionBusy) return;
-    final usesCashChannel = bill.hasCashChannel;
-    if (!usesCashChannel && bill.transactionId.trim().isEmpty) {
+    final usesManualChannel = bill.hasCashChannel || bill.hasOfflineChannels;
+    if (!usesManualChannel && bill.transactionId.trim().isEmpty) {
       await showPosNotice(
         context,
         title: '不可退款',
-        message: '该订单未记录可退款渠道（无交易单号且无现金支付），无法退款。',
+        message: '该订单未记录可退款渠道（无交易单号且无现金/线下收款渠道），无法退款。',
         tone: PosNoticeTone.warning,
       );
       return;
@@ -440,7 +457,7 @@ class _CashierBillPageState extends State<CashierBillPage>
           requiredRoles: '需店长或管理员现场授权',
         ),
         execute: (approvalToken) {
-          if (usesCashChannel) {
+          if (usesManualChannel) {
             return widget.repository.manualRefund(
               orderNo: bill.orderNo,
               refundAmount: result.amount,
@@ -476,8 +493,8 @@ class _CashierBillPageState extends State<CashierBillPage>
       await showPosNotice(
         context,
         title: '退款成功',
-        message: usesCashChannel
-            ? '已为订单 ${bill.orderNo} 人工退款 ¥${result.amount.toStringAsFixed(2)}（现金/组合单）。'
+        message: usesManualChannel
+            ? '已为订单 ${bill.orderNo} 人工退款 ¥${result.amount.toStringAsFixed(2)}（现金/线下收款/组合单）。'
             : '已成功为订单 ${bill.orderNo} 发起退款申请 ¥${result.amount.toStringAsFixed(2)}。',
         tone: PosNoticeTone.info,
       );
@@ -494,6 +511,49 @@ class _CashierBillPageState extends State<CashierBillPage>
     }
   }
 
+  Future<void> _syncWechatBill(CashierBill bill) async {
+    if (actionBusy) return;
+    actionBusy = true;
+    setState(() {});
+    try {
+      final result = await widget.repository.syncWechatPayment(bill.orderNo);
+      final code = result['code'];
+      final msg = result['msg'] ?? result['message'] ?? '微信支付对账完成';
+      if (code == 0 || code == null) {
+        await showPosNotice(
+          context,
+          title: '微信对账成功',
+          message: '',
+          tone: PosNoticeTone.success,
+        );
+        await _load(silent: true);
+        final refreshed = await widget.repository.loadBillDetail(bill);
+        if (mounted) {
+          setState(() {
+            selectedBill = refreshed;
+          });
+        }
+      } else {
+        await showPosNotice(
+          context,
+          title: '微信对账提示',
+          message: '',
+          tone: PosNoticeTone.warning,
+        );
+      }
+    } catch (e) {
+      await showPosNotice(
+        context,
+        title: '微信对账失败',
+        message: ''.replaceFirst('Exception: ', ''),
+        tone: PosNoticeTone.error,
+      );
+    } finally {
+      actionBusy = false;
+      if (mounted) setState(() {});
+    }
+  }
+
   Future<void> _uncheckoutBill(CashierBill bill) async {
     if (actionBusy) return;
     if (bill.isDailySettled) {
@@ -506,56 +566,269 @@ class _CashierBillPageState extends State<CashierBillPage>
       return;
     }
     final reasonController = TextEditingController();
-    final confirmed = await showDialog<bool>(
+    bool offlineConfirmed = false;
+    final hasOffline = bill.hasOfflineChannels;
+    final offlineAmt = bill.offlineAmount;
+    final onlineWechatAmt = bill.onlineWechatAmount;
+    final balanceAmt = bill.memberBalanceAmount;
+    final hasOnlineWechat = bill.hasOnlineWechat;
+    final hasBalance = bill.hasMemberBalance;
+
+    final dialogResult = await showDialog<_UncheckoutDialogResult>(
       context: context,
       barrierDismissible: false,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: const Text('反结账确认', style: TextStyle(fontWeight: FontWeight.bold)),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('确认对订单 ${bill.orderNo} 进行反结账吗？'),
-            const SizedBox(height: 6),
-            const Text(
-              '反结账将撤销付款、冲正账目并恢复桌台状态。',
-              style: TextStyle(fontSize: 13, color: Colors.grey),
-            ),
-            const SizedBox(height: 16),
-            TextField(
-              controller: reasonController,
-              autofocus: true,
-              decoration: const InputDecoration(
-                labelText: '反结账原因 *',
-                hintText: '请输入反结账原因（必填）',
-                border: OutlineInputBorder(),
+      builder: (ctx) => StatefulBuilder(
+        builder: (dialogCtx, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: Colors.red.shade50,
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Icon(Icons.undo, color: Colors.red, size: 20),
               ),
+              const SizedBox(width: 8),
+              const Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('反结账确认', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
+                  Text('撤销结账付款并恢复桌台状态', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                ],
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 520,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('订单编号: ', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                            Text(
+                              '实付: ¥',
+                              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: Colors.red),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            Text(
+                              '就餐桌台: ',
+                              style: const TextStyle(fontSize: 13, color: Colors.black54),
+                            ),
+                          ],
+                        ),
+                        if (bill.paymentChannels.isNotEmpty) ...[
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: bill.paymentChannels.map((c) {
+                              final isOff = c.code.toLowerCase().contains('offline') ||
+                                  c.code.toLowerCase() == 'cash' ||
+                                  c.label.contains('收款码') ||
+                                  c.label.contains('现金');
+                              return Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: isOff ? const Color(0xFFFFFBEB) : const Color(0xFFF0FDF4),
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(
+                                    color: isOff ? const Color(0xFFFDE68A) : const Color(0xFFBBF7D0),
+                                  ),
+                                ),
+                                child: Text(
+                                  '\: ¥',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: isOff ? const Color(0xFF92400E) : const Color(0xFF166534),
+                                  ),
+                                ),
+                              );
+                            }).toList(),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (hasOnlineWechat) ...[
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF0FDF4),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFFBBF7D0)),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.flash_on, color: Color(0xFF166534), size: 18),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '微信线上支付（¥\）将由系统调用官方退款接口自动原路全额退还顾客账户。',
+                              style: const TextStyle(fontSize: 12.5, color: Color(0xFF166534), fontWeight: FontWeight.w500),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  if (hasBalance) ...[
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF5F3FF),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFFDDD6FE)),
+                      ),
+                      child: Row(
+                        children: [
+                          const Icon(Icons.account_balance_wallet, color: Color(0xFF5B21B6), size: 18),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '会员余额支付（¥\）将由系统自动原路全额退还至会员钱包。',
+                              style: const TextStyle(fontSize: 12.5, color: Color(0xFF5B21B6), fontWeight: FontWeight.w500),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                  ],
+                  if (hasOffline) ...[
+                    Container(
+                      key: const Key('uncheckout-offline-warning-card'),
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFFBEB),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFFDE68A), width: 1.5),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.warning_amber_rounded, color: Color(0xFFD97706), size: 20),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  '包含线下实收款项（共 ¥\）',
+                                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13.5, color: Color(0xFF92400E)),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          const Text(
+                            '款项已直接进入商户个人收款码账户或柜台钱箱，系统无法通过接口自动退款。请收银员线下确认已将款项退还顾客后再提交反结账。',
+                            style: TextStyle(fontSize: 12, color: Color(0xFF78350F), height: 1.4),
+                          ),
+                          const SizedBox(height: 10),
+                          Container(
+                            key: const Key('uncheckout-offline-confirm-checkbox'),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFFEF3C7),
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(color: const Color(0xFFFCD34D)),
+                            ),
+                            child: InkWell(
+                              onTap: () => setDialogState(() => offlineConfirmed = !offlineConfirmed),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                child: Row(
+                                  children: [
+                                    Checkbox(
+                                      value: offlineConfirmed,
+                                      activeColor: const Color(0xFFD97706),
+                                      onChanged: (v) => setDialogState(() => offlineConfirmed = v ?? false),
+                                    ),
+                                    const Expanded(
+                                      child: Text(
+                                        '我已线下退还顾客款项并核对无误（必须勾选）',
+                                        style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Color(0xFF78350F)),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 14),
+                  ],
+                  TextField(
+                    controller: reasonController,
+                    autofocus: true,
+                    decoration: const InputDecoration(
+                      labelText: '反结账原因 *',
+                      hintText: '请输入反结账原因（必填）',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(ctx).pop(null),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () {
+                if (hasOffline && !offlineConfirmed) {
+                  ScaffoldMessenger.of(ctx).showSnackBar(
+                    const SnackBar(content: Text('请先线下退还顾客款项并勾选确认框')),
+                  );
+                  return;
+                }
+                if (reasonController.text.trim().isEmpty) {
+                  ScaffoldMessenger.of(ctx).showSnackBar(
+                    const SnackBar(content: Text('请输入反结账原因')),
+                  );
+                  return;
+                }
+                Navigator.of(ctx).pop(
+                  _UncheckoutDialogResult(
+                    reason: reasonController.text.trim(),
+                    offlineRefundConfirmed: offlineConfirmed,
+                  ),
+                );
+              },
+              child: const Text('确认反结账'),
             ),
           ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () {
-              if (reasonController.text.trim().isEmpty) {
-                ScaffoldMessenger.of(ctx).showSnackBar(
-                  const SnackBar(content: Text('请输入反结账原因')),
-                );
-                return;
-              }
-              Navigator.of(ctx).pop(true);
-            },
-            child: const Text('确认反结账'),
-          ),
-        ],
       ),
     );
-    if (confirmed != true || !mounted) return;
-    final reason = reasonController.text.trim();
+    if (dialogResult == null || !mounted) return;
+    final reason = dialogResult.reason;
+    final offlineRefundConfirmed = dialogResult.offlineRefundConfirmed;
     actionBusy = true;
     try {
       final executed = await runSensitiveWithApproval(
@@ -574,6 +847,7 @@ class _CashierBillPageState extends State<CashierBillPage>
         execute: (approvalToken) => widget.repository.unCheckout(
           orderNo: bill.orderNo,
           reason: reason,
+          offlineRefundConfirmed: offlineRefundConfirmed,
           approvalToken: approvalToken,
         ),
       );
@@ -591,16 +865,519 @@ class _CashierBillPageState extends State<CashierBillPage>
       await showPosNotice(
         context,
         title: '反结账失败',
-        message: '$e'.replaceFirst('Exception: ', ''),
+        message: e.toString().replaceFirst('Exception: ', ''),
         tone: PosNoticeTone.error,
       );
     } finally {
       actionBusy = false;
+      if (mounted) setState(() {});
+    }
+  }
+
+
+  Future<void> _onToggleTestMark(CashierBill bill) async {
+    if (actionBusy || _testMarkLoading) return;
+    if (!_isSuperAdmin) {
+      await showPosNotice(
+        context,
+        title: '权限不足',
+        message: '标记测试单属于最高管理级操作，仅超级管理员（admin:super）可执行。',
+        tone: PosNoticeTone.error,
+      );
+      return;
+    }
+    if (bill.isTest) {
+      await _showRemoveTestConfirmDialog(bill);
+    } else {
+      await _showMarkAsTestConfirmDialog(bill);
+    }
+  }
+
+  Future<void> _showMarkAsTestConfirmDialog(CashierBill bill) async {
+    bool rollbackMemberAssets = true;
+    final remarkController = TextEditingController(text: '收银台单笔标为测试单');
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          title: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF5F3FF),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFFDDD6FE)),
+                ),
+                child: const Icon(Icons.science_outlined, color: Color(0xFF7C3AED), size: 20),
+              ),
+              const SizedBox(width: 10),
+              const Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('标记为测试订单', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
+                  Text('从交班钱箱和日结财务报表中排除', style: TextStyle(fontSize: 12, color: Colors.grey)),
+                ],
+              ),
+            ],
+          ),
+          content: SizedBox(
+            width: 480,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF5F3FF),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFDDD6FE)),
+                    ),
+                    child: const Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(Icons.warning_amber_rounded, color: Color(0xFF7C3AED), size: 20),
+                        SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '财务统计排除说明：\n标为测试单后，该订单将从钱箱交班、日结对账和财务营收报表中剔除，不计入营业总额。',
+                            style: TextStyle(fontSize: 12.5, color: Color(0xFF5B21B6), height: 1.4),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text('订单编号: ' + bill.orderNo, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                            Text(
+                              '实收: ¥' + (bill.paidAmount > 0 ? bill.paidAmount.toStringAsFixed(2) : bill.payableAmount.toStringAsFixed(2)),
+                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF7C3AED)),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Text(
+                          '桌台场景: ' + (bill.tableNumber.isEmpty ? '堂食' : bill.tableNumber + ' 桌') + ' | 支付方式: ' + (bill.paymentMethod.isEmpty ? '未说明' : bill.paymentMethod),
+                          style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  InkWell(
+                    onTap: () {
+                      setDialogState(() {
+                        rollbackMemberAssets = !rollbackMemberAssets;
+                      });
+                    },
+                    borderRadius: BorderRadius.circular(6),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        children: [
+                          Checkbox(
+                            value: rollbackMemberAssets,
+                            activeColor: const Color(0xFF7C3AED),
+                            onChanged: (val) {
+                              setDialogState(() {
+                                rollbackMemberAssets = val ?? false;
+                              });
+                            },
+                          ),
+                          const Expanded(
+                            child: Text(
+                              '回滚已扣减的会员资产（储值/积分）',
+                              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  TextField(
+                    controller: remarkController,
+                    decoration: const InputDecoration(
+                      labelText: '操作备注说明（可选）',
+                      border: OutlineInputBorder(),
+                      contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    ),
+                    style: const TextStyle(fontSize: 13),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop(false),
+              child: const Text('取消'),
+            ),
+            ElevatedButton(
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF7C3AED),
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+              ),
+              onPressed: () => Navigator.of(dialogCtx).pop(true),
+              child: const Text('确认标为测试'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    setState(() => _testMarkLoading = true);
+    try {
+      await widget.repository.toggleTestMark(
+        orderId: bill.id,
+        targetIsTest: true,
+        rollbackMemberAssets: rollbackMemberAssets,
+        remark: remarkController.text.trim().isNotEmpty ? remarkController.text.trim() : null,
+      );
+      if (mounted) {
+        showPosNotice(
+          context,
+          title: '已标为测试单',
+          message: '已从钱箱交班和日结统计中排除。',
+          tone: PosNoticeTone.success,
+        );
+        final updated = bill.copyWith(isTest: true);
+        setState(() {
+          if (selectedBill?.id == bill.id) selectedBill = updated;
+          if (selectedBillDetail?.id == bill.id) selectedBillDetail = updated;
+        });
+        _load(silent: true);
+      }
+    } catch (e) {
+      if (mounted) {
+        showPosNotice(
+          context,
+          title: '操作失败',
+          message: e.toString().replaceFirst('Exception: ', ''),
+          tone: PosNoticeTone.error,
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _testMarkLoading = false);
+      }
+    }
+  }
+
+  Future<void> _showRemoveTestConfirmDialog(CashierBill bill) async {
+    final remarkController = TextEditingController(text: '移出测试单恢复统计');
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogCtx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: Row(
+          children: [
+            Container(
+              padding: const EdgeInsets.all(6),
+              decoration: BoxDecoration(
+                color: const Color(0xFFECFDF5),
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: const Color(0xFFA7F3D0)),
+              ),
+              child: const Icon(Icons.restore_rounded, color: Color(0xFF059669), size: 20),
+            ),
+            const SizedBox(width: 10),
+            const Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('移出测试订单', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 17)),
+                Text('重新纳入钱箱与日结财务统计', style: TextStyle(fontSize: 12, color: Colors.grey)),
+              ],
+            ),
+          ],
+        ),
+        content: SizedBox(
+          width: 480,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFECFDF5),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFA7F3D0)),
+                  ),
+                  child: const Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(Icons.check_circle_outline, color: Color(0xFF059669), size: 20),
+                      SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          '财务恢复提示：\n将该订单恢复为正常业务订单，重新纳入钱箱流水、日结交班和财务报表统计。',
+                          style: TextStyle(fontSize: 12.5, color: Color(0xFF065F46), height: 1.4),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: const Color(0xFFE2E8F0)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text('订单编号: ' + bill.orderNo, style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                          Text(
+                            '金额: ¥' + (bill.paidAmount > 0 ? bill.paidAmount.toStringAsFixed(2) : bill.payableAmount.toStringAsFixed(2)),
+                            style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Color(0xFF059669)),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '恢复后将重新计入营业总额与支付方式分类对账。',
+                        style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: remarkController,
+                  decoration: const InputDecoration(
+                    labelText: '恢复说明备注（可选）',
+                    border: OutlineInputBorder(),
+                    contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  ),
+                  style: const TextStyle(fontSize: 13),
+                ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            child: const Text('取消'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF059669),
+              foregroundColor: Colors.white,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+            ),
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            child: const Text('确认恢复'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmed != true) return;
+
+    setState(() => _testMarkLoading = true);
+    try {
+      await widget.repository.toggleTestMark(
+        orderId: bill.id,
+        targetIsTest: false,
+        remark: remarkController.text.trim().isNotEmpty ? remarkController.text.trim() : null,
+      );
+      if (mounted) {
+        showPosNotice(
+          context,
+          title: '已恢复为正常订单',
+          message: '已重新纳入财务统计。',
+          tone: PosNoticeTone.success,
+        );
+        final updated = bill.copyWith(isTest: false);
+        setState(() {
+          if (selectedBill?.id == bill.id) selectedBill = updated;
+          if (selectedBillDetail?.id == bill.id) selectedBillDetail = updated;
+        });
+        _load(silent: true);
+      }
+    } catch (e) {
+      if (mounted) {
+        showPosNotice(
+          context,
+          title: '操作失败',
+          message: e.toString().replaceFirst('Exception: ', ''),
+          tone: PosNoticeTone.error,
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _testMarkLoading = false);
+      }
+    }
+  }
+
+  Future<void> _voidBill(CashierBill bill) async {
+    if (actionBusy) return;
+    if (bill.orderNo.trim().isEmpty) {
+      await showPosNotice(
+        context,
+        title: '无法全单退单',
+        message: '订单号缺失，无法发起全单退单。',
+        tone: PosNoticeTone.error,
+      );
+      return;
+    }
+    actionBusy = true;
+    if (mounted) setState(() {});
+
+    BillVoidPreviewResult preview;
+    try {
+      preview = await widget.repository.previewVoidOrder(orderNo: bill.orderNo);
+    } catch (e) {
+      actionBusy = false;
+      if (mounted) setState(() {});
+      await showPosNotice(
+        context,
+        title: '全单退单预检失败',
+        message: e.toString().replaceFirst('Exception: ', ''),
+        tone: PosNoticeTone.error,
+      );
+      return;
+    } finally {
+      actionBusy = false;
+      if (mounted) setState(() {});
+    }
+
+    if (!preview.canVoid && preview.blockers.isNotEmpty) {
+      await showPosNotice(
+        context,
+        title: '暂不可全单退单',
+        message: preview.blockers.join('\n'),
+        tone: PosNoticeTone.warning,
+      );
+      return;
+    }
+
+    final dialogResult = await showDialog<FullOrderVoidDialogResult>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => FullOrderVoidDialog(
+        preview: preview,
+        tableLabel: bill.tableNumber.trim().isNotEmpty
+            ? '${bill.tableNumber.trim()} 桌'
+            : '',
+      ),
+    );
+
+    if (dialogResult == null || !mounted) return;
+    final reason = dialogResult.reason;
+    final offlineRefundConfirmed = dialogResult.offlineRefundConfirmed;
+    actionBusy = true;
+    if (mounted) setState(() {});
+
+    try {
+      BillVoidSubmitResult? voidResult;
+      final executed = await runSensitiveWithApproval(
+        context: context,
+        repository: widget.approvalRepository,
+        request: CashierApprovalRequest(
+          title: '全单退单审批',
+          permission: refundPermission,
+          permissionLabel: '全单退单 / 退款',
+          bizType: 'ORDER',
+          bizId: bill.orderNo,
+          amount: preview.remainingRefundAmount > 0
+              ? preview.remainingRefundAmount
+              : null,
+          reason: reason,
+          requiredRoles: '需店长或管理员现场授权',
+        ),
+        execute: (approvalToken) async {
+          voidResult = await widget.repository.submitVoidOrder(
+            orderNo: bill.orderNo,
+            reason: reason,
+            stockAction: dialogResult.stockAction.wireValue,
+            offlineRefundConfirmed: offlineRefundConfirmed,
+            approvalToken: approvalToken,
+          );
+        },
+      );
+      if (!executed || !mounted) return;
+      _closeDetail();
+      await _load();
+      if (!mounted || voidResult?.isCompleted == true) return;
+      final (title, message) = switch (voidResult?.status.toUpperCase()) {
+        'PROCESSING' => (
+          '退单处理中',
+          '订单 ${bill.orderNo} 正在核验退款和关联资源，请稍后查询工单。',
+        ),
+        'MANUAL_INTERVENTION' => (
+          '退单需人工处理',
+          '请联系管理员核查订单 ${bill.orderNo} 的退款和关联资源。',
+        ),
+        _ => ('退单状态待确认', '请先核查订单 ${bill.orderNo} 的工单状态，勿重复退款。'),
+      };
+      final voidNo = voidResult?.voidNo.trim() ?? '';
+      await showPosNotice(
+        context,
+        title: title,
+        message: voidNo.isEmpty ? message : '$message\n工单编号 $voidNo',
+        tone: PosNoticeTone.warning,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      final reason = error is ApiException ? error.message.trim() : '';
+      await showPosNotice(
+        context,
+        title: '退单状态待确认',
+        message: reason.isEmpty
+            ? '请先核查工单状态，勿重复退款。'
+            : '$reason\n请先核查工单状态，勿重复退款。',
+        tone: PosNoticeTone.warning,
+      );
+    } finally {
+      actionBusy = false;
+      if (mounted) setState(() {});
     }
   }
 
   Future<void> _deleteBill(CashierBill bill) async {
     if (actionBusy) return;
+    if (!_isSuperAdmin) {
+      await showPosNotice(
+        context,
+        title: '权限不足',
+        message: '删除订单属于不可逆高危操作，仅超级管理员（admin:super）可执行。',
+        tone: PosNoticeTone.error,
+      );
+      return;
+    }
 
     if (bill.orderNo.trim().isEmpty) {
       await showPosNotice(
@@ -1073,7 +1850,7 @@ class _CashierBillPageState extends State<CashierBillPage>
           onResume: b.canResumeTable && widget.onResumeTable != null
               ? () => widget.onResumeTable!(b)
               : null,
-          onDelete: widget.isSuperAdmin && b.id > 0
+          onDelete: _isSuperAdmin && b.id > 0
               ? () => _deleteBill(b)
               : null,
         );
@@ -1106,7 +1883,16 @@ class _CashierBillPageState extends State<CashierBillPage>
         widget.isSuperAdmin || _anyOf({refundPermission, '$refundPermission:approve'});
     final _canPrintReceipt =
         widget.isSuperAdmin || _anyOf({'cashier:operate', 'bill:print', 'order:print'});
-    final _canDelete = widget.isSuperAdmin;
+    final _canDelete = _isSuperAdmin;
+    final _canVoid =
+        widget.isSuperAdmin ||
+        _anyOf({
+          'cashier:operate',
+          'order:operate',
+          refundPermission,
+          '$refundPermission:approve',
+        });
+    final canPerformVoid = bill.status != CashierBillStatus.cancelled;
     final _canUncheckout =
         widget.isSuperAdmin || _anyOf({reopenPermission, '$reopenPermission:approve'});
 
@@ -1151,12 +1937,18 @@ class _CashierBillPageState extends State<CashierBillPage>
             onPrint: () => _printReceiptDirectly(bill),
             onPreviewPrint: () => _previewReceipt(bill),
             onInvoice: () => _openInvoiceDialog(bill),
+            onToggleTestMark: _isSuperAdmin ? () => _onToggleTestMark(bill) : null,
+            testMarkLoading: _testMarkLoading,
+            onSyncWechat: () => _syncWechatBill(bill),
             canRefund: _canRefund,
             refundEnabled: canRefund,
             onRefund: () => _refundBill(bill),
             canUncheckout: _canUncheckout && _isSettled,
             uncheckoutEnabled: canPerformUncheckout,
             onUncheckout: () => _uncheckoutBill(bill),
+            canVoid: _canVoid && canPerformVoid,
+            voidEnabled: canPerformVoid,
+            onVoid: () => _voidBill(bill),
             canDelete: _canDelete,
             onDelete: () => _deleteBill(bill),
             onResumeTable: bill.canResumeTable && widget.onResumeTable != null
@@ -1511,7 +2303,7 @@ class _BillTopFilterBar extends StatelessWidget {
                     controller: searchController,
                     style: TextStyle(fontSize: 14, color: context.cashier.ink),
                     decoration: InputDecoration(
-                      hintText: '搜索单号 / 桌号 / 会员手机...',
+                      hintText: '搜索订单号 / 手机号 / 桌号...',
                       hintStyle: TextStyle(
                         color: context.cashier.inkMuted,
                         fontSize: 13,
@@ -1782,6 +2574,9 @@ class _BillCard extends StatelessWidget {
   }
 
   (String, Color) _getBadge(BuildContext context, CashierBill b) {
+    if (b.isTest) {
+      return ('测试单', const Color(0xFF6366F1));
+    }
     if (b.status == CashierBillStatus.refunded) {
       return ('已退款', const Color(0xFFEF4444));
     }
@@ -1820,12 +2615,18 @@ class _BillDetailTopBar extends StatelessWidget {
     required this.onPrint,
     required this.onPreviewPrint,
     required this.onInvoice,
+    this.onSyncWechat,
+    this.onToggleTestMark,
+    this.testMarkLoading = false,
     required this.canRefund,
     required this.refundEnabled,
     required this.onRefund,
     required this.canUncheckout,
     required this.uncheckoutEnabled,
     required this.onUncheckout,
+    required this.canVoid,
+    required this.voidEnabled,
+    required this.onVoid,
     required this.canDelete,
     required this.onDelete,
     this.onResumeTable,
@@ -1842,12 +2643,18 @@ class _BillDetailTopBar extends StatelessWidget {
   final VoidCallback onPrint;
   final VoidCallback onPreviewPrint;
   final VoidCallback onInvoice;
+  final VoidCallback? onSyncWechat;
+  final VoidCallback? onToggleTestMark;
+  final bool testMarkLoading;
   final bool canRefund;
   final bool refundEnabled;
   final VoidCallback onRefund;
   final bool canUncheckout;
   final bool uncheckoutEnabled;
   final VoidCallback onUncheckout;
+  final bool canVoid;
+  final bool voidEnabled;
+  final VoidCallback onVoid;
   final bool canDelete;
   final VoidCallback onDelete;
   final VoidCallback? onResumeTable;
@@ -1952,12 +2759,41 @@ class _BillDetailTopBar extends StatelessWidget {
               ),
             ),
           ),
-          const Spacer(),
+          if (bill.isTest) ...[
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF5F3FF),
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(color: const Color(0xFFDDD6FE)),
+              ),
+              child: const Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.science_outlined, size: 14, color: Color(0xFF7C3AED)),
+                  SizedBox(width: 4),
+                  Text(
+                    '测试单',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF7C3AED),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          const SizedBox(width: 8),
           // Right action buttons (matching UI061 compact industrial style)
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
               children: [
                 if (canPrint) ...[
                   _CompactBillButton(
@@ -1980,6 +2816,61 @@ class _BillDetailTopBar extends StatelessWidget {
                   variant: _CompactButtonVariant.secondary,
                   onPressed: onInvoice,
                 ),
+                const SizedBox(width: 8),
+                _CompactBillButton(
+                  key: const Key('bill-detail-sync-wechat-button'),
+                  label: '微信对账',
+                  icon: Icons.sync_rounded,
+                  height: 38,
+                  fontSize: 13.5,
+                  variant: _CompactButtonVariant.secondary,
+                  onPressed: onSyncWechat,
+                ),
+                if (onToggleTestMark != null) ...[
+                  const SizedBox(width: 8),
+                  SizedBox(
+                    key: const Key('bill-detail-toggle-test-button'),
+                    height: 38,
+                    child: OutlinedButton(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: bill.isTest ? const Color(0xFF059669) : const Color(0xFF7C3AED),
+                        backgroundColor: bill.isTest ? const Color(0xFFECFDF5) : const Color(0xFFF5F3FF),
+                        side: BorderSide(
+                          color: bill.isTest ? const Color(0xFFA7F3D0) : const Color(0xFFDDD6FE),
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        textStyle: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      onPressed: testMarkLoading ? null : onToggleTestMark,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (testMarkLoading) ...[
+                            const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                            const SizedBox(width: 5),
+                          ] else ...[
+                            Icon(
+                              bill.isTest ? Icons.restore_rounded : Icons.science_outlined,
+                              size: 16,
+                            ),
+                            const SizedBox(width: 5),
+                          ],
+                          Text(bill.isTest ? '移出测试' : '标为测试单'),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
                 if (canRefund) ...[
                   const SizedBox(width: 8),
                   SizedBox(
@@ -2033,6 +2924,23 @@ class _BillDetailTopBar extends StatelessWidget {
                     ),
                   ),
                 ],
+                if (canVoid) ...[
+                  const SizedBox(width: 8),
+                  Tooltip(
+                    message: bill.status == CashierBillStatus.cancelled
+                        ? '该订单已退单/作废'
+                        : '全单退单并终止账单，未结账释台/已结账全渠道原路退款',
+                    child: _CompactBillButton(
+                      key: const Key('bill-detail-void-button'),
+                      label: '全单退单',
+                      icon: Icons.cancel_presentation_rounded,
+                      height: 38,
+                      fontSize: 13.5,
+                      variant: _CompactButtonVariant.danger,
+                      onPressed: voidEnabled ? onVoid : null,
+                    ),
+                  ),
+                ],
                 if (canDelete) ...[
                   const SizedBox(width: 8),
                   _CompactBillButton(
@@ -2047,9 +2955,11 @@ class _BillDetailTopBar extends StatelessWidget {
               ],
             ),
           ),
-        ],
+        ),
       ),
-    );
+    ],
+  ),
+);
   }
 }
 

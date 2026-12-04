@@ -22,6 +22,7 @@ import java.util.stream.Collectors;
 
 @Service
 public class PaymentCapabilityService {
+    @Autowired(required=false) private CashierWechatAdmission merchantAdmission;
 
     private static final String DEFAULT_DISABLED_MSG = "请联系服务员结账";
 
@@ -44,7 +45,7 @@ public class PaymentCapabilityService {
 
     public ResolvedCapability resolve(Integer shopId) {
         int sid = PaymentConfigCache.normalizeShopId(shopId);
-        PaymentCapabilityEntity shopRow = configCache.getCapabilityRow(sid);
+        PaymentCapabilityEntity shopRow = merchantAdmission == null ? configCache.getCapabilityRow(sid) : loadRowFromDb(sid);
         PaymentCapabilityEntity globalRow = sid == PaymentConfigCache.GLOBAL_SHOP_ID
                 ? null
                 : configCache.getCapabilityRow(PaymentConfigCache.GLOBAL_SHOP_ID);
@@ -197,6 +198,9 @@ public class PaymentCapabilityService {
      * 判断收银端支付渠道或配置字段是否在指定门店生效。
      */
     public boolean isCashierPaymentMethodEnabled(Integer shopId, String paymentMethod) {
+        if (merchantAdmission != null && shopId != null && shopId > 0 && paymentMethod != null
+                && PaymentChannelCatalog.ONLINE_WECHAT.equals(PaymentChannelCatalog.codeFromPaymentMethod(paymentMethod))
+                && !merchantAdmission.allowsUnderLock(shopId)) return false;
         if (!StringUtils.hasText(paymentMethod)) {
             return false;
         }
@@ -392,7 +396,9 @@ public class PaymentCapabilityService {
         return out;
     }
 
+    @org.springframework.transaction.annotation.Transactional
     public PaymentCapabilityEntity upsert(int shopId, Map<String, Object> body) {
+        if (merchantAdmission != null && shopId > 0) merchantAdmission.lockStore(shopId);
         int sid = PaymentConfigCache.normalizeShopId(shopId);
         if (body != null && Boolean.TRUE.equals(requestedChannel(body, "miniProgram", "wechat"))
                 && !merchantConfigService.hasWechatMiniProgramPayReady(sid)) {
@@ -438,7 +444,15 @@ public class PaymentCapabilityService {
         } else {
             capabilityMapper.updateById(row);
         }
-        configCache.putCapability(sid, row);
+        if (org.springframework.transaction.support.TransactionSynchronizationManager.isSynchronizationActive()) {
+            final PaymentCapabilityEntity committed = row;
+            org.springframework.transaction.support.TransactionSynchronizationManager.registerSynchronization(
+                    new org.springframework.transaction.support.TransactionSynchronization() {
+                        @Override public void afterCommit() { configCache.putCapability(sid, committed); }
+                    });
+        } else {
+            configCache.putCapability(sid, row);
+        }
         return row;
     }
     private static void applyDefaults(PaymentCapabilityEntity row) {

@@ -1,11 +1,11 @@
 import 'dart:io';
 
-import 'package:admin_panel_flutter/src/features/kds_local/domain/cashier_kds_interaction_log.dart';
-import 'package:admin_panel_flutter/src/features/kds_local/presentation/cashier_kds_diagnostics_page.dart';
-import 'package:admin_panel_flutter/src/features/kds_local/runtime/cashier_kds_runtime.dart';
-import 'package:admin_panel_flutter/src/features/kds_local/runtime/cashier_kds_tls.dart';
-import 'package:admin_panel_flutter/src/features/kds_local/sync/admin_api_cashier_kds_proxy_client.dart';
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
+import 'package:pos_app/src/features/kds_local/domain/cashier_kds_interaction_log.dart';
+import 'package:pos_app/src/features/kds_local/presentation/cashier_kds_diagnostics_page.dart';
+import 'package:pos_app/src/features/kds_local/runtime/cashier_kds_runtime.dart';
+import 'package:pos_app/src/features/kds_local/runtime/cashier_kds_tls.dart';
+import 'package:pos_app/src/features/kds_local/sync/admin_api_cashier_kds_proxy_client.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

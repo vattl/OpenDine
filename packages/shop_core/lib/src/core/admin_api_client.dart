@@ -46,6 +46,7 @@ class AdminApiClient {
     Object? token = _sentinel,
     Object? shopId = _sentinel,
     Duration? requestTimeout,
+    Object? onUnauthorized = _sentinel,
   }) {
     return AdminApiClient(
       baseUrl: baseUrl ?? this.baseUrl,
@@ -54,6 +55,9 @@ class AdminApiClient {
       shopId: identical(shopId, _sentinel) ? this.shopId : shopId as int?,
       requestTimeout: requestTimeout ?? this.requestTimeout,
       debugLog: debugLog,
+      onUnauthorized: identical(onUnauthorized, _sentinel)
+          ? this.onUnauthorized
+          : onUnauthorized as void Function()?,
     );
   }
 

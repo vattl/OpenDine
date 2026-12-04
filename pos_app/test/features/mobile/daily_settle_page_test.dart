@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/core/api_contract.dart';
-import 'package:admin_panel_flutter/src/features/mobile/data/api_providers.dart';
-import 'package:admin_panel_flutter/src/features/mobile/presentation/daily_settle_page.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/core/api_contract.dart';
+import 'package:pos_app/src/features/mobile/data/api_providers.dart';
+import 'package:pos_app/src/features/mobile/presentation/daily_settle_page.dart';
 
 class _FakeDailyAdminApiClient extends Fake implements AdminApiClient {
   final Map<String, Object?> contextResponse;

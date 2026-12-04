@@ -265,6 +265,24 @@ public class CashierCollectionIntentService {
                 shopId, orderNo.trim());
     }
 
+    /** Pending leases can still receive delayed payment notifications. */
+    public boolean hasCollectionBlockingBalance(int shopId, String orderNo) {
+        return hasUnresolvedCollection(shopId, orderNo, false);
+    }
+
+    /** A confirmed but unapplied payment must survive for reconciliation. */
+    public boolean hasCollectionBlockingVoid(int shopId, String orderNo, boolean beforeCancellation) {
+        return hasUnresolvedCollection(shopId, orderNo, beforeCancellation);
+    }
+
+    private boolean hasUnresolvedCollection(int shopId, String orderNo, boolean allowPending) {
+        String terminal = allowPending ? "('PENDING','COMPLETED','CANCELLED')" : "('COMPLETED','CANCELLED')";
+        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM t_cashier_collection_intent "
+                        + "WHERE shop_id = ? AND order_no = ? AND (status IS NULL OR status NOT IN " + terminal + ")",
+                Integer.class, shopId, orderNo);
+        return count == null || count > 0;
+    }
+
     public static class AmbiguousCollectionException extends IllegalStateException {
         public AmbiguousCollectionException() { super("同金额存在多个收款意向，需人工核对"); }
     }

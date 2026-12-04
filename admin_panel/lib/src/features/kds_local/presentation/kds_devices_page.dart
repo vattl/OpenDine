@@ -430,7 +430,9 @@ class _KdsDevicesPageState extends State<KdsDevicesPage> {
     }
   }
 
-  Widget _buildLanPairingCard() {
+  Widget _buildLanPairingCard({
+    EdgeInsetsGeometry margin = const EdgeInsets.only(bottom: 16),
+  }) {
     final runtime = widget.kdsRuntime;
     final port = runtime?.lanPort ?? runtime?.configuredPort ?? 17026;
     final effectiveAddresses = _addresses.isNotEmpty
@@ -440,7 +442,7 @@ class _KdsDevicesPageState extends State<KdsDevicesPage> {
     final active = runtime != null && runtime.lanStatus == 'active';
 
     return Card(
-      margin: const EdgeInsets.only(bottom: 16),
+      margin: margin,
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(12),
@@ -853,9 +855,12 @@ class _KdsDevicesPageState extends State<KdsDevicesPage> {
   }
 
 
-  Widget _buildKdsQuickLoginCard(int shopId) {
+  Widget _buildKdsQuickLoginCard(
+    int shopId, {
+    EdgeInsetsGeometry margin = const EdgeInsets.only(bottom: 16),
+  }) {
     return Card(
-      margin: const EdgeInsets.only(bottom: 16),
+      margin: margin,
       elevation: 0,
       color: const Color(0xfff0fdf4),
       shape: RoundedRectangleBorder(
@@ -1054,11 +1059,45 @@ class _KdsDevicesPageState extends State<KdsDevicesPage> {
 
   @override
   Widget build(BuildContext context) {
+    final shopId = widget.currentShopId ?? widget.appState?.currentShopId ?? 1;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _buildKdsQuickLoginCard(widget.currentShopId ?? widget.appState?.currentShopId ?? 1),
-        if (widget.showLanPairing) _buildLanPairingCard(),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final sideBySide =
+                widget.showLanPairing && constraints.maxWidth >= 960;
+            if (sideBySide) {
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      flex: 5,
+                      child: _buildKdsQuickLoginCard(
+                        shopId,
+                        margin: EdgeInsets.zero,
+                      ),
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      flex: 7,
+                      child: _buildLanPairingCard(margin: EdgeInsets.zero),
+                    ),
+                  ],
+                ),
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildKdsQuickLoginCard(shopId),
+                if (widget.showLanPairing) _buildLanPairingCard(),
+              ],
+            );
+          },
+        ),
         Row(
           children: [
             Expanded(
@@ -1124,70 +1163,195 @@ class _KdsDevicesPageState extends State<KdsDevicesPage> {
       );
     }
     if (_devices.isEmpty) {
-      return Center(
+      return Container(
+        width: double.infinity,
+        decoration: BoxDecoration(
+          color: Theme.of(context).cardColor,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xffe5e7eb)),
+        ),
+        alignment: Alignment.center,
         child: Text(widget.canManage ? '暂无设备，点击右上角「绑定设备」添加' : '暂无已绑定设备'),
       );
     }
     return Card(
-      child: ListView.separated(
-        itemCount: _devices.length,
-        separatorBuilder: (_, __) => const Divider(height: 1),
-        itemBuilder: (context, index) {
-          final device = _devices[index];
-          final code = '${device['device_code'] ?? '—'}';
-          final name = '${device['device_name'] ?? ''}';
-          final screenTag = '${device['screen_tag'] ?? '—'}';
-          final tags = device['screen_tags'] as List<Object?>?;
-          final enabled = device['enabled'];
-          final enabledFlag = enabled is num
-              ? enabled.toInt() != 0
-              : enabled != false;
-          return ListTile(
-            dense: true,
-            onTap: widget.canManage ? () => _openForm(device) : null,
-            title: Text(
-              name.isEmpty ? code : '$name（$code）',
-              style: const TextStyle(fontWeight: FontWeight.w600),
-            ),
-            subtitle: Text(
-              '屏幕 $screenTag · 可见岗：${_tagsLabel(tags)}',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  enabledFlag ? Icons.check_circle : Icons.cancel,
-                  size: 18,
-                  color: enabledFlag ? Colors.green.shade600 : Colors.grey,
+      margin: EdgeInsets.zero,
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(12),
+        side: const BorderSide(color: Color(0xffe5e7eb)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth < 960) {
+            return ListView.separated(
+              itemCount: _devices.length,
+              separatorBuilder: (_, __) => const Divider(height: 1),
+              itemBuilder: (context, index) {
+                final device = _devices[index];
+                final code = '${device['device_code'] ?? '—'}';
+                final name = '${device['device_name'] ?? ''}';
+                final screenTag = '${device['screen_tag'] ?? '—'}';
+                final tags = device['screen_tags'] as List<Object?>?;
+                final enabled = device['enabled'];
+                final enabledFlag = enabled is num
+                    ? enabled.toInt() != 0
+                    : enabled != false;
+                return ListTile(
+                  dense: true,
+                  onTap: widget.canManage ? () => _openForm(device) : null,
+                  title: Text(
+                    name.isEmpty ? code : '$name（$code）',
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(
+                    '屏幕 $screenTag · 可见岗：${_tagsLabel(tags)}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        enabledFlag ? Icons.check_circle : Icons.cancel,
+                        size: 18,
+                        color: enabledFlag
+                            ? Colors.green.shade600
+                            : Colors.grey,
+                      ),
+                      if (widget.canManage) ...[
+                        const SizedBox(width: 4),
+                        IconButton(
+                          tooltip: '编辑',
+                          icon: Icon(
+                            Icons.edit_outlined,
+                            size: 18,
+                            color: Colors.grey.shade600,
+                          ),
+                          onPressed: () => _openForm(device),
+                        ),
+                        IconButton(
+                          tooltip: '删除',
+                          icon: Icon(
+                            Icons.delete_outline,
+                            size: 18,
+                            color: Colors.red.shade600,
+                          ),
+                          onPressed: () => _confirmDelete(device),
+                        ),
+                      ],
+                    ],
+                  ),
+                );
+              },
+            );
+          }
+          return SingleChildScrollView(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minWidth: constraints.maxWidth),
+                child: DataTable(
+                  showCheckboxColumn: false,
+                  headingRowHeight: 44,
+                  dataRowMinHeight: 50,
+                  dataRowMaxHeight: 58,
+                  columns: const [
+                    DataColumn(label: Text('设备名称 / 编码')),
+                    DataColumn(label: Text('屏幕模式')),
+                    DataColumn(label: Text('可见烤制岗 (D026)')),
+                    DataColumn(label: Text('启用状态')),
+                    DataColumn(label: Text('操作')),
+                  ],
+                  rows: [
+                    for (final device in _devices)
+                      _buildDeviceRow(device),
+                  ],
                 ),
-                if (widget.canManage) ...[
-                  const SizedBox(width: 4),
-                  IconButton(
-                    tooltip: '编辑',
-                    icon: Icon(
-                      Icons.edit_outlined,
-                      size: 18,
-                      color: Colors.grey.shade600,
-                    ),
-                    onPressed: () => _openForm(device),
-                  ),
-                  IconButton(
-                    tooltip: '删除',
-                    icon: Icon(
-                      Icons.delete_outline,
-                      size: 18,
-                      color: Colors.red.shade600,
-                    ),
-                    onPressed: () => _confirmDelete(device),
-                  ),
-                ],
-              ],
+              ),
             ),
           );
         },
       ),
+    );
+  }
+
+  DataRow _buildDeviceRow(Map<String, Object?> device) {
+    final code = '${device['device_code'] ?? '—'}';
+    final name = '${device['device_name'] ?? ''}';
+    final screenTag = '${device['screen_tag'] ?? '—'}';
+    final tags = device['screen_tags'] as List<Object?>?;
+    final enabled = device['enabled'];
+    final enabledFlag = enabled is num
+        ? enabled.toInt() != 0
+        : enabled != false;
+    return DataRow(
+      onSelectChanged: widget.canManage ? (_) => _openForm(device) : null,
+      cells: [
+        DataCell(
+          Text(
+            name.isEmpty ? code : '$name（$code）',
+            style: const TextStyle(fontWeight: FontWeight.w600),
+          ),
+        ),
+        DataCell(Text('屏幕 $screenTag')),
+        DataCell(Text('可见岗：${_tagsLabel(tags)}')),
+        DataCell(
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                enabledFlag ? Icons.check_circle : Icons.cancel,
+                size: 18,
+                color: enabledFlag ? Colors.green.shade600 : Colors.grey,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                enabledFlag ? '已启用' : '已停用',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: enabledFlag
+                      ? Colors.green.shade700
+                      : Colors.grey.shade600,
+                ),
+              ),
+            ],
+          ),
+        ),
+        DataCell(
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (widget.canManage) ...[
+                IconButton(
+                  tooltip: '编辑',
+                  icon: Icon(
+                    Icons.edit_outlined,
+                    size: 18,
+                    color: Colors.grey.shade600,
+                  ),
+                  onPressed: () => _openForm(device),
+                ),
+                IconButton(
+                  tooltip: '删除',
+                  icon: Icon(
+                    Icons.delete_outline,
+                    size: 18,
+                    color: Colors.red.shade600,
+                  ),
+                  onPressed: () => _confirmDelete(device),
+                ),
+              ] else
+                Text(
+                  '只读',
+                  style: TextStyle(fontSize: 12, color: Colors.grey.shade500),
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

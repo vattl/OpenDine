@@ -3,6 +3,8 @@ package com.lanf.entity;
 import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.baomidou.mybatisplus.annotation.TableField;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import lombok.Data;
 
 import java.util.Date;
@@ -28,4 +30,12 @@ public class InviteRecord {
     private Date first_order_reward_time;
     /** 触发首单余额奖励的订单号 */
     private String first_order_no;
+
+    /** Internal event-role authority: NULL historical unknown, 0 unissued, positive persisted user-coupon ID issued. */
+    @JsonIgnore
+    @TableField(exist = false)
+    private Long inviter_user_coupon_id;
+    @JsonIgnore
+    @TableField(exist = false)
+    private Long invitee_user_coupon_id;
 }

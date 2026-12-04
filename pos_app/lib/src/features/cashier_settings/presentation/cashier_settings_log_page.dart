@@ -29,6 +29,7 @@ class CashierSettingsLogPage extends StatefulWidget {
     required this.storeName,
     this.currentShopId,
     this.permissions = const {},
+    this.isSuperAdmin = false,
   });
 
   final AdminApiClient? client;
@@ -36,6 +37,7 @@ class CashierSettingsLogPage extends StatefulWidget {
   final String storeName;
   final int? currentShopId;
   final Set<String> permissions;
+  final bool isSuperAdmin;
 
   @override
   State<CashierSettingsLogPage> createState() => _CashierSettingsLogPageState();

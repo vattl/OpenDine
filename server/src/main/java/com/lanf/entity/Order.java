@@ -46,6 +46,11 @@ public class Order {
     /** 结账状态 success/unsettled/cancelled；是否发生过退款看 refund_amount */
     private String transac_status;
 
+    /** 是否为测试数据: 0否, 1是；测试数据在交班及日结中彻底排除 */
+    @JsonProperty("is_test")
+    @JsonAlias({"isTest"})
+    private Integer is_test;
+
     /** 挂单状态：0未挂单 1挂单中 */
     private Integer hang_status;
 
@@ -167,6 +172,9 @@ public class Order {
     @TableField(exist = false)
     private Long takeout_delivery_id;
 
+    @TableField(exist = false)
+    private CourierCancellationView takeout_cancellation;
+
     /** 配送费（元），与 t_takeout_delivery.delivery_fee 一致；无扩展时为 null（非表字段） */
     @TableField(exist = false)
     private Double delivery_fee;
@@ -233,5 +241,46 @@ public class Order {
     @JsonProperty("collection_session_id")
     @JsonAlias({"collectionSessionId", "session_id", "sessionId"})
     private String collectionSessionId;
+
+    /** 是否堂食提前预定单：0否，1是（WI-147） */
+    @JsonProperty("is_reservation")
+    @JsonAlias({"isReservation"})
+    private Integer is_reservation;
+
+    /** 堂食预约到店时间（30分钟粒度） */
+    @JsonProperty("reservation_time")
+    @JsonAlias({"reservationTime"})
+    @JsonSerialize(using = CustomDateTimeSerializer.class)
+    private Date reservation_time;
+
+    /** 预定联系人姓名（选填） */
+    @JsonProperty("reservation_contact_name")
+    @JsonAlias({"reservationContactName"})
+    private String reservation_contact_name;
+
+    /** 预定预留手机号（选填） */
+    @JsonProperty("reservation_contact_phone")
+    @JsonAlias({"reservationContactPhone"})
+    private String reservation_contact_phone;
+
+    /** 预定单是否已支付并锁定菜品库存：0未锁，1已锁 */
+    @JsonProperty("reservation_stock_locked")
+    @JsonAlias({"reservationStockLocked"})
+    private Integer reservation_stock_locked;
+
+    /** 收银端手动接单确认到店时间 */
+    @JsonProperty("reservation_accepted_at")
+    @JsonAlias({"reservationAcceptedAt"})
+    @JsonSerialize(using = CustomDateTimeSerializer.class)
+    private Date reservation_accepted_at;
+
+    /** 收银端手动接单管理员 ID */
+    @JsonProperty("reservation_accepted_by")
+    @JsonAlias({"reservationAcceptedBy"})
+    private Integer reservation_accepted_by;
+
+    public boolean isReservationOrder() {
+        return is_reservation != null && is_reservation == 1;
+    }
 
 }

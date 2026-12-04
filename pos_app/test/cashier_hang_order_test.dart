@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:admin_panel_flutter/src/features/pos/domain/hang_order_models.dart';
-import 'package:admin_panel_flutter/src/features/pos/presentation/pos_hang_order_dialog.dart';
-import 'package:admin_panel_flutter/src/features/pos/presentation/hang_order_pool_dialog.dart';
-import 'package:admin_panel_flutter/src/features/pos/data/pos_repository.dart';
+import 'package:pos_app/src/features/pos/domain/hang_order_models.dart';
+import 'package:pos_app/src/features/pos/presentation/pos_hang_order_dialog.dart';
+import 'package:pos_app/src/features/pos/presentation/hang_order_pool_dialog.dart';
+import 'package:pos_app/src/features/pos/data/pos_repository.dart';
 
 class _MockPosRepo implements PosRepository {
   List<HangOrderSummary> listToReturn = [];

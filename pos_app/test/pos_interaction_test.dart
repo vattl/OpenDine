@@ -1,4 +1,4 @@
-import 'package:admin_panel_flutter/src/features/pos/domain/pos_models.dart';
+import 'package:pos_app/src/features/pos/domain/pos_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

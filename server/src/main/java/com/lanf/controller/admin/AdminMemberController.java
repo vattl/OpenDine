@@ -32,8 +32,6 @@ import org.springframework.web.bind.annotation.*;
 import javax.servlet.http.HttpServletRequest;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.text.ParseException;
-import java.text.SimpleDateFormat;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
@@ -51,10 +49,45 @@ public class AdminMemberController {
     /** 与 C 端 {@code POST /order/recharge} 一致：单笔本金下限（元） */
     private static final BigDecimal MEMBER_RECHARGE_MIN_YUAN = new BigDecimal("50.00");
 
+    /** 后台人工充值单笔本金/赠送金上限（元） */
+    private static final BigDecimal MEMBER_RECHARGE_MAX_YUAN = new BigDecimal("50000.00");
+
+    /** 客户端幂等键最大长度 */
+    private static final int MAX_IDEMPOTENCY_KEY_LEN = 64;
+
     /** 充值列表排序字段白名单（防注入） */
     private static final Set<String> RECHARGE_SORT_COLUMNS = new HashSet<>(Arrays.asList(
             "id", "created_at", "updated_at", "pay_time",
             "recharge_amount", "gift_amount", "total_amount", "order_no"));
+
+    @Autowired(required = false)
+    private com.lanf.service.IShopService shopService;
+
+    private static class CachedMemberStats {
+        final long expiresAt;
+        final int memberCount;
+        final int todayNewCount;
+        final Double totalBalance;
+        final Double totalPoints;
+
+        CachedMemberStats(long ttlMs, int memberCount, int todayNewCount, Double totalBalance, Double totalPoints) {
+            this.expiresAt = System.currentTimeMillis() + ttlMs;
+            this.memberCount = memberCount;
+            this.todayNewCount = todayNewCount;
+            this.totalBalance = totalBalance;
+            this.totalPoints = totalPoints;
+        }
+
+        boolean isValid() {
+            return System.currentTimeMillis() < expiresAt;
+        }
+    }
+
+    private final java.util.concurrent.ConcurrentHashMap<String, CachedMemberStats> statsCache = new java.util.concurrent.ConcurrentHashMap<>();
+
+    public void clearStatsCache() {
+        statsCache.clear();
+    }
 
     private static String strBodyField(Map<String, Object> body, String key) {
         if (body == null) {
@@ -81,7 +114,7 @@ public class AdminMemberController {
         }
     }
 
-    /** 解析金额：兼容 JSON 数字与字符串，避免 (String) 强转与非法格式导致 500 */
+    /** 解析金额：兼容 JSON 数字与字符串，拒绝 NaN/Infinity 与非法格式，避免 (String) 强转导致 500 */
     private static BigDecimal parseMoney(Object raw, String fieldLabel) {
         if (raw == null) {
             return null;
@@ -91,7 +124,11 @@ public class AdminMemberController {
                 return ((BigDecimal) raw).setScale(2, RoundingMode.HALF_UP);
             }
             if (raw instanceof Number) {
-                return BigDecimal.valueOf(((Number) raw).doubleValue()).setScale(2, RoundingMode.HALF_UP);
+                double d = ((Number) raw).doubleValue();
+                if (!Double.isFinite(d)) {
+                    throw new IllegalArgumentException(fieldLabel + " 必须为有限数值：" + raw);
+                }
+                return BigDecimal.valueOf(d).setScale(2, RoundingMode.HALF_UP);
             }
             String s = raw.toString().trim();
             if (s.isEmpty()) {
@@ -102,6 +139,79 @@ public class AdminMemberController {
             throw new IllegalArgumentException(fieldLabel + " 格式非法：" + raw);
         }
     }
+
+    private static String extractIdempotencyKey(Map<String, Object> body) {
+        String key = strBodyField(body, "idempotency_key");
+        if (key == null) {
+            key = strBodyField(body, "idempotencyKey");
+        }
+        if (key == null) {
+            key = strBodyField(body, "requestId");
+        }
+        if (key != null && key.length() > MAX_IDEMPOTENCY_KEY_LEN) {
+            throw new IllegalArgumentException("idempotency_key 长度不能超过 " + MAX_IDEMPOTENCY_KEY_LEN + " 个字符");
+        }
+        return key;
+    }
+
+    private static String resolvePaymentMethod(Map<String, Object> body) {
+        String raw = strBodyField(body, "payment_method");
+        if (raw == null) {
+            raw = strBodyField(body, "paymentMethod");
+        }
+        if (raw == null) {
+            return MemberRecharge.PAYMENT_METHOD_OTHER;
+        }
+        String upper = raw.toUpperCase(Locale.ROOT);
+        if (!MemberRecharge.VALID_PAYMENT_METHODS.contains(upper)) {
+            throw new IllegalArgumentException("不支持的支付方式 payment_method：" + raw
+                    + "，仅支持 CASH/WECHAT/ALIPAY/CARD/OTHER");
+        }
+        return upper;
+    }
+
+    private static BigDecimal nzMoney(BigDecimal v) {
+        return v == null ? BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP) : v.setScale(2, RoundingMode.HALF_UP);
+    }
+
+    private static final java.time.format.DateTimeFormatter STRICT_DATETIME_FMT =
+            DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss")
+                    .withResolverStyle(java.time.format.ResolverStyle.STRICT);
+
+    private static final java.time.format.DateTimeFormatter STRICT_DATE_FMT =
+            DateTimeFormatter.ofPattern("uuuu-MM-dd")
+                    .withResolverStyle(java.time.format.ResolverStyle.STRICT);
+
+    private BigDecimal[] resolveUserBalances(User fallbackUser, BigDecimal deltaPrincipal, BigDecimal deltaGift) {
+        User latest = fallbackUser != null && fallbackUser.getId() != null ? userService.getById(fallbackUser.getId()) : null;
+        if (latest != null && latest.getBalance() != null) {
+            BigDecimal p = nzMoney(latest.getPrincipal_balance());
+            BigDecimal g = nzMoney(latest.getGift_balance());
+            BigDecimal b = nzMoney(latest.getBalance());
+            return new BigDecimal[]{b, p, g};
+        }
+        BigDecimal baseP = fallbackUser != null ? nzMoney(fallbackUser.getPrincipal_balance()) : nzMoney(null);
+        BigDecimal baseG = fallbackUser != null ? nzMoney(fallbackUser.getGift_balance()) : nzMoney(null);
+        BigDecimal p = baseP.add(nzMoney(deltaPrincipal)).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal g = baseG.add(nzMoney(deltaGift)).setScale(2, RoundingMode.HALF_UP);
+        return new BigDecimal[]{p.add(g).setScale(2, RoundingMode.HALF_UP), p, g};
+    }
+
+    private <T> T executeAdminMemberTx(java.util.function.Supplier<T> action) {
+        if (assetCoordinator != null) {
+            return assetCoordinator.executeInTransactionWithRetry(attempt -> action.get());
+        }
+        try {
+            return action.get();
+        } catch (com.lanf.service.support.MemberAssetCoordinator.OwnershipChainChangedException ex) {
+            throw new com.lanf.common.ApiException(409, "MEMBER_MERGE_CHAIN_CHANGED", "会员主副账号归属状态并发变更，请重试");
+        }
+    }
+
+    @Autowired(required = false)
+    private com.lanf.service.support.MemberAssetCoordinator assetCoordinator;
+    @Autowired(required = false)
+    private com.lanf.mapper.UserMapper userMapper;
 
     @Autowired
     private IOrderService orderService;
@@ -127,6 +237,59 @@ public class AdminMemberController {
     private com.lanf.service.IAdminShopAccessService adminShopAccessService;
     @Autowired
     private AdminOrderController adminOrderController;
+    @Autowired(required = false)
+    private com.lanf.service.IMemberMergeService memberMergeService;
+
+    /**
+     * 查询重复手机号会员账号列表
+     */
+    @GetMapping("/duplicates")
+    public R getDuplicateMembers() {
+        R denied = adminShopScopeGuard.requireHeadquarters();
+        if (denied != null) return denied;
+        if (memberMergeService == null) {
+            return R.error("会员合并服务未初始化");
+        }
+        return R.ok().put("data", memberMergeService.getDuplicateMembers());
+    }
+
+    /**
+     * 单组会员主次账号一键合并
+     */
+    @PostMapping("/merge")
+    @Transactional(rollbackFor = Exception.class)
+    public R mergeMember(@RequestBody Map<String, Object> body) {
+        R denied = adminShopScopeGuard.requireHeadquarters();
+        if (denied != null) return denied;
+        if (memberMergeService == null) {
+            return R.error("会员合并服务未初始化");
+        }
+        if (body == null) {
+            return R.error("请求参数不能为空");
+        }
+        Integer primaryUserId = body.get("primaryUserId") != null ? Integer.valueOf(body.get("primaryUserId").toString().trim()) : null;
+        Integer secondaryUserId = body.get("secondaryUserId") != null ? Integer.valueOf(body.get("secondaryUserId").toString().trim()) : null;
+        String reason = body.get("reason") != null ? body.get("reason").toString().trim() : "管理员手动合并";
+        if (primaryUserId == null || secondaryUserId == null) {
+            return R.error("主账号与次账号ID均不能为空");
+        }
+        return R.ok("会员合并成功").put("data", memberMergeService.mergeUsers(primaryUserId, secondaryUserId, "ADMIN", reason));
+    }
+
+    /**
+     * 全量治理历史重复会员
+     */
+    @PostMapping("/merge-all-duplicates")
+    @Transactional(rollbackFor = Exception.class)
+    public R mergeAllDuplicates() {
+        R denied = adminShopScopeGuard.requireHeadquarters();
+        if (denied != null) return denied;
+        if (memberMergeService == null) {
+            return R.error("会员合并服务未初始化");
+        }
+        int count = memberMergeService.mergeAllDuplicates("ADMIN");
+        return R.ok().put("mergedGroupsCount", count).put("data", java.util.Collections.singletonMap("mergedGroupsCount", count));
+    }
 
     /**
      * 会员列表分页与搜索（支持多门店隔离与全量模式）。
@@ -143,14 +306,20 @@ public class AdminMemberController {
             @RequestParam(required = false) String query,
             @RequestParam(required = false) String phone,
             @RequestParam(required = false) Integer shopId,
-            @RequestParam(required = false) Boolean allShops) {
+            @RequestParam(required = false) Boolean allShops,
+            @RequestParam(required = false, defaultValue = "false") Boolean includeStats,
+            @RequestParam(required = false) Boolean hasBalance,
+            @RequestParam(required = false) Integer minPoints) {
         Map<String, Object> body = new HashMap<>();
         body.put("pageNum", pageNum);
         body.put("pageSize", pageSize);
+        body.put("includeStats", Boolean.TRUE.equals(includeStats));
         if (query != null) body.put("query", query);
         if (phone != null) body.put("phone", phone);
         if (shopId != null) body.put("shopId", shopId);
         if (allShops != null) body.put("allShops", allShops);
+        if (hasBalance != null) body.put("hasBalance", hasBalance);
+        if (minPoints != null) body.put("minPoints", minPoints);
         return adminOrderController.getUserInfo(body);
     }
 
@@ -158,16 +327,19 @@ public class AdminMemberController {
      * 会员充值（对外只传手机号，后端内部用 openid 关联）
      */
     @PostMapping("/recharge")
-    @Transactional(rollbackFor = Exception.class)
-    @AuditLog(module = "member", action = "admin_member_recharge", target = "#p0['userId']")
+    @AuditLog(module = "member", action = "admin_member_recharge", target = "#p0['phone']")
     public R recharge(@RequestBody Map<String, Object> body) {
         String phone = strBodyField(body, "phone");
         if (phone == null) {
             return R.error("手机号不能为空");
         }
-        BigDecimal amount;
+        final BigDecimal amount;
+        final String paymentMethod;
+        final String idempotencyKey;
         try {
             amount = parseMoney(body != null ? body.get("amount") : null, "充值金额 amount");
+            paymentMethod = resolvePaymentMethod(body);
+            idempotencyKey = extractIdempotencyKey(body);
         } catch (IllegalArgumentException e) {
             return R.error(e.getMessage());
         }
@@ -180,13 +352,10 @@ public class AdminMemberController {
         if (amount.compareTo(MEMBER_RECHARGE_MIN_YUAN) < 0) {
             return R.error("会员充值单笔不得低于50元");
         }
-        // 根据手机号查用户，再取 openid 作为内部主键
-        User user = userService.getUserByPhone(phone);
-        if (user == null || user.getOpenid() == null || user.getOpenid().isEmpty()) {
-            return R.error("用户不存在或未绑定openid");
+        if (amount.compareTo(MEMBER_RECHARGE_MAX_YUAN) > 0) {
+            return R.error("会员充值单笔不得超过50000元");
         }
-
-        BigDecimal giftRecorded = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal giftParsed = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
         if (body != null && body.get("gift_amount") != null) {
             BigDecimal gift;
             try {
@@ -194,47 +363,140 @@ public class AdminMemberController {
             } catch (IllegalArgumentException e) {
                 return R.error(e.getMessage());
             }
-            if (gift != null && gift.compareTo(BigDecimal.ZERO) > 0) {
-                giftRecorded = gift;
+            if (gift != null) {
+                if (gift.compareTo(BigDecimal.ZERO) < 0) {
+                    return R.error("赠送金额不能为负数");
+                }
+                if (gift.compareTo(MEMBER_RECHARGE_MAX_YUAN) > 0) {
+                    return R.error("赠送金额单笔不得超过50000元");
+                }
+                giftParsed = gift;
             }
         }
+        final BigDecimal giftRecorded = giftParsed;
+
+        // 优先校验门店归属与操作权限，杜绝未授权手机号探测与无效锁等待
         Integer requestedShopId = parsePositiveInt(body != null ? body.get("shop_id") : null);
         int[] holder = new int[1];
         R guardR = adminShopScopeGuard.resolveTargetShopId(requestedShopId, holder);
         if (guardR != null) {
             return guardR;
         }
-        Integer rechargeShopId = holder[0];
+        final Integer rechargeShopId = holder[0];
         if (rechargeShopId == null || rechargeShopId <= 0) {
             return R.error(4003, "会员充值必须明确归属门店");
         }
-        if (!userService.addBalanceAndGift(user.getId(), amount, giftRecorded)) {
-            return R.error("写入用户本金/赠送金失败");
+        if (shopMemberWalletService == null) {
+            throw new com.lanf.common.ApiException(409, "WALLET_SERVICE_UNAVAILABLE", "门店会员钱包服务不可用");
         }
-        if (shopMemberWalletService != null) {
-            shopMemberWalletService.addBalance(user.getId(), rechargeShopId, amount, giftRecorded);
-        }
-        Integer operatorId = (Integer) httpServletRequest.getAttribute(com.lanf.interceptor.SysInterceptor.ATTR_ADMIN_ID);
-        Long drawerSessionId = null;
-        if (operatorId != null) {
-            com.lanf.entity.Shift activeShift = shiftService.getOne(new QueryWrapper<com.lanf.entity.Shift>()
-                    .eq("admin_id", operatorId)
-                    .eq("shop_id", rechargeShopId)
-                    .isNull("end_time")
-                    .orderByDesc("start_time")
-                    .last("LIMIT 1"), false);
-            if (activeShift != null) {
-                drawerSessionId = activeShift.getDrawer_session_id();
+
+        final Integer operatorId = (Integer) httpServletRequest.getAttribute(com.lanf.interceptor.SysInterceptor.ATTR_ADMIN_ID);
+        String customRemark = strBodyField(body, "remark");
+        final String remark = customRemark != null ? customRemark : ("后台人工充值，手机号 " + phone);
+
+        R response;
+        try {
+            response = executeAdminMemberTx(() -> {
+                User user = userService.getUserByPhone(phone);
+                if (user == null || user.getOpenid() == null || user.getOpenid().isEmpty()) {
+                    return R.error("用户不存在或未绑定openid");
+                }
+                if (idempotencyKey != null) {
+                    MemberRecharge existing = memberRechargeService.findByIdempotencyKey(idempotencyKey);
+                    if (existing != null) {
+                        return resolveRechargeIdempotentReplay(existing, user, rechargeShopId, amount, giftRecorded, paymentMethod);
+                    }
+                }
+                if (!userService.addBalanceAndGift(user.getId(), amount, giftRecorded)) {
+                    return R.error("写入用户本金/赠送金失败");
+                }
+                shopMemberWalletService.addBalance(user.getId(), rechargeShopId, amount, giftRecorded);
+                Long drawerSessionId = null;
+                if (operatorId != null && shiftService != null) {
+                    com.lanf.entity.Shift activeShift = shiftService.getOne(new QueryWrapper<com.lanf.entity.Shift>()
+                            .eq("admin_id", operatorId)
+                            .eq("shop_id", rechargeShopId)
+                            .isNull("end_time")
+                            .orderByDesc("start_time")
+                            .last("LIMIT 1"), false);
+                    if (activeShift != null) {
+                        drawerSessionId = activeShift.getDrawer_session_id();
+                    }
+                }
+                MemberRecharge saved = memberRechargeService.recordAdminEntry(
+                        user.getId(), user.getOpenid(), rechargeShopId,
+                        operatorId, drawerSessionId, amount, giftRecorded,
+                        MemberRecharge.BIZ_TYPE_RECHARGE, paymentMethod, idempotencyKey, remark);
+                BigDecimal[] bal = resolveUserBalances(user, amount, giftRecorded);
+                return R.ok()
+                        .put("rechargeId", saved != null ? saved.getId() : null)
+                        .put("bizType", MemberRecharge.BIZ_TYPE_RECHARGE)
+                        .put("paymentMethod", paymentMethod)
+                        .put("newBalance", bal[0])
+                        .put("principalBalance", bal[1])
+                        .put("giftBalance", bal[2])
+                        .put("idempotentReplay", false);
+            });
+        } catch (org.springframework.dao.DuplicateKeyException dup) {
+            if (idempotencyKey == null) {
+                throw new com.lanf.common.ApiException(409, "IDEMPOTENCY_CONFLICT", "重复提交检测到唯一键冲突，请刷新后重试");
             }
+            MemberRecharge existing = memberRechargeService.findByIdempotencyKey(idempotencyKey);
+            User replayUser = userService.getUserByPhone(phone);
+            if (existing != null && replayUser != null) {
+                return resolveRechargeIdempotentReplay(existing, replayUser, rechargeShopId, amount, giftRecorded, paymentMethod);
+            }
+            throw new com.lanf.common.ApiException(409, "IDEMPOTENCY_CONFLICT", "幂等键已存在且充值参数不一致");
         }
-        memberRechargeService.recordAdminSuccess(user.getId(), user.getOpenid(), rechargeShopId,
-                operatorId, drawerSessionId, amount, giftRecorded,
-                "后台人工充值，手机号 " + phone);
-        return R.ok();
+        if (Integer.valueOf(0).equals(response.get("code")) && !Boolean.TRUE.equals(response.get("idempotentReplay"))) {
+            clearStatsCache();
+        }
+        return response;
+    }
+
+    private R resolveRechargeIdempotentReplay(MemberRecharge existing, User user, Integer rechargeShopId,
+                                              BigDecimal amount, BigDecimal giftRecorded, String paymentMethod) {
+        String existingBiz = existing.getBiz_type() != null ? existing.getBiz_type() : MemberRecharge.BIZ_TYPE_RECHARGE;
+        String existingPay = existing.getPayment_method() != null ? existing.getPayment_method() : MemberRecharge.PAYMENT_METHOD_OTHER;
+        boolean matches = MemberRecharge.BIZ_TYPE_RECHARGE.equals(existingBiz)
+                && Objects.equals(existing.getUser_id(), user.getId())
+                && Objects.equals(existing.getShop_id(), rechargeShopId)
+                && existing.getRecharge_amount() != null && existing.getRecharge_amount().compareTo(amount) == 0
+                && nzMoney(existing.getGift_amount()).compareTo(giftRecorded) == 0
+                && Objects.equals(existingPay, paymentMethod);
+        if (!matches) {
+            throw new com.lanf.common.ApiException(409, "IDEMPOTENCY_CONFLICT", "幂等键已存在且充值参数不一致");
+        }
+        BigDecimal[] bal = resolveUserBalances(user, BigDecimal.ZERO, BigDecimal.ZERO);
+        return R.ok()
+                .put("rechargeId", existing.getId())
+                .put("bizType", MemberRecharge.BIZ_TYPE_RECHARGE)
+                .put("paymentMethod", existingPay)
+                .put("newBalance", bal[0])
+                .put("principalBalance", bal[1])
+                .put("giftBalance", bal[2])
+                .put("idempotentReplay", true);
     }
 
     /**
-     * 会员充值流水列表（分页、多条件筛选、排序）。
+     * 兼容旧 21 参数调用签名（供现有测试与内部调用委托）。
+     */
+    public R rechargeList(
+            String phone, String openid, Integer userId, String orderNo, String transactionId,
+            String channel, String status, Integer shopId, Boolean allShops,
+            String payTimeStart, String payTimeEnd, String createdStart, String createdEnd,
+            BigDecimal minRechargeAmount, BigDecimal maxRechargeAmount,
+            BigDecimal minTotalAmount, BigDecimal maxTotalAmount,
+            String sortField, String sortOrder, Integer page, Integer pageSize) {
+        return rechargeList(phone, openid, userId, orderNo, transactionId, channel, status,
+                null, null,
+                shopId, allShops, payTimeStart, payTimeEnd, createdStart, createdEnd,
+                minRechargeAmount, maxRechargeAmount, minTotalAmount, maxTotalAmount,
+                sortField, sortOrder, page, pageSize);
+    }
+
+    /**
+     * 会员充值流水列表（分页、多条件筛选、排序与汇总）。
      * <p>
      * 门店：若请求解析出当前 {@code X-Shop-Id} 且未传 {@code allShops=true}，则默认仅 {@code shop_id} 等于该店的记录；
      * 传 {@code shopId} 时优先生效精确按店筛选。{@code allShops=true} 时忽略门店上下文（总部视角）。
@@ -249,6 +511,8 @@ public class AdminMemberController {
             @RequestParam(required = false) String transactionId,
             @RequestParam(required = false) String channel,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) String bizType,
+            @RequestParam(required = false) String paymentMethod,
             @RequestParam(required = false) Integer shopId,
             @RequestParam(required = false) Boolean allShops,
             @RequestParam(required = false) String payTimeStart,
@@ -272,13 +536,100 @@ public class AdminMemberController {
         if (pageSize > 200) {
             pageSize = 200;
         }
-        QueryWrapper<MemberRecharge> q = new QueryWrapper<>();
+
+        // 先完成门店范围与权限鉴权，再按手机号查询会员，防止越权探测手机号存在性
+        Integer resolvedShopId = null;
+        if (Boolean.TRUE.equals(allShops)) {
+            R scopeError = adminShopScopeGuard.requireHeadquarters();
+            if (scopeError != null) {
+                return scopeError;
+            }
+        } else {
+            int[] targetShop = new int[1];
+            R scopeError = adminShopScopeGuard.resolveTargetShopId(shopId, targetShop);
+            if (scopeError != null) {
+                return scopeError;
+            }
+            if (targetShop[0] > 0) {
+                resolvedShopId = targetShop[0];
+            }
+        }
+
+        if (StringUtils.hasText(bizType)) {
+            String normalizedBizType = bizType.trim().toUpperCase(Locale.ROOT);
+            if (!MemberRecharge.BIZ_TYPE_RECHARGE.equals(normalizedBizType)
+                    && !MemberRecharge.BIZ_TYPE_ADMIN_DEDUCT.equals(normalizedBizType)) {
+                return R.error(400, "bizType 仅支持 RECHARGE 或 ADMIN_DEDUCT");
+            }
+        }
+        User resolvedPhoneUser = null;
         if (StringUtils.hasText(phone)) {
-            User u = userService.getUserByPhone(phone.trim());
-            if (u == null || !StringUtils.hasText(u.getOpenid())) {
+            resolvedPhoneUser = userService.getUserByPhone(phone.trim());
+            if (resolvedPhoneUser == null
+                    || (resolvedPhoneUser.getId() == null && !StringUtils.hasText(resolvedPhoneUser.getOpenid()))) {
                 return R.error("用户不存在或未绑定openid");
             }
-            q.eq("openid", u.getOpenid().trim());
+        }
+        com.lanf.entity.Shop resolvedShop = (shopService != null && resolvedShopId != null && resolvedShopId > 0)
+                ? shopService.getById(resolvedShopId)
+                : null;
+        java.time.LocalTime settleTime =
+                com.lanf.util.ShopBusinessWindowResolver.resolveSettleTimeOrDefault(resolvedShop);
+        Date payStart = parseBusinessDateTime(payTimeStart, false, settleTime);
+        Date payEnd = parseBusinessDateTime(payTimeEnd, true, settleTime);
+        if (payTimeStart != null && !payTimeStart.trim().isEmpty() && payStart == null) {
+            return R.error("payTimeStart 格式错误，支持 yyyy-MM-dd HH:mm:ss 或 yyyy-MM-dd");
+        }
+        if (payTimeEnd != null && !payTimeEnd.trim().isEmpty() && payEnd == null) {
+            return R.error("payTimeEnd 格式错误，支持 yyyy-MM-dd HH:mm:ss 或 yyyy-MM-dd");
+        }
+        Date cStart = parseBusinessDateTime(createdStart, false, settleTime);
+        Date cEnd = parseBusinessDateTime(createdEnd, true, settleTime);
+        if (createdStart != null && !createdStart.trim().isEmpty() && cStart == null) {
+            return R.error("createdStart 格式错误，支持 yyyy-MM-dd HH:mm:ss 或 yyyy-MM-dd");
+        }
+        if (createdEnd != null && !createdEnd.trim().isEmpty() && cEnd == null) {
+            return R.error("createdEnd 格式错误，支持 yyyy-MM-dd HH:mm:ss 或 yyyy-MM-dd");
+        }
+
+        QueryWrapper<MemberRecharge> q = buildRechargeListFilter(
+                resolvedPhoneUser, openid, userId, orderNo, transactionId, channel, status,
+                bizType, paymentMethod, resolvedShopId, payStart, payEnd, cStart, cEnd,
+                minRechargeAmount, maxRechargeAmount, minTotalAmount, maxTotalAmount);
+        applyRechargeListOrderBy(q, sortField, sortOrder);
+        IPage<MemberRecharge> pg = memberRechargeService.page(new Page<>(page, pageSize), q);
+        memberRechargeService.attachMemberPhones(pg.getRecords());
+
+        Map<String, Object> summary = computeRechargeListSummary(
+                resolvedPhoneUser, openid, userId, orderNo, transactionId, channel, status,
+                bizType, paymentMethod, resolvedShopId, payStart, payEnd, cStart, cEnd,
+                minRechargeAmount, maxRechargeAmount, minTotalAmount, maxTotalAmount);
+
+        return R.ok()
+                .put("list", pg.getRecords())
+                .put("total", pg.getTotal())
+                .put("page", pg.getCurrent())
+                .put("pageSize", pg.getSize())
+                .put("summary", summary);
+    }
+
+    private static QueryWrapper<MemberRecharge> buildRechargeListFilter(
+            User resolvedPhoneUser, String openid, Integer userId, String orderNo, String transactionId,
+            String channel, String status, String bizType, String paymentMethod, Integer resolvedShopId,
+            Date payStart, Date payEnd, Date cStart, Date cEnd,
+            BigDecimal minRechargeAmount, BigDecimal maxRechargeAmount,
+            BigDecimal minTotalAmount, BigDecimal maxTotalAmount) {
+        QueryWrapper<MemberRecharge> q = new QueryWrapper<>();
+        if (resolvedPhoneUser != null) {
+            Integer uid = resolvedPhoneUser.getId();
+            String oid = StringUtils.hasText(resolvedPhoneUser.getOpenid()) ? resolvedPhoneUser.getOpenid().trim() : null;
+            if (uid != null && uid > 0 && oid != null) {
+                q.and(w -> w.eq("user_id", uid).or().eq("openid", oid));
+            } else if (uid != null && uid > 0) {
+                q.eq("user_id", uid);
+            } else {
+                q.eq("openid", oid);
+            }
         } else if (StringUtils.hasText(openid)) {
             q.eq("openid", openid.trim());
         }
@@ -292,32 +643,33 @@ public class AdminMemberController {
             q.like("transaction_id", transactionId.trim());
         }
         if (StringUtils.hasText(channel)) {
-            q.eq("channel", channel.trim().toLowerCase());
+            q.eq("channel", channel.trim().toLowerCase(Locale.ROOT));
         }
         if (StringUtils.hasText(status)) {
-            q.eq("status", status.trim().toLowerCase());
+            q.eq("status", status.trim().toLowerCase(Locale.ROOT));
         }
-        Date payStart = parseDateTimeLoose(payTimeStart);
-        Date payEnd = parseDateTimeLoose(payTimeEnd);
-        if (payTimeStart != null && payStart == null) {
-            return R.error("payTimeStart 格式错误，支持 yyyy-MM-dd HH:mm:ss 或 yyyy-MM-dd");
+        if (StringUtils.hasText(bizType)) {
+            String bt = bizType.trim().toUpperCase(Locale.ROOT);
+            if (MemberRecharge.BIZ_TYPE_RECHARGE.equals(bt)) {
+                q.and(w -> w.eq("biz_type", MemberRecharge.BIZ_TYPE_RECHARGE)
+                        .or(n -> n.isNull("biz_type").gt("recharge_amount", BigDecimal.ZERO)));
+            } else if (MemberRecharge.BIZ_TYPE_ADMIN_DEDUCT.equals(bt)) {
+                q.and(w -> w.eq("biz_type", MemberRecharge.BIZ_TYPE_ADMIN_DEDUCT)
+                        .or(n -> n.isNull("biz_type").and(neg -> neg.lt("recharge_amount", BigDecimal.ZERO)
+                                .or().lt("gift_amount", BigDecimal.ZERO)
+                                .or().lt("total_amount", BigDecimal.ZERO))));
+            } else {
+                q.eq("biz_type", bt);
+            }
         }
-        if (payTimeEnd != null && payEnd == null) {
-            return R.error("payTimeEnd 格式错误，支持 yyyy-MM-dd HH:mm:ss 或 yyyy-MM-dd");
+        if (StringUtils.hasText(paymentMethod)) {
+            q.eq("payment_method", paymentMethod.trim().toUpperCase(Locale.ROOT));
         }
         if (payStart != null) {
             q.ge("pay_time", payStart);
         }
         if (payEnd != null) {
             q.le("pay_time", payEnd);
-        }
-        Date cStart = parseDateTimeLoose(createdStart);
-        Date cEnd = parseDateTimeLoose(createdEnd);
-        if (createdStart != null && cStart == null) {
-            return R.error("createdStart 格式错误，支持 yyyy-MM-dd HH:mm:ss 或 yyyy-MM-dd");
-        }
-        if (createdEnd != null && cEnd == null) {
-            return R.error("createdEnd 格式错误，支持 yyyy-MM-dd HH:mm:ss 或 yyyy-MM-dd");
         }
         if (cStart != null) {
             q.ge("created_at", cStart);
@@ -337,34 +689,79 @@ public class AdminMemberController {
         if (maxTotalAmount != null) {
             q.le("total_amount", maxTotalAmount);
         }
-        if (Boolean.TRUE.equals(allShops)) {
-            R scopeError = adminShopScopeGuard.requireHeadquarters();
-            if (scopeError != null) {
-                return scopeError;
-            }
-        } else {
-            int[] targetShop = new int[1];
-            R scopeError = adminShopScopeGuard.resolveTargetShopId(shopId, targetShop);
-            if (scopeError != null) {
-                return scopeError;
-            }
-            if (targetShop[0] > 0) {
-                int sid = targetShop[0];
-                // 后台人工充值历史流水 shop_id 可能为 NULL（旧数据未落门店），按渠道放开以免整店列表看不到 admin 记录
-                q.and(w -> w.eq("shop_id", sid)
-                        .or(n -> n.isNull("shop_id").eq("channel", "admin")));
-            }
+        if (resolvedShopId != null && resolvedShopId > 0) {
+            q.eq("shop_id", resolvedShopId);
         }
-        applyRechargeListOrderBy(q, sortField, sortOrder);
-        IPage<MemberRecharge> pg = memberRechargeService.page(new Page<>(page, pageSize), q);
+        return q;
+    }
+
+    private Map<String, Object> computeRechargeListSummary(
+            User resolvedPhoneUser, String openid, Integer userId, String orderNo, String transactionId,
+            String channel, String status, String bizType, String paymentMethod, Integer resolvedShopId,
+            Date payStart, Date payEnd, Date cStart, Date cEnd,
+            BigDecimal minRechargeAmount, BigDecimal maxRechargeAmount,
+            BigDecimal minTotalAmount, BigDecimal maxTotalAmount) {
+        long successCount = 0L;
+        BigDecimal principalTotal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal giftTotal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal creditedTotal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        long deductCount = 0L;
+        BigDecimal deductTotal = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+
         if (memberRechargeService != null) {
-            memberRechargeService.attachMemberPhones(pg.getRecords());
+            QueryWrapper<MemberRecharge> sq = buildRechargeListFilter(
+                    resolvedPhoneUser, openid, userId, orderNo, transactionId, channel, status,
+                    bizType, paymentMethod, resolvedShopId, payStart, payEnd, cStart, cEnd,
+                    minRechargeAmount, maxRechargeAmount, minTotalAmount, maxTotalAmount);
+            sq.select(
+                    "COALESCE(SUM(CASE WHEN status = 'success' AND (biz_type IS NULL OR biz_type = 'RECHARGE') AND recharge_amount > 0 THEN 1 ELSE 0 END), 0) AS success_count",
+                    "COALESCE(SUM(CASE WHEN status = 'success' AND (biz_type IS NULL OR biz_type = 'RECHARGE') AND recharge_amount > 0 THEN recharge_amount ELSE 0 END), 0) AS principal_total",
+                    "COALESCE(SUM(CASE WHEN status = 'success' AND (biz_type IS NULL OR biz_type = 'RECHARGE') AND recharge_amount > 0 THEN gift_amount ELSE 0 END), 0) AS gift_total",
+                    "COALESCE(SUM(CASE WHEN status = 'success' AND (biz_type IS NULL OR biz_type = 'RECHARGE') AND recharge_amount > 0 THEN total_amount ELSE 0 END), 0) AS credited_total",
+                    "COALESCE(SUM(CASE WHEN status = 'success' AND (biz_type = 'ADMIN_DEDUCT' OR recharge_amount < 0 OR gift_amount < 0 OR total_amount < 0) THEN 1 ELSE 0 END), 0) AS deduct_count",
+                    "COALESCE(SUM(CASE WHEN status = 'success' AND (biz_type = 'ADMIN_DEDUCT' OR recharge_amount < 0 OR gift_amount < 0 OR total_amount < 0) THEN ABS(total_amount) ELSE 0 END), 0) AS deduct_total"
+            );
+            List<Map<String, Object>> rows = memberRechargeService.listMaps(sq);
+            if (rows != null && !rows.isEmpty() && rows.get(0) != null) {
+                Map<String, Object> row = rows.get(0);
+                successCount = readMapBigDecimal(row, "success_count").longValue();
+                principalTotal = readMapBigDecimal(row, "principal_total").setScale(2, RoundingMode.HALF_UP);
+                giftTotal = readMapBigDecimal(row, "gift_total").setScale(2, RoundingMode.HALF_UP);
+                creditedTotal = readMapBigDecimal(row, "credited_total").setScale(2, RoundingMode.HALF_UP);
+                deductCount = readMapBigDecimal(row, "deduct_count").longValue();
+                deductTotal = readMapBigDecimal(row, "deduct_total").setScale(2, RoundingMode.HALF_UP);
+            }
         }
-        return R.ok()
-                .put("list", pg.getRecords())
-                .put("total", pg.getTotal())
-                .put("page", pg.getCurrent())
-                .put("pageSize", pg.getSize());
+        Map<String, Object> summary = new LinkedHashMap<>();
+        summary.put("successCount", successCount);
+        summary.put("principalTotal", principalTotal);
+        summary.put("giftTotal", giftTotal);
+        summary.put("creditedTotal", creditedTotal);
+        summary.put("deductCount", deductCount);
+        summary.put("deductTotal", deductTotal);
+        return summary;
+    }
+
+    private static BigDecimal readMapBigDecimal(Map<String, Object> row, String key) {
+        if (row == null || key == null) {
+            return BigDecimal.ZERO;
+        }
+        Object val = row.get(key);
+        if (val == null) {
+            for (Map.Entry<String, Object> e : row.entrySet()) {
+                if (e.getKey() != null && e.getKey().equalsIgnoreCase(key)) {
+                    val = e.getValue();
+                    break;
+                }
+            }
+        }
+        if (val == null) {
+            return BigDecimal.ZERO;
+        }
+        if (val instanceof BigDecimal) {
+            return (BigDecimal) val;
+        }
+        return new BigDecimal(val.toString());
     }
 
     private static void applyRechargeListOrderBy(QueryWrapper<MemberRecharge> q, String sortField, String sortOrder) {
@@ -380,21 +777,50 @@ public class AdminMemberController {
         }
     }
 
-    private static Date parseDateTimeLoose(String raw) {
+    /**
+     * 按门店营业切日解析时间筛选边界：
+     * - 纯日期 yyyy-MM-dd：起点补全为 D settle_time，终点补全为 (D+1) settle_time - 1秒（对齐 <= 闭区间与 MySQL DATETIME 秒级精度）；
+     * - 完整时间 yyyy-MM-dd HH:mm:ss：按原时刻精确解析。
+     */
+    private static Date parseBusinessDateTime(String raw, boolean endOfDay, java.time.LocalTime settleTime) {
         if (!StringUtils.hasText(raw)) {
             return null;
         }
         String txt = raw.trim();
-        String[] patterns = new String[]{"yyyy-MM-dd HH:mm:ss", "yyyy-MM-dd"};
-        for (String p : patterns) {
+        if (com.lanf.util.OrderListTimeRangeResolver.isPureDate(txt)) {
             try {
-                Date d = new SimpleDateFormat(p).parse(txt);
-                if ("yyyy-MM-dd".equals(p) && !txt.contains(":")) {
-                    return new Date(d.getTime() + 24L * 60L * 60L * 1000L - 1000L);
-                }
-                return d;
-            } catch (ParseException ignore) {
+                LocalDate d = LocalDate.parse(txt, STRICT_DATE_FMT);
+                java.time.LocalTime st = settleTime != null
+                        ? settleTime
+                        : com.lanf.util.ShopBusinessWindowResolver.DEFAULT_SETTLE_TIME;
+                java.time.LocalDateTime boundary = endOfDay
+                        ? d.plusDays(1).atTime(st).minusSeconds(1)
+                        : d.atTime(st);
+                return Date.from(boundary.atZone(ZoneId.systemDefault()).toInstant());
+            } catch (java.time.format.DateTimeParseException ignore) {
+                return null;
             }
+        }
+        return parseDateTimeLoose(raw, endOfDay);
+    }
+
+    private static Date parseDateTimeLoose(String raw, boolean endOfDay) {
+        if (!StringUtils.hasText(raw)) {
+            return null;
+        }
+        String txt = raw.trim();
+        try {
+            java.time.LocalDateTime dt = java.time.LocalDateTime.parse(txt, STRICT_DATETIME_FMT);
+            return Date.from(dt.atZone(ZoneId.systemDefault()).toInstant());
+        } catch (java.time.format.DateTimeParseException ignore) {
+        }
+        try {
+            LocalDate d = LocalDate.parse(txt, STRICT_DATE_FMT);
+            java.time.LocalDateTime boundary = endOfDay
+                    ? d.atTime(23, 59, 59)
+                    : d.atStartOfDay();
+            return Date.from(boundary.atZone(ZoneId.systemDefault()).toInstant());
+        } catch (java.time.format.DateTimeParseException ignore) {
         }
         return null;
     }
@@ -403,23 +829,23 @@ public class AdminMemberController {
      * 后台扣减用户余额（按手机号定位用户）
      */
     @PostMapping("/balance/deduct")
-    @Transactional(rollbackFor = Exception.class)
-    @AuditLog(module = "member", action = "admin_member_balance_deduct", target = "#p0['userId']")
+    @AuditLog(module = "member", action = "admin_member_balance_deduct", target = "#p0['phone']")
     public R deductBalance(@RequestBody Map<String, Object> body) {
-        String reason = strBodyField(body, "reason");
-        if (reason == null) {
-            reason = strBodyField(body, "remark");
+        String rawReason = strBodyField(body, "reason");
+        if (rawReason == null) {
+            rawReason = strBodyField(body, "remark");
         }
-        if (reason == null || reason.trim().isEmpty()) {
+        if (rawReason == null || rawReason.trim().isEmpty()) {
             return R.error("扣减原因不能为空");
         }
+        final String reason = rawReason.trim();
         Integer requestedShopId = parsePositiveInt(body != null ? body.get("shop_id") : null);
         int[] holder = new int[1];
         R guardR = adminShopScopeGuard.resolveTargetShopId(requestedShopId, holder);
         if (guardR != null) {
             return guardR;
         }
-        Integer deductShopId = holder[0];
+        final Integer deductShopId = holder[0];
         if (deductShopId == null || deductShopId <= 0) {
             return R.error(4003, "扣减余额必须明确归属门店");
         }
@@ -427,9 +853,11 @@ public class AdminMemberController {
         if (phone == null) {
             return R.error("手机号不能为空");
         }
-        BigDecimal amount;
+        final BigDecimal amount;
+        final String idempotencyKey;
         try {
             amount = parseMoney(body != null ? body.get("amount") : null, "扣减金额 amount");
+            idempotencyKey = extractIdempotencyKey(body);
         } catch (IllegalArgumentException e) {
             return R.error(e.getMessage());
         }
@@ -439,26 +867,139 @@ public class AdminMemberController {
         if (amount.compareTo(BigDecimal.ZERO) <= 0) {
             return R.error("扣减金额必须大于0");
         }
-        User user = userService.getUserByPhone(phone);
-        if (user == null || user.getOpenid() == null || user.getOpenid().isEmpty()) {
-            return R.error("用户不存在或未绑定openid");
+        if (shopMemberWalletService == null) {
+            throw new com.lanf.common.ApiException(409, "WALLET_SERVICE_UNAVAILABLE", "门店会员钱包服务不可用");
         }
-        if (shopMemberWalletService != null && !shopMemberWalletService.isCrossShopBalanceEnabled(deductShopId)) {
-            BigDecimal storeBal = shopMemberWalletService.getAvailableBalanceForShop(user.getId(), deductShopId);
-            if (storeBal.compareTo(amount) < 0) {
-                return R.error("本店会员储值余额不足（您在其他门店的充值余额不可跨店使用）");
+
+        final Integer operatorId = (Integer) httpServletRequest.getAttribute(com.lanf.interceptor.SysInterceptor.ATTR_ADMIN_ID);
+
+        R response;
+        try {
+            response = executeAdminMemberTx(() -> {
+                User user = userService.getUserByPhone(phone);
+                if (user == null || user.getOpenid() == null || user.getOpenid().isEmpty()) {
+                    return R.error("用户不存在或未绑定openid");
+                }
+                if (idempotencyKey != null) {
+                    MemberRecharge existing = memberRechargeService.findByIdempotencyKey(idempotencyKey);
+                    if (existing != null) {
+                        return resolveDeductIdempotentReplay(existing, user, deductShopId, amount);
+                    }
+                }
+
+                final BigDecimal deductPrincipal;
+                final BigDecimal deductGift;
+                boolean crossShopEnabled = shopMemberWalletService.isCrossShopBalanceEnabled(deductShopId);
+                if (!crossShopEnabled) {
+                    // 严格遵守全局锁序 t_user -> t_shop_member_wallet：先锁定活跃会员行并刷新余额快照，再锁门店钱包行
+                    if (assetCoordinator != null && userMapper != null) {
+                        User lockedUser = assetCoordinator.lockActiveUserForDebit(userMapper, user.getId());
+                        if (lockedUser == null) {
+                            return R.error("余额不足或会员账号状态异常");
+                        }
+                        user = lockedUser;
+                    }
+                    // 使用行锁 FOR UPDATE 读取当前门店钱包，避免 InnoDB REPEATABLE READ 快照漂移
+                    com.lanf.entity.ShopMemberWallet localWallet = shopMemberWalletService.lockLocalWalletForUpdate(
+                            user.getId(), deductShopId);
+                    BigDecimal storeBal = localWallet != null
+                            ? nzMoney(localWallet.getPrincipal_balance()).add(nzMoney(localWallet.getGift_balance()))
+                            : shopMemberWalletService.getAvailableBalanceForShop(user.getId(), deductShopId);
+                    if (storeBal == null || storeBal.compareTo(amount) < 0) {
+                        return R.error("本店会员储值余额不足（您在其他门店的充值余额不可跨店使用）");
+                    }
+                    int payFen = com.lanf.util.UserWalletSplitUtil.yuanToFen(amount);
+                    int pFen = com.lanf.util.UserWalletSplitUtil.yuanToFen(nzMoney(user.getPrincipal_balance()));
+                    int gFen = com.lanf.util.UserWalletSplitUtil.yuanToFen(nzMoney(user.getGift_balance()));
+                    if (localWallet != null) {
+                        pFen = Math.min(pFen, com.lanf.util.UserWalletSplitUtil.yuanToFen(nzMoney(localWallet.getPrincipal_balance())));
+                        gFen = Math.min(gFen, com.lanf.util.UserWalletSplitUtil.yuanToFen(nzMoney(localWallet.getGift_balance())));
+                    }
+                    if (pFen < 0 || gFen < 0 || (long) pFen + gFen < payFen) {
+                        return R.error("本店会员储值余额不足（您在其他门店的充值余额不可跨店使用）");
+                    }
+                    int[] splitFen = com.lanf.util.UserWalletSplitUtil.splitConsumptionFen(payFen, pFen, gFen);
+                    deductPrincipal = com.lanf.util.UserWalletSplitUtil.fenToYuanBd(splitFen[0]);
+                    deductGift = com.lanf.util.UserWalletSplitUtil.fenToYuanBd(splitFen[1]);
+                    if (!userService.subtractBalanceSplitIfEnough(user.getId(), deductPrincipal, deductGift)) {
+                        return R.error("余额不足");
+                    }
+                    boolean walletDeducted = shopMemberWalletService.deductBalanceSplitIfEnough(
+                            user.getId(), deductShopId, deductPrincipal, deductGift);
+                    if (!walletDeducted) {
+                        throw new com.lanf.common.ApiException(409, "WALLET_DEDUCT_FAILED",
+                                "门店会员钱包扣减失败，余额不足或不一致");
+                    }
+                } else {
+                    com.lanf.dto.WalletDebitResult debitResult = userService.debitWalletProportionalIfEnough(user.getId(), amount);
+                    if (debitResult == null) {
+                        return R.error("余额不足");
+                    }
+                    deductPrincipal = nzMoney(debitResult.getPrincipalAmount());
+                    deductGift = nzMoney(debitResult.getGiftAmount());
+                    String refNo = idempotencyKey != null
+                            ? ("ADMDED_" + idempotencyKey)
+                            : ("ADMDED_" + System.currentTimeMillis() + "_" + user.getId());
+                    boolean walletDeducted = shopMemberWalletService.deductBalanceForAdmin(
+                            user.getId(), deductShopId, deductPrincipal, deductGift, refNo);
+                    if (!walletDeducted) {
+                        throw new com.lanf.common.ApiException(409, "WALLET_DEDUCT_FAILED",
+                                "门店会员钱包扣减失败，余额不足或不一致");
+                    }
+                }
+
+                MemberRecharge saved = memberRechargeService.recordAdminEntry(
+                        user.getId(), user.getOpenid(), deductShopId, operatorId, null,
+                        deductPrincipal.negate(), deductGift.negate(),
+                        MemberRecharge.BIZ_TYPE_ADMIN_DEDUCT, null, idempotencyKey,
+                        "后台人工扣减余额，原因：" + reason);
+                BigDecimal[] bal = resolveUserBalances(user, deductPrincipal.negate(), deductGift.negate());
+                return R.ok()
+                        .put("rechargeId", saved != null ? saved.getId() : null)
+                        .put("bizType", MemberRecharge.BIZ_TYPE_ADMIN_DEDUCT)
+                        .put("deductPrincipal", deductPrincipal)
+                        .put("deductGift", deductGift)
+                        .put("newBalance", bal[0])
+                        .put("principalBalance", bal[1])
+                        .put("giftBalance", bal[2])
+                        .put("idempotentReplay", false);
+            });
+        } catch (org.springframework.dao.DuplicateKeyException dup) {
+            if (idempotencyKey == null) {
+                throw new com.lanf.common.ApiException(409, "IDEMPOTENCY_CONFLICT", "重复提交检测到唯一键冲突，请刷新后重试");
             }
+            MemberRecharge existing = memberRechargeService.findByIdempotencyKey(idempotencyKey);
+            User replayUser = userService.getUserByPhone(phone);
+            if (existing != null && replayUser != null) {
+                return resolveDeductIdempotentReplay(existing, replayUser, deductShopId, amount);
+            }
+            throw new com.lanf.common.ApiException(409, "IDEMPOTENCY_CONFLICT", "幂等键已存在且扣减参数不一致");
         }
-        if (!userService.subtractWalletProportionalIfEnough(user.getId(), amount)) {
-            return R.error("余额不足");
+        if (Integer.valueOf(0).equals(response.get("code")) && !Boolean.TRUE.equals(response.get("idempotentReplay"))) {
+            clearStatsCache();
         }
-        if (shopMemberWalletService != null) {
-            shopMemberWalletService.deductBalance(user.getId(), deductShopId, amount);
+        return response;
+    }
+
+    private R resolveDeductIdempotentReplay(MemberRecharge existing, User user, Integer deductShopId, BigDecimal amount) {
+        boolean matches = MemberRecharge.BIZ_TYPE_ADMIN_DEDUCT.equals(existing.getBiz_type())
+                && Objects.equals(existing.getUser_id(), user.getId())
+                && Objects.equals(existing.getShop_id(), deductShopId)
+                && existing.getTotal_amount() != null
+                && existing.getTotal_amount().abs().compareTo(amount) == 0;
+        if (!matches) {
+            throw new com.lanf.common.ApiException(409, "IDEMPOTENCY_CONFLICT", "幂等键已存在且扣减参数不一致");
         }
-        Integer operatorId = (Integer) httpServletRequest.getAttribute(com.lanf.interceptor.SysInterceptor.ATTR_ADMIN_ID);
-        memberRechargeService.recordAdminSuccess(user.getId(), user.getOpenid(), deductShopId, operatorId, null,
-                amount.negate(), BigDecimal.ZERO, "后台人工扣减余额，原因：" + reason.trim());
-        return R.ok();
+        BigDecimal[] bal = resolveUserBalances(user, BigDecimal.ZERO, BigDecimal.ZERO);
+        return R.ok()
+                .put("rechargeId", existing.getId())
+                .put("bizType", MemberRecharge.BIZ_TYPE_ADMIN_DEDUCT)
+                .put("deductPrincipal", nzMoney(existing.getRecharge_amount()).abs())
+                .put("deductGift", nzMoney(existing.getGift_amount()).abs())
+                .put("newBalance", bal[0])
+                .put("principalBalance", bal[1])
+                .put("giftBalance", bal[2])
+                .put("idempotentReplay", true);
     }
 
     /**
@@ -911,45 +1452,84 @@ public class AdminMemberController {
         int targetShopId = holder[0];
         Integer adminId = (Integer) httpServletRequest.getAttribute(com.lanf.interceptor.SysInterceptor.ATTR_ADMIN_ID);
         boolean isHq = adminShopAccessService == null || adminShopAccessService.isHeadquartersAdmin(adminId);
-        if (Boolean.TRUE.equals(allShops) || (targetShopId == 0 && isHq)) {
+        boolean requestAllShops = Boolean.TRUE.equals(allShops) || (targetShopId == 0 && isHq);
+        int effectiveShopId = targetShopId > 0 ? targetShopId : 1;
+        String cacheKey = requestAllShops ? "all" : ("shop:" + effectiveShopId);
+        CachedMemberStats cached = statsCache.get(cacheKey);
+        if (cached != null && cached.isValid()) {
+            R ok = R.ok()
+                    .put("memberCount", cached.memberCount)
+                    .put("todayNewCount", cached.todayNewCount)
+                    .put("totalBalance", cached.totalBalance)
+                    .put("totalPoints", cached.totalPoints);
+            if (!requestAllShops) {
+                ok.put("shopId", effectiveShopId);
+            }
+            return ok;
+        }
+
+        if (requestAllShops) {
             int memberCount = userService.count(new QueryWrapper<User>()
                     .isNotNull("phone").ne("TRIM(phone)", ""));
-            String start = LocalDate.now().atStartOfDay()
+            java.time.LocalTime defaultSettle = com.lanf.util.ShopBusinessWindowResolver.DEFAULT_SETTLE_TIME;
+            java.time.LocalDateTime nowDt = java.time.LocalDateTime.now();
+            LocalDate bizDay = nowDt.toLocalTime().isBefore(defaultSettle)
+                    ? nowDt.toLocalDate().minusDays(1)
+                    : nowDt.toLocalDate();
+            String start = bizDay.atTime(defaultSettle)
                     .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
             int todayNewCount = userService.count(new QueryWrapper<User>()
                     .isNotNull("phone").ne("TRIM(phone)", "")
                     .ge("time", start));
+            Double totalBal = sumUserColumn("balance");
+            Double totalPts = sumUserColumn("points");
+            statsCache.put(cacheKey, new CachedMemberStats(30000L, memberCount, todayNewCount, totalBal, totalPts));
             return R.ok()
                     .put("memberCount", memberCount)
                     .put("todayNewCount", todayNewCount)
-                    .put("totalBalance", sumUserColumn("balance"))
-                    .put("totalPoints", sumUserColumn("points"));
+                    .put("totalBalance", totalBal)
+                    .put("totalPoints", totalPts);
         }
-        int effectiveShopId = targetShopId > 0 ? targetShopId : 1;
-        String startOfDay = LocalDate.now().atStartOfDay()
+        com.lanf.entity.Shop statsShop = (shopService != null && effectiveShopId > 0)
+                ? shopService.getById(effectiveShopId)
+                : null;
+        java.time.LocalTime shopSettle =
+                com.lanf.util.ShopBusinessWindowResolver.resolveSettleTimeOrDefault(statsShop);
+        java.time.LocalDateTime nowDt = java.time.LocalDateTime.now();
+        LocalDate bizDay = nowDt.toLocalTime().isBefore(shopSettle)
+                ? nowDt.toLocalDate().minusDays(1)
+                : nowDt.toLocalDate();
+        String startOfDay = bizDay.atTime(shopSettle)
                 .format(DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss"));
-        String shopOrderCond = (effectiveShopId == 1) ? "(shop_id = 1 OR shop_id IS NULL)" : "shop_id = " + effectiveShopId;
-        String shopRechargeCond = (effectiveShopId == 1) ? "(shop_id = 1 OR shop_id IS NULL)" : "shop_id = " + effectiveShopId;
-        String shopWalletCond = "shop_id = " + effectiveShopId;
-        int memberCount = userService.count(new QueryWrapper<User>()
-                .isNotNull("phone").ne("TRIM(phone)", "")
-                .and(w -> w
-                        .inSql("openid", "SELECT openid FROM t_order WHERE " + shopOrderCond + " AND openid IS NOT NULL AND TRIM(openid) <> ''")
-                        .or().inSql("openid", "SELECT pay_openid FROM t_order WHERE " + shopOrderCond + " AND pay_openid IS NOT NULL AND TRIM(pay_openid) <> ''")
-                        .or().inSql("id", "SELECT user_id FROM t_member_recharge WHERE " + shopRechargeCond + " AND user_id IS NOT NULL")
-                        .or().inSql("openid", "SELECT openid FROM t_member_recharge WHERE " + shopRechargeCond + " AND openid IS NOT NULL AND TRIM(openid) <> ''")
-                        .or().inSql("id", "SELECT user_id FROM t_shop_member_wallet WHERE " + shopWalletCond + " AND user_id IS NOT NULL")
-                ));
-        int todayNewCount = userService.count(new QueryWrapper<User>()
-                .isNotNull("phone").ne("TRIM(phone)", "")
-                .ge("time", startOfDay)
-                .and(w -> w
-                        .inSql("openid", "SELECT openid FROM t_order WHERE " + shopOrderCond + " AND openid IS NOT NULL AND TRIM(openid) <> ''")
-                        .or().inSql("openid", "SELECT pay_openid FROM t_order WHERE " + shopOrderCond + " AND pay_openid IS NOT NULL AND TRIM(pay_openid) <> ''")
-                        .or().inSql("id", "SELECT user_id FROM t_member_recharge WHERE " + shopRechargeCond + " AND user_id IS NOT NULL")
-                        .or().inSql("openid", "SELECT openid FROM t_member_recharge WHERE " + shopRechargeCond + " AND openid IS NOT NULL AND TRIM(openid) <> ''")
-                        .or().inSql("id", "SELECT user_id FROM t_shop_member_wallet WHERE " + shopWalletCond + " AND user_id IS NOT NULL")
-                ));
+        int memberCount;
+        int todayNewCount;
+        if (effectiveShopId == 1) {
+            // 总店默认包含全平台有效会员（全部拥有总店钱包），直接短路极速统计，毫秒级响应
+            memberCount = userService.count(new QueryWrapper<User>()
+                    .isNotNull("phone").ne("TRIM(phone)", ""));
+            todayNewCount = userService.count(new QueryWrapper<User>()
+                    .isNotNull("phone").ne("TRIM(phone)", "")
+                    .ge("time", startOfDay));
+        } else {
+            String subQuery = "SELECT openid FROM ("
+                    + "SELECT openid FROM t_order WHERE shop_id = " + effectiveShopId + " AND openid IS NOT NULL AND TRIM(openid) <> '' "
+                    + "UNION "
+                    + "SELECT pay_openid AS openid FROM t_order WHERE shop_id = " + effectiveShopId + " AND pay_openid IS NOT NULL AND TRIM(pay_openid) <> '' "
+                    + "UNION "
+                    + "SELECT openid FROM t_member_recharge WHERE shop_id = " + effectiveShopId + " AND openid IS NOT NULL AND TRIM(openid) <> '' "
+                    + "UNION "
+                    + "SELECT u_mr.openid FROM t_member_recharge mr JOIN t_user u_mr ON mr.user_id = u_mr.id WHERE mr.shop_id = " + effectiveShopId + " AND u_mr.openid IS NOT NULL AND TRIM(u_mr.openid) <> '' "
+                    + "UNION "
+                    + "SELECT u_mw.openid FROM t_shop_member_wallet mw JOIN t_user u_mw ON mw.user_id = u_mw.id WHERE mw.shop_id = " + effectiveShopId + " AND u_mw.openid IS NOT NULL AND TRIM(u_mw.openid) <> ''"
+                    + ") _shop_members";
+            memberCount = userService.count(new QueryWrapper<User>()
+                    .isNotNull("phone").ne("TRIM(phone)", "")
+                    .inSql("openid", subQuery));
+            todayNewCount = userService.count(new QueryWrapper<User>()
+                    .isNotNull("phone").ne("TRIM(phone)", "")
+                    .ge("time", startOfDay)
+                    .inSql("openid", subQuery));
+        }
         Double storeBalance = 0.0;
         if (shopMemberWalletService != null) {
             ShopMemberWalletMapper walletMapper = (ShopMemberWalletMapper) shopMemberWalletService.getBaseMapper();
@@ -966,6 +1546,7 @@ public class AdminMemberController {
             storePoints = pv instanceof Number ? ((Number) pv).doubleValue() : 0.0;
         }
 
+        statsCache.put(cacheKey, new CachedMemberStats(30000L, memberCount, todayNewCount, storeBalance, storePoints));
         return R.ok()
                 .put("shopId", effectiveShopId)
                 .put("memberCount", memberCount)

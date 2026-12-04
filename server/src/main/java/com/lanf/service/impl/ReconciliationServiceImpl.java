@@ -26,6 +26,7 @@ import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.*;
 
 @Service
@@ -140,16 +141,42 @@ public class ReconciliationServiceImpl implements IReconciliationService {
     }
 
     @Override
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ, propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
     public Map<String, Object> getReconciliationOverview(Integer shopId, String statDate) {
+        return getReconciliationOverview(shopId, statDate, null, null);
+    }
+
+    @Override
+    @Transactional(readOnly = true, isolation = org.springframework.transaction.annotation.Isolation.REPEATABLE_READ, propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    public Map<String, Object> getReconciliationOverview(Integer shopId, String statDate, String startDate, String endDate) {
         Shop shop = resolveShop(shopId);
-        LocalDate settlementDay = resolveSettlementDay(shop, statDate);
-        String businessDay = settlementDay.toString();
-        Date[] win = settlementWindow(shop, businessDay, settlementDay);
+        boolean rangeRequested = hasText(startDate) || hasText(endDate);
+        LocalDate startDay;
+        LocalDate endDay;
+        Date[] win;
+        String businessDay;
+        if (!rangeRequested) {
+            startDay = resolveSettlementDay(shop, statDate);
+            endDay = startDay;
+            businessDay = startDay.toString();
+            win = settlementWindow(shop, statDate, startDay);
+        } else {
+            LocalDate[] range = resolveSettlementRange(shop, statDate, startDate, endDate);
+            startDay = range[0];
+            endDay = range[1];
+            businessDay = startDay.equals(endDay) ? startDay.toString() : (startDay + "~" + endDay);
+            win = ShopBusinessWindowResolver.settlementWindowRange(shop, startDay, endDay);
+        }
 
         // 1. 查询渠道对账单导入批次
         QueryWrapper<ChannelStatementBatch> batchQ = new QueryWrapper<ChannelStatementBatch>()
-                .eq("shop_id", shop.getId())
-                .ge("statement_date", win[0]).lt("statement_date", win[1]);
+                .eq("shop_id", shop.getId());
+        if (!rangeRequested) {
+            batchQ.ge("statement_date", win[0]).lt("statement_date", win[1]);
+        } else {
+            Date rangeStartFloor = java.sql.Date.valueOf(startDay);
+            batchQ.ge("statement_date", rangeStartFloor).lt("statement_date", win[1]);
+        }
         List<ChannelStatementBatch> batches = batchMapper.selectList(batchQ);
         boolean hasChannelStatement = !batches.isEmpty();
 
@@ -157,6 +184,8 @@ public class ReconciliationServiceImpl implements IReconciliationService {
         QueryWrapper<Order> orderQ = new QueryWrapper<Order>()
                 .eq("transac_status", "success")
                 .eq("shop_id", shop.getId())
+                .and(w -> w.eq("is_test", 0).or().isNull("is_test"))
+                .and(w -> w.in("order_receiving", "rec_order", "off_order").or().isNull("order_receiving"))
                 .and(w -> w.ge("pay_time", win[0]).lt("pay_time", win[1])
                         .or(ow -> ow.isNull("pay_time").ge("order_time", win[0]).lt("order_time", win[1])))
                 .and(w -> w.ne("payment_method", ReceivableService.PAYMENT_METHOD_RECEIVABLE)
@@ -165,18 +194,25 @@ public class ReconciliationServiceImpl implements IReconciliationService {
         long orderTotalAmountFen = 0;
         for (Order o : orders) {
             int projectedFen = OrderPayChannelAmounts.totalPayChannelAmountFen(o);
-            orderTotalAmountFen += projectedFen > 0 ? projectedFen : OrderNetRevenue.netRevenueFen(o);
+            int giftFen = o.getPay_amount_gift() != null && o.getPay_amount_gift() > 0d
+                    ? (int) Math.round(o.getPay_amount_gift() * 100d) : 0;
+            int nonGiftProjectedFen = Math.max(0, projectedFen - giftFen);
+            orderTotalAmountFen += nonGiftProjectedFen > 0 ? nonGiftProjectedFen : OrderNetRevenue.netRevenueFen(o);
         }
 
         QueryWrapper<PaymentLedger> ledgerQ = new QueryWrapper<PaymentLedger>()
                 .eq("shop_id", shop.getId())
-                .eq("business_day", businessDay)
+                .and(w -> w.eq("is_test", 0).or().isNull("is_test"))
+                .ge("occurred_at", win[0]).lt("occurred_at", win[1])
                 .eq("status", "SUCCEEDED");
         List<PaymentLedger> ledgers = ledgerMapper.selectList(ledgerQ);
         long ledgerTotalAmountFen = 0;
         int ledgerPaymentsCount = 0;
         int ledgerRefundsCount = 0;
         for (PaymentLedger pl : ledgers) {
+            if (PaymentLedger.CHANNEL_GIFT.equalsIgnoreCase(pl.getChannel())) {
+                continue;
+            }
             ledgerTotalAmountFen += pl.getAmount_fen();
             if ("PAYMENT".equals(pl.getEntry_type())) {
                 ledgerPaymentsCount++;
@@ -283,8 +319,13 @@ public class ReconciliationServiceImpl implements IReconciliationService {
 
         // 5. 差异处理单统计
         QueryWrapper<ReconciliationCase> caseQ = new QueryWrapper<ReconciliationCase>()
-                .eq("shop_id", shop.getId())
-                .eq("business_day", java.sql.Date.valueOf(settlementDay));
+                .eq("shop_id", shop.getId());
+        if (startDay.equals(endDay)) {
+            caseQ.eq("business_day", java.sql.Date.valueOf(startDay));
+        } else {
+            caseQ.ge("business_day", java.sql.Date.valueOf(startDay))
+                    .le("business_day", java.sql.Date.valueOf(endDay));
+        }
         List<ReconciliationCase> cases = caseMapper.selectList(caseQ);
         long openCasesCount = cases.stream().filter(c -> !ReconciliationCase.STATUS_CLOSED.equals(c.getStatus())).count();
 
@@ -304,6 +345,8 @@ public class ReconciliationServiceImpl implements IReconciliationService {
 
         Map<String, Object> res = new LinkedHashMap<>();
         res.put("business_day", businessDay);
+        res.put("start_date", startDay.toString());
+        res.put("end_date", endDay.toString());
         res.put("shop_id", shop.getId());
         res.put("shop_name", shop.getName());
         res.put("has_channel_statement", hasChannelStatement);
@@ -319,14 +362,23 @@ public class ReconciliationServiceImpl implements IReconciliationService {
 
     @Override
     public List<ChannelStatementBatch> getBatches(Integer shopId, String statDate, String channel) {
+        return getBatches(shopId, statDate, null, null, channel);
+    }
+
+    @Override
+    public List<ChannelStatementBatch> getBatches(Integer shopId, String statDate, String startDate, String endDate, String channel) {
         Shop shop = resolveShop(shopId);
         QueryWrapper<ChannelStatementBatch> q = new QueryWrapper<ChannelStatementBatch>()
                 .eq("shop_id", shop.getId())
                 .orderByDesc("imported_at");
-        if (statDate != null && !statDate.trim().isEmpty()) {
+        if (hasText(startDate) || hasText(endDate)) {
+            LocalDate[] range = resolveSettlementRange(shop, statDate, startDate, endDate);
+            Date[] win = ShopBusinessWindowResolver.settlementWindowRange(shop, range[0], range[1]);
+            q.ge("statement_date", java.sql.Date.valueOf(range[0])).lt("statement_date", win[1]);
+        } else if (hasText(statDate)) {
             q.eq("statement_date", statDate.trim());
         }
-        if (channel != null && !channel.trim().isEmpty()) {
+        if (hasText(channel)) {
             q.eq("channel", channel.trim().toUpperCase());
         }
         return batchMapper.selectList(q);
@@ -334,17 +386,27 @@ public class ReconciliationServiceImpl implements IReconciliationService {
 
     @Override
     public List<ReconciliationCase> getCases(Integer shopId, String statDate, String status, String discrepancyType) {
+        return getCases(shopId, statDate, null, null, status, discrepancyType);
+    }
+
+    @Override
+    public List<ReconciliationCase> getCases(Integer shopId, String statDate, String startDate, String endDate,
+                                             String status, String discrepancyType) {
         Shop shop = resolveShop(shopId);
         QueryWrapper<ReconciliationCase> q = new QueryWrapper<ReconciliationCase>()
                 .eq("shop_id", shop.getId())
                 .orderByDesc("created_at");
-        if (statDate != null && !statDate.trim().isEmpty()) {
+        if (hasText(startDate) || hasText(endDate)) {
+            LocalDate[] range = resolveSettlementRange(shop, statDate, startDate, endDate);
+            q.ge("business_day", java.sql.Date.valueOf(range[0]))
+                    .le("business_day", java.sql.Date.valueOf(range[1]));
+        } else if (hasText(statDate)) {
             q.eq("business_day", statDate.trim());
         }
-        if (status != null && !status.trim().isEmpty()) {
+        if (hasText(status)) {
             q.eq("status", status.trim());
         }
-        if (discrepancyType != null && !discrepancyType.trim().isEmpty()) {
+        if (hasText(discrepancyType)) {
             q.eq("discrepancy_type", discrepancyType.trim());
         }
         return caseMapper.selectList(q);
@@ -383,10 +445,12 @@ public class ReconciliationServiceImpl implements IReconciliationService {
      * 自动触发该营业日的三层对账匹配与差异单生成
      */
     private void triggerReconciliation(Integer shopId, String dayStr, String channel, Long batchId) {
-        // 查找当日该渠道的所有内部支付台账
+        // Use the same half-open financial window as daily close, not the denormalized day label.
+        Shop shop = resolveShop(shopId);
+        Date[] win = settlementWindow(shop, dayStr, resolveSettlementDay(shop, dayStr));
         QueryWrapper<PaymentLedger> lq = new QueryWrapper<PaymentLedger>()
                 .eq("shop_id", shopId)
-                .eq("business_day", dayStr)
+                .ge("occurred_at", win[0]).lt("occurred_at", win[1])
                 .eq("status", "SUCCEEDED")
                 .in("entry_type", PaymentLedger.ENTRY_TYPE_PAYMENT, PaymentLedger.ENTRY_TYPE_REFUND);
         if ("WECHAT".equalsIgnoreCase(channel)) {
@@ -756,6 +820,30 @@ public class ReconciliationServiceImpl implements IReconciliationService {
             s.setSettle_time("04:00");
         }
         return s;
+    }
+
+    private LocalDate[] resolveSettlementRange(Shop shop, String statDate, String startDate, String endDate) {
+        String sRaw = hasText(startDate) ? startDate.trim() : (hasText(endDate) ? endDate.trim() : statDate);
+        String eRaw = hasText(endDate) ? endDate.trim() : (hasText(startDate) ? startDate.trim() : statDate);
+        try {
+            LocalDate start = resolveSettlementDay(shop, sRaw);
+            LocalDate end = resolveSettlementDay(shop, eRaw);
+            if (end.isBefore(start)) {
+                throw new ApiException(400, "INVALID_DATE_RANGE", "结束营业日不能早于开始营业日");
+            }
+            if (ChronoUnit.DAYS.between(start, end) > 366) {
+                throw new ApiException(400, "INVALID_DATE_RANGE", "对账查询跨度不能超过 366 天");
+            }
+            return new LocalDate[]{start, end};
+        } catch (ApiException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new ApiException(400, "INVALID_DATE", "日期格式应为 yyyy-MM-dd");
+        }
+    }
+
+    private static boolean hasText(String s) {
+        return s != null && !s.trim().isEmpty();
     }
 
     private LocalDate resolveSettlementDay(Shop shop, String date) {

@@ -1,7 +1,7 @@
-import 'package:admin_panel_flutter/src/features/mobile/data/cart_storage.dart';
-import 'package:admin_panel_flutter/src/features/mobile/data/pending_order_worker.dart';
-import 'package:admin_panel_flutter/src/features/pos/data/pos_repository.dart';
-import 'package:admin_panel_flutter/src/features/pos/domain/pos_models.dart';
+import 'package:pos_app/src/features/mobile/data/cart_storage.dart';
+import 'package:pos_app/src/features/mobile/data/pending_order_worker.dart';
+import 'package:pos_app/src/features/pos/data/pos_repository.dart';
+import 'package:pos_app/src/features/pos/domain/pos_models.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 

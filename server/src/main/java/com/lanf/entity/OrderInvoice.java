@@ -28,7 +28,7 @@ public class OrderInvoice {
     public static final String STATUS_TITLE_SUBMITTED = "TITLE_SUBMITTED";
     /** 发票开具中 */
     public static final String STATUS_ISSUING = "ISSUING";
-    /** 开票成功并交付卡包 */
+    /** 已人工登记已开具票据；卡包交付状态独立记录 */
     public static final String STATUS_SUCCESS = "SUCCESS";
     /** 开票失败 */
     public static final String STATUS_FAILED = "FAILED";
@@ -45,6 +45,15 @@ public class OrderInvoice {
 
     @TableId(type = IdType.AUTO)
     private Long id;
+
+    @TableField(exist=false)
+    private BigDecimal invoiceable_amount;
+    @TableField(exist=false)
+    private BigDecimal remaining_invoice_amount;
+    @TableField(exist=false)
+    private Boolean quota_review_required;
+    @TableField(exist=false)
+    private String quota_review_reason;
 
     /** 关联订单号 */
     private String order_no;

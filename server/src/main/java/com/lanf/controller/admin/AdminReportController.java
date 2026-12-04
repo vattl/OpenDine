@@ -1,10 +1,13 @@
 package com.lanf.controller.admin;
 
+import com.lanf.common.ApiException;
+import com.lanf.dto.CategorySalesDTO;
 import com.lanf.dto.DishSalesDTO;
 import com.lanf.payment.support.PaymentChannelCatalog;
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.lanf.controller.admin.AdminOrderController;
 import com.lanf.entity.*;
+import com.lanf.interceptor.SysInterceptor;
 import com.lanf.report.service.ReportOrderAggregate;
 import com.lanf.receivable.model.ReceivableWindowSummary;
 import com.lanf.receivable.service.ReceivableService;
@@ -19,8 +22,12 @@ import org.springframework.web.bind.annotation.*;
 
 import javax.servlet.http.HttpServletRequest;
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.time.format.DateTimeParseException;
 import java.util.*;
 
@@ -28,10 +35,13 @@ import java.util.*;
  * 数据报表（收银系统扩展，部分复用 AdminOrderController 统计）
  */
 @RestController
-@RequestMapping("/admin/report")
+@RequestMapping({"/admin/report", "/cashier/report"})
 public class AdminReportController {
 
     private static final Logger log = LoggerFactory.getLogger(AdminReportController.class);
+    private static final ZoneId BUSINESS_ZONE = ZoneId.of("Asia/Shanghai");
+    private static final DateTimeFormatter REPORT_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+    private static final int MAX_BUSINESS_DAYS = 92;
 
     @Autowired
     private IOrderService orderService;
@@ -69,6 +79,12 @@ public class AdminReportController {
     private com.lanf.security.AdminShopScopeGuard adminShopScopeGuard;
     @Autowired(required = false)
     private com.lanf.service.IShopMemberWalletService shopMemberWalletService;
+    @Autowired(required = false)
+    private ITableService tableService;
+    @Autowired(required = false)
+    private com.lanf.mapper.PaymentLedgerMapper paymentLedgerMapper;
+    @Autowired(required = false)
+    private com.lanf.service.IOrderDetailService orderDetailService;
 
     /**
      * 未来若干天菜品份数备货预测；{@code persist=true} 时落库并返回 {@code runId}。
@@ -233,6 +249,9 @@ public class AdminReportController {
         long receivableCutoffLedgerId = 0L;
         long totalCollectionsFen = 0L;
         boolean singleBusinessDay = startDay.equals(endDay);
+        boolean receivableComplete = true;
+        boolean collectionsComplete = true;
+        Set<String> receivableStatuses = new LinkedHashSet<>();
         for (Shop shop : shops) {
             String[] window = ShopBusinessWindowResolver.settlementWindowRangeText(shop, startDay, endDay);
             List<String> row = reportOrderAggregate.row(shop.getId(), label, window[0], window[1]);
@@ -251,6 +270,9 @@ public class AdminReportController {
                 }
                 Date[] dates = ShopBusinessWindowResolver.settlementWindowFor(shop, startDay);
                 Map<String, Object> receivable = receivableSummaryForReport(closeReport, shop.getId(), dates);
+                receivableComplete &= Arrays.asList("chargedFen", "collectedFen", "writeoffFen", "reversedFen", "outstandingFen")
+                        .stream().allMatch(key -> receivable.get(key) instanceof Number);
+                receivableStatuses.add(String.valueOf(receivable.get("status")));
                 receivableChargedFen += mapLong(receivable, "chargedFen");
                 receivableCollectedFen += mapLong(receivable, "collectedFen");
                 receivableWriteoffFen += mapLong(receivable, "writeoffFen");
@@ -258,14 +280,9 @@ public class AdminReportController {
                 receivableOutstandingFen += mapLong(receivable, "outstandingFen");
                 receivableCutoffLedgerId = Math.max(receivableCutoffLedgerId,
                         mapLong(receivable, "cutoffLedgerId"));
-                if (closeReport != null && closeReport.get("total_collections_fen") instanceof Number) {
-                    totalCollectionsFen += ((Number) closeReport.get("total_collections_fen")).longValue();
-                } else {
-                    totalCollectionsFen += new BigDecimal(row.get(3)).movePointRight(2).longValue()
-                            - mapLong(receivable, "chargedFen")
-                            + mapLong(receivable, "reversedFen")
-                            + mapLong(receivable, "collectedFen");
-                }
+                Long observedCollections = reportCollectionsFen(closeReport);
+                if (observedCollections == null) collectionsComplete = false;
+                else totalCollectionsFen += observedCollections;
             }
         }
 
@@ -278,15 +295,18 @@ public class AdminReportController {
         report.put("totalRefund", totalRefund.doubleValue());
         if (singleBusinessDay) {
             Map<String, Object> receivable = new LinkedHashMap<>();
-            receivable.put("chargedFen", receivableChargedFen);
-            receivable.put("collectedFen", receivableCollectedFen);
-            receivable.put("writeoffFen", receivableWriteoffFen);
-            receivable.put("reversedFen", receivableReversedFen);
-            receivable.put("outstandingFen", receivableOutstandingFen);
-            receivable.put("cutoffLedgerId", receivableCutoffLedgerId);
+            receivable.put("chargedFen", receivableComplete ? receivableChargedFen : null);
+            receivable.put("collectedFen", receivableComplete ? receivableCollectedFen : null);
+            receivable.put("writeoffFen", receivableComplete ? receivableWriteoffFen : null);
+            receivable.put("reversedFen", receivableComplete ? receivableReversedFen : null);
+            receivable.put("outstandingFen", receivableComplete ? receivableOutstandingFen : null);
+            receivable.put("cutoffLedgerId", receivableComplete ? receivableCutoffLedgerId : null);
+            receivable.put("status", receivableComplete
+                    ? (receivableStatuses.size() == 1 ? receivableStatuses.iterator().next() : "MIXED_RECORDED")
+                    : (receivableStatuses.contains("NOT_ATTRIBUTABLE_TO_PAYMENT_MERCHANT") ? "NOT_ATTRIBUTABLE_TO_PAYMENT_MERCHANT" : "UNAVAILABLE"));
             report.put("receivableSummary", receivable);
-            report.put("totalCollectionsFen", totalCollectionsFen);
-            report.put("totalCollections", round2Money(totalCollectionsFen / 100.0d));
+            report.put("totalCollectionsFen", collectionsComplete ? totalCollectionsFen : null);
+            report.put("totalCollections", collectionsComplete ? round2Money(totalCollectionsFen / 100.0d) : null);
         }
         return R.ok().put("report", report);
     }
@@ -327,29 +347,28 @@ public class AdminReportController {
         Date closedAt = zReport != null && zReport.get("closed_at") instanceof Date
                 ? (Date) zReport.get("closed_at") : null;
 
-        // 2. 查订单明细
+        // 2. 查订单明细（与 DailyCloseServiceImpl.successfulOrders 严格对齐）
         QueryWrapper<Order> orderQ = new QueryWrapper<Order>()
                 .eq("transac_status", "success")
-                .eq("merchantId", "1")
+                .and(w -> w.eq("is_test", 0).or().isNull("is_test"))
                 .and(w -> w.ge("pay_time", winDates[0]).lt("pay_time", winDates[1])
                         .or(ow -> ow.isNull("pay_time").ge("order_time", winDates[0]).lt("order_time", winDates[1])))
                 .and(qw -> qw.in("order_receiving", "rec_order", "off_order").or().isNull("order_receiving"));
         if (shopId != null) {
             orderQ.eq("shop_id", shopId);
+        } else {
+            orderQ.eq("merchantId", "1");
         }
         List<Order> orders = orderService != null ? orderService.list(orderQ) : Collections.emptyList();
         if (orders == null) {
             orders = Collections.emptyList();
         }
 
-        // 营收核心指标
+        // 营收核心指标（与 DailyCloseServiceImpl.grossSalesFen 恒等式完全一致：gross = net + discount + refund）
         double netRevenue = orders.stream().mapToDouble(OrderNetRevenue::netRevenueYuan).sum();
         double discountAmount = orders.stream().mapToDouble(o -> o.getDiscount_amount() != null ? o.getDiscount_amount() : 0d).sum();
         double refundAmount = orders.stream().mapToDouble(o -> o.getRefund_amount() != null ? o.getRefund_amount() : 0d).sum();
-        double grossRevenue = orders.stream().mapToDouble(o -> (o.getSett_amount() != null ? o.getSett_amount() : 0d) + (o.getService_fee() != null ? o.getService_fee() : 0d)).sum();
-        if (grossRevenue == 0d && (!orders.isEmpty() || netRevenue > 0)) {
-            grossRevenue = netRevenue + discountAmount;
-        }
+        double grossRevenue = round2Money(netRevenue + discountAmount + refundAmount);
 
         long orderCount = orders.size();
         long dinerCount = orders.stream().mapToLong(o -> {
@@ -443,8 +462,9 @@ public class AdminReportController {
 
             double cashIn = 0d;
             for (Map<String, Object> ch : paymentChannels) {
-                if ("cash".equalsIgnoreCase(String.valueOf(ch.get("channelCode"))) || "现金".equals(ch.get("channelLabel"))) {
-                    cashIn = mapDouble(ch, "amount");
+                if ("cash".equalsIgnoreCase(String.valueOf(ch.get("channelCode")))
+                        || String.valueOf(ch.get("channelLabel")).contains("现金")) {
+                    cashIn += mapDouble(ch, "amount");
                 }
             }
             double theoretical = opening + cashIn;
@@ -505,17 +525,32 @@ public class AdminReportController {
         if (memberRechargeService != null) {
             QueryWrapper<MemberRecharge> mrq = new QueryWrapper<MemberRecharge>()
                     .eq("status", "success")
+                    .and(w -> w.isNull("biz_type").or().eq("biz_type", MemberRecharge.BIZ_TYPE_RECHARGE))
+                    .gt("recharge_amount", BigDecimal.ZERO)
                     .ge("pay_time", winDates[0]).lt("pay_time", winDates[1]);
             if (shopId != null) {
                 mrq.eq("shop_id", shopId);
             }
-            List<MemberRecharge> recharges = memberRechargeService.list(mrq);
-            if (recharges != null) {
-                rechargeCount = recharges.size();
-                for (MemberRecharge r : recharges) {
-                    if (r.getTotal_amount() != null) rechargeTotalBd = rechargeTotalBd.add(r.getTotal_amount());
-                    if (r.getRecharge_amount() != null) rechargePrincipalBd = rechargePrincipalBd.add(r.getRecharge_amount());
-                    if (r.getGift_amount() != null) rechargeGiftBd = rechargeGiftBd.add(r.getGift_amount());
+            mrq.select("COUNT(1) AS cnt", "IFNULL(SUM(total_amount), 0) AS total", "IFNULL(SUM(recharge_amount), 0) AS principal", "IFNULL(SUM(gift_amount), 0) AS gift");
+            List<Map<String, Object>> aggRows = null;
+            try {
+                aggRows = memberRechargeService.listMaps(mrq);
+            } catch (Exception ignored) {}
+            if (aggRows != null && !aggRows.isEmpty()) {
+                Map<String, Object> agg = aggRows.get(0);
+                if (agg.get("cnt") != null) rechargeCount = ((Number) agg.get("cnt")).longValue();
+                if (agg.get("total") != null) rechargeTotalBd = new BigDecimal(agg.get("total").toString());
+                if (agg.get("principal") != null) rechargePrincipalBd = new BigDecimal(agg.get("principal").toString());
+                if (agg.get("gift") != null) rechargeGiftBd = new BigDecimal(agg.get("gift").toString());
+            } else {
+                List<MemberRecharge> recharges = memberRechargeService.list(mrq);
+                if (recharges != null) {
+                    rechargeCount = recharges.size();
+                    for (MemberRecharge r : recharges) {
+                        if (r.getTotal_amount() != null) rechargeTotalBd = rechargeTotalBd.add(r.getTotal_amount());
+                        if (r.getRecharge_amount() != null) rechargePrincipalBd = rechargePrincipalBd.add(r.getRecharge_amount());
+                        if (r.getGift_amount() != null) rechargeGiftBd = rechargeGiftBd.add(r.getGift_amount());
+                    }
                 }
             }
         }
@@ -608,17 +643,8 @@ public class AdminReportController {
         summary.put("tableTurnoverRate", tableTurnoverRate);
 
         Map<String, Object> receivableSummary = receivableSummaryForReport(zReport, shopId, winDates);
-        long totalCollectionsFen;
-        if (zReport != null && zReport.get("total_collections_fen") instanceof Number) {
-            totalCollectionsFen = ((Number) zReport.get("total_collections_fen")).longValue();
-        } else {
-            long paymentCollectionsFen = Math.round(paymentChannels.stream()
-                    .mapToDouble(row -> mapDouble(row, "amount")).sum() * 100.0d);
-            totalCollectionsFen = paymentCollectionsFen
-                    + mapLong(receivableSummary, "collectedFen")
-                    + rechargePrincipalBd.movePointRight(2).longValue();
-        }
-        summary.put("totalCollections", round2Money(totalCollectionsFen / 100.0d));
+        Long totalCollectionsFen = reportCollectionsFen(zReport);
+        summary.put("totalCollections", totalCollectionsFen == null ? null : round2Money(totalCollectionsFen / 100.0d));
 
         // 组装全量 report
         Map<String, Object> report = new LinkedHashMap<>();
@@ -631,7 +657,7 @@ public class AdminReportController {
         report.put("totalRefund", round2Money(refundAmount));
         report.put("receivableSummary", receivableSummary);
         report.put("totalCollectionsFen", totalCollectionsFen);
-        report.put("totalCollections", round2Money(totalCollectionsFen / 100.0d));
+        report.put("totalCollections", totalCollectionsFen == null ? null : round2Money(totalCollectionsFen / 100.0d));
 
         // 8 个模块
         report.put("metadata", metadata);
@@ -642,6 +668,10 @@ public class AdminReportController {
         report.put("member", memberMap);
         report.put("exceptions", exceptions);
         report.put("topDishes", topDishes);
+        if (zReport != null) {
+            report.put("financial_record_status", zReport.get("financial_record_status"));
+            report.put("financial_bridge", zReport.get("financial_bridge"));
+        }
         if (zReport != null && zReport.get("printable_text") != null) {
             report.put("printableText", zReport.get("printable_text"));
         }
@@ -661,16 +691,34 @@ public class AdminReportController {
             ReceivableWindowSummary value = receivableService.summarizeWindow("1", shopId, window[0], window[1]);
             if (value != null) source = value.toMap();
         }
-        if (source == null) source = ReceivableWindowSummary.empty().toMap();
-
         Map<String, Object> result = new LinkedHashMap<>();
-        result.put("chargedFen", mapLong(source, "charged_fen"));
-        result.put("collectedFen", mapLong(source, "collected_fen"));
-        result.put("writeoffFen", mapLong(source, "writeoff_fen"));
-        result.put("reversedFen", mapLong(source, "reversed_fen"));
-        result.put("outstandingFen", mapLong(source, "outstanding_fen"));
-        result.put("cutoffLedgerId", mapLong(source, "cutoff_ledger_id"));
+        String state = source == null ? "UNAVAILABLE" : String.valueOf(source.getOrDefault("status", "OBSERVED_SHOP_SCOPE"));
+        boolean unavailable = "NOT_ATTRIBUTABLE_TO_PAYMENT_MERCHANT".equals(state) || source == null;
+        String[] names = {"chargedFen", "collectedFen", "writeoffFen", "reversedFen", "outstandingFen", "cutoffLedgerId"};
+        String[] columns = {"charged_fen", "collected_fen", "writeoff_fen", "reversed_fen", "outstanding_fen", "cutoff_ledger_id"};
+        for (int index = 0; index < names.length; index++) {
+            result.put(names[index], unavailable ? null : exactFen(source.get(columns[index])));
+        }
+        result.put("status", state);
+        if (source != null && source.containsKey("attribution_warning")) result.put("attribution_warning", source.get("attribution_warning"));
         return result;
+    }
+
+    private static Long exactFen(Object value) {
+        if (!(value instanceof Number)) return null;
+        try {
+            return new BigDecimal(value.toString()).longValueExact();
+        } catch (ArithmeticException | NumberFormatException invalid) {
+            return null;
+        }
+    }
+
+    private static Long reportCollectionsFen(Map<String, Object> report) {
+        if (report == null) return null;
+        Object bridge = report.get("financial_bridge");
+        if (bridge instanceof Map && "OBSERVED".equals(((Map<?, ?>) bridge).get("status"))
+                && "NOT_ATTRIBUTABLE_TO_PAYMENT_MERCHANT".equals(((Map<?, ?>) bridge).get("ancillary_scope"))) return null;
+        return exactFen(report.get("total_collections_fen"));
     }
 
     /**
@@ -689,21 +737,20 @@ public class AdminReportController {
             QueryWrapper<User> uq = new QueryWrapper<User>()
                     .isNotNull("phone").ne("TRIM(phone)", "")
                     .ge("time", startTime).lt("time", endTime);
-            if (shopId != null) {
-                String shopOrderCond = (shopId == 1)
-                        ? "(shop_id = 1 OR shop_id IS NULL)"
-                        : "shop_id = " + shopId;
-                String shopRechargeCond = (shopId == 1)
-                        ? "(shop_id = 1 OR shop_id IS NULL)"
-                        : "shop_id = " + shopId;
-                String shopWalletCond = "shop_id = " + shopId;
-                uq.and(w -> w
-                        .inSql("openid", "SELECT openid FROM t_order WHERE " + shopOrderCond + " AND openid IS NOT NULL AND TRIM(openid) <> ''")
-                        .or().inSql("openid", "SELECT pay_openid FROM t_order WHERE " + shopOrderCond + " AND pay_openid IS NOT NULL AND TRIM(pay_openid) <> ''")
-                        .or().inSql("id", "SELECT user_id FROM t_member_recharge WHERE " + shopRechargeCond + " AND user_id IS NOT NULL")
-                        .or().inSql("openid", "SELECT openid FROM t_member_recharge WHERE " + shopRechargeCond + " AND openid IS NOT NULL AND TRIM(openid) <> ''")
-                        .or().inSql("id", "SELECT user_id FROM t_shop_member_wallet WHERE " + shopWalletCond + " AND user_id IS NOT NULL")
-                );
+            if (shopId != null && shopId > 1) {
+                // 总店（shopId = 1）天然包含全量会员，直接基于时间范围统计；仅分店（shopId > 1）通过物化子查询限定
+                String subQuery = "SELECT openid FROM ("
+                        + "SELECT openid FROM t_order WHERE shop_id = " + shopId + " AND openid IS NOT NULL AND TRIM(openid) <> '' "
+                        + "UNION "
+                        + "SELECT pay_openid AS openid FROM t_order WHERE shop_id = " + shopId + " AND pay_openid IS NOT NULL AND TRIM(pay_openid) <> '' "
+                        + "UNION "
+                        + "SELECT openid FROM t_member_recharge WHERE shop_id = " + shopId + " AND openid IS NOT NULL AND TRIM(openid) <> '' "
+                        + "UNION "
+                        + "SELECT u_mr.openid FROM t_member_recharge mr JOIN t_user u_mr ON mr.user_id = u_mr.id WHERE mr.shop_id = " + shopId + " AND u_mr.openid IS NOT NULL AND TRIM(u_mr.openid) <> '' "
+                        + "UNION "
+                        + "SELECT u_mw.openid FROM t_shop_member_wallet mw JOIN t_user u_mw ON mw.user_id = u_mw.id WHERE mw.shop_id = " + shopId + " AND u_mw.openid IS NOT NULL AND TRIM(u_mw.openid) <> ''"
+                        + ") _shop_members";
+                uq.inSql("openid", subQuery);
             }
             return userService.count(uq);
         } catch (Exception e) {
@@ -763,6 +810,7 @@ public class AdminReportController {
         Date[] win = businessWindowRange(startCandidate, endCandidate);
         QueryWrapper<Order> cq = new QueryWrapper<Order>().eq("transac_status", "success")
                 .eq("merchantId", "1")
+                .and(w -> w.eq("is_test", 0).or().isNull("is_test"))
                 .ge("pay_time", win[0]).lt("pay_time", win[1]);
         applyShopScope(cq);
         List<Order> list = orderService.list(cq);
@@ -914,16 +962,24 @@ public class AdminReportController {
 
     /**
      * 月复购率：本月购买≥2次的用户 ÷ 本月所有购买用户（均指已支付订单）。
-     * 统计窗口由前端传入 year/month（自然月）。
+     * 统计窗口按门店 settle_time 切日：[月首日 settle_time, 次月首日 settle_time)。
      */
     @GetMapping("/repurchase/monthly")
     public R monthlyRepurchaseRate(@RequestParam Integer year, @RequestParam Integer month) {
-        String start = String.format("%04d-%02d-01", year, month);
-        String nextMonth = LocalDate.parse(start).plusMonths(1).toString();
+        LocalDate firstDay = LocalDate.of(year, month, 1);
+        LocalDate lastDay = firstDay.withDayOfMonth(firstDay.lengthOfMonth());
+        Shop shop = resolveReportShop();
+        if (shop == null) {
+            shop = new Shop();
+            shop.setSettle_time("04:00");
+        } else if (shop.getSettle_time() == null || shop.getSettle_time().trim().isEmpty()) {
+            shop.setSettle_time("04:00");
+        }
+        String[] win = ShopBusinessWindowResolver.settlementWindowRangeText(shop, firstDay, lastDay);
         QueryWrapper<Order> mq = new QueryWrapper<Order>()
                 .eq("transac_status", "success")
-                .ge("order_time", start + " 00:00:00")
-                .lt("order_time", nextMonth + " 00:00:00");
+                .ge("order_time", win[0])
+                .lt("order_time", win[1]);
         applyShopScope(mq);
         List<Order> list = orderService.list(mq);
 
@@ -1078,7 +1134,7 @@ public class AdminReportController {
      * 运营看板汇总接口（不替换原接口，仅新增聚合返回）。
      * 汇总：复购率、注册人数、当天营业收入（实付净额）、渠道实收（pay_amount_*）、退款与优惠合计、未支付金额、订单数。
      */
-    @GetMapping("/dashboard")
+    @GetMapping({"/dashboard", "/daily-dashboard"})
     public R dashboard(@RequestParam(required = false) Integer shopId,
                        @RequestParam(required = false, name = "shop_id") Integer shopIdUnderline,
                        @RequestParam(required = false) String weekStartDate,
@@ -1090,6 +1146,14 @@ public class AdminReportController {
                        @RequestParam(required = false, defaultValue = "30") Integer windowDays,
                        @RequestParam(required = false) String registerStartDate,
                        @RequestParam(required = false) String registerEndDate) {
+        if (httpServletRequest != null && ("shop".equals(httpServletRequest.getParameter("scope"))
+                || httpServletRequest.getRequestURI().startsWith(httpServletRequest.getContextPath() + "/cashier/report/"))) {
+            return scopedOperationalDashboard(httpServletRequest);
+        }
+        if (httpServletRequest != null
+                && httpServletRequest.getAttribute(SysInterceptor.ATTR_ALLOWED_SHOP_IDS) != null) {
+            return scopedOperationalDashboard(AdminShopRequest.getConsistentResolvedShopId(httpServletRequest));
+        }
 
         // 1) 周复购率默认窗口：本周（周一～周日）
         Map<String, Object> weekly = Collections.emptyMap();
@@ -1158,6 +1222,39 @@ public class AdminReportController {
             dashboardShop.setSettle_time("04:00");
         }
         LocalDate dashboardOperationalDay = dashboardSettlementDay(dashboardShop, LocalDateTime.now());
+        Map<String, Object> data = new HashMap<>();
+        data.put("weeklyRepurchase", weekly);
+        data.put("monthlyRepurchase", monthly);
+        data.put("newCustomerRepurchase", newCustomer);
+        data.put("register", register);
+        data.put("businessDay", buildOperationalSummary(dashShopId, dashboardShop, dashboardOperationalDay, false));
+        return R.ok().put("data", data);
+    }
+
+    public R scopedOperationalDashboard(HttpServletRequest request) {
+        return scopedOperationalDashboard(AdminShopRequest.getExplicitResolvedShopId(request));
+    }
+
+    private R scopedOperationalDashboard(Integer shopId) {
+        if (shopId == null) {
+            return R.error(4001, "请选择门店并提交一致的门店参数");
+        }
+        Shop shop = shopService.getById(shopId);
+        if (shop == null) {
+            return R.error(400, "门店不存在或无权访问");
+        }
+        LocalDate day = ShopBusinessWindowResolver.operationalBusinessDay(shop,
+                LocalDateTime.now(ZoneId.of("Asia/Shanghai")));
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("shopId", shopId);
+        data.put("businessDay", buildOperationalSummary(shopId, shop, day, true));
+        data.put("unavailable", Arrays.asList("register", "weeklyRepurchase", "monthlyRepurchase",
+                "newCustomerRepurchase"));
+        return R.ok().put("data", data);
+    }
+
+    private Map<String, Object> buildOperationalSummary(Integer dashShopId, Shop dashboardShop,
+                                                        LocalDate dashboardOperationalDay, boolean scoped) {
         Date[] biz = ShopBusinessWindowResolver.operationalWindowFor(dashboardShop, dashboardOperationalDay);
         Date bizStart = biz[0];
         Date bizEnd = biz[1];
@@ -1168,6 +1265,9 @@ public class AdminReportController {
 
         Map<String, Object> dayPaid = orderService.aggregateOperationalDayPaidOrderMetrics(
                 dashShopId, dashboardOperationalDate);
+        if (scoped && (dayPaid == null || !(dayPaid.get("business_revenue_net") instanceof Number))) {
+            throw new ApiException(503, "SHOP_REPORT_UNAVAILABLE", "门店营业简报暂不可用");
+        }
         if (dayPaid == null) {
             dayPaid = Collections.emptyMap();
         }
@@ -1188,6 +1288,7 @@ public class AdminReportController {
         // 当天未支付金额：仅 unsettled 且 merchantId="1"，按 order_time 落在营业日窗口内（与 todayUnsettledAmount 一致）
         QueryWrapper<Order> uq = new QueryWrapper<Order>()
                 .eq("merchantId", "1")
+                .and(w -> w.eq("is_test", 0).or().isNull("is_test"))
                 .eq("transac_status", "unsettled")
                 .ge("order_time", bizStart)
                 .lt("order_time", bizEnd);
@@ -1220,31 +1321,45 @@ public class AdminReportController {
         bizSummary.put("todayUnpaidOrderCount", unsettled != null ? (long) unsettled.size() : 0L);
         bizSummary.put("todayOrderCount", todayOrderCount);
 
-        // 会员充值（成功）：与营业日窗口、门店上下文一致（pay_time 落在 [bizStart,bizEnd]；有门店时仅 shop_id 等于该店，不含 shop_id 为 null 的后台直充）
+        // 会员充值（成功）：与营业日窗口、门店上下文一致（pay_time 落在 [bizStart,bizEnd]；仅统计正向 RECHARGE，排除 ADMIN_DEDUCT；有门店时仅 shop_id 等于该店）
         QueryWrapper<MemberRecharge> rq = new QueryWrapper<MemberRecharge>()
                 .eq("status", "success")
+                .and(w -> w.isNull("biz_type").or().eq("biz_type", MemberRecharge.BIZ_TYPE_RECHARGE))
+                .gt("recharge_amount", BigDecimal.ZERO)
                 .ge("pay_time", bizStart)
                 .lt("pay_time", bizEnd);
         if (dashShopId != null) {
             rq.eq("shop_id", dashShopId);
         }
-        List<MemberRecharge> rechargeRows = memberRechargeService.list(rq);
+        rq.select("COUNT(1) AS cnt", "IFNULL(SUM(total_amount), 0) AS total", "IFNULL(SUM(recharge_amount), 0) AS principal", "IFNULL(SUM(gift_amount), 0) AS gift");
+        List<Map<String, Object>> rAggRows = null;
+        try {
+            rAggRows = memberRechargeService.listMaps(rq);
+        } catch (Exception ignored) {}
+        Map<String, Object> rechargeAggregate = rAggRows == null || rAggRows.isEmpty() ? null : rAggRows.get(0);
+        if (scoped && (rechargeAggregate == null || !Arrays.asList("cnt", "total", "principal", "gift").stream()
+                .allMatch(key -> rechargeAggregate.get(key) instanceof Number))) {
+            throw new ApiException(503, "SHOP_REPORT_UNAVAILABLE", "门店充值汇总暂不可用");
+        }
         BigDecimal rechargeTotalBd = BigDecimal.ZERO;
         BigDecimal rechargePrincipalBd = BigDecimal.ZERO;
         BigDecimal rechargeGiftBd = BigDecimal.ZERO;
-        if (rechargeRows != null) {
-            for (MemberRecharge mr : rechargeRows) {
-                if (mr == null) {
-                    continue;
-                }
-                if (mr.getTotal_amount() != null) {
-                    rechargeTotalBd = rechargeTotalBd.add(mr.getTotal_amount());
-                }
-                if (mr.getRecharge_amount() != null) {
-                    rechargePrincipalBd = rechargePrincipalBd.add(mr.getRecharge_amount());
-                }
-                if (mr.getGift_amount() != null) {
-                    rechargeGiftBd = rechargeGiftBd.add(mr.getGift_amount());
+        long rechargeSuccessCount = 0L;
+        if (rechargeAggregate != null) {
+            Map<String, Object> agg = rechargeAggregate;
+            if (agg.get("cnt") != null) rechargeSuccessCount = ((Number) agg.get("cnt")).longValue();
+            if (agg.get("total") != null) rechargeTotalBd = new BigDecimal(agg.get("total").toString());
+            if (agg.get("principal") != null) rechargePrincipalBd = new BigDecimal(agg.get("principal").toString());
+            if (agg.get("gift") != null) rechargeGiftBd = new BigDecimal(agg.get("gift").toString());
+        } else {
+            List<MemberRecharge> rechargeRows = memberRechargeService.list(rq);
+            if (rechargeRows != null) {
+                rechargeSuccessCount = rechargeRows.size();
+                for (MemberRecharge mr : rechargeRows) {
+                    if (mr == null) continue;
+                    if (mr.getTotal_amount() != null) rechargeTotalBd = rechargeTotalBd.add(mr.getTotal_amount());
+                    if (mr.getRecharge_amount() != null) rechargePrincipalBd = rechargePrincipalBd.add(mr.getRecharge_amount());
+                    if (mr.getGift_amount() != null) rechargeGiftBd = rechargeGiftBd.add(mr.getGift_amount());
                 }
             }
         }
@@ -1252,15 +1367,9 @@ public class AdminReportController {
         bizSummary.put("todayMemberRechargeTotal", round2Money(rechargeTotalBd.doubleValue()));
         bizSummary.put("todayMemberRechargePrincipal", round2Money(rechargePrincipalBd.doubleValue()));
         bizSummary.put("todayMemberRechargeGift", round2Money(rechargeGiftBd.doubleValue()));
-        bizSummary.put("todayMemberRechargeSuccessCount", rechargeRows != null ? (long) rechargeRows.size() : 0L);
+        bizSummary.put("todayMemberRechargeSuccessCount", rechargeSuccessCount);
 
-        Map<String, Object> data = new HashMap<>();
-        data.put("weeklyRepurchase", weekly);
-        data.put("monthlyRepurchase", monthly);
-        data.put("newCustomerRepurchase", newCustomer);
-        data.put("register", register);
-        data.put("businessDay", bizSummary);
-        return R.ok().put("data", data);
+        return bizSummary;
     }
 
     /**
@@ -1276,6 +1385,8 @@ public class AdminReportController {
             @RequestParam(required = false) String transactionId,
             @RequestParam(required = false) String channel,
             @RequestParam(required = false) String status,
+            @RequestParam(required = false) String bizType,
+            @RequestParam(required = false) String paymentMethod,
             @RequestParam(required = false) Integer shopId,
             @RequestParam(required = false) Boolean allShops,
             @RequestParam(required = false) String payTimeStart,
@@ -1291,6 +1402,7 @@ public class AdminReportController {
             @RequestParam(required = false, defaultValue = "1") Integer page,
             @RequestParam(required = false, defaultValue = "20") Integer pageSize) {
         return adminMemberController.rechargeList(phone, openid, userId, orderNo, transactionId, channel, status,
+                bizType, paymentMethod,
                 shopId, allShops, payTimeStart, payTimeEnd, createdStart, createdEnd,
                 minRechargeAmount, maxRechargeAmount, minTotalAmount, maxTotalAmount,
                 sortField, sortOrder, page, pageSize);
@@ -1417,9 +1529,27 @@ public class AdminReportController {
 
     @GetMapping("/inventory")
     public R inventory(@RequestParam(required = false) String type, @RequestParam(required = false) String date) {
-        List<Material> materials = materialService.list();
+        Integer sid = AdminShopRequest.getResolvedShopId(httpServletRequest);
+        QueryWrapper<Material> q = new QueryWrapper<>();
+        if (sid != null) {
+            q.eq("shop_id", sid);
+        }
+        q.orderByAsc("id");
+        List<Material> materials = materialService.list(q);
+        BigDecimal totalValuation = BigDecimal.ZERO;
+        int alertCount = 0;
+        for (Material m : materials) {
+            BigDecimal st = m.getStock() != null ? m.getStock() : BigDecimal.ZERO;
+            BigDecimal uc = m.getUnit_cost() != null ? m.getUnit_cost() : BigDecimal.ZERO;
+            totalValuation = totalValuation.add(st.multiply(uc));
+            if (m.getAlert_threshold() != null && st.compareTo(m.getAlert_threshold()) <= 0) {
+                alertCount++;
+            }
+        }
         Map<String, Object> summary = new HashMap<>();
         summary.put("materialCount", materials.size());
+        summary.put("alertCount", alertCount);
+        summary.put("totalValuation", totalValuation.setScale(2, RoundingMode.HALF_UP));
         return R.ok().put("list", materials).put("summary", summary);
     }
 
@@ -1456,5 +1586,1101 @@ public class AdminReportController {
         Map<String, Object> report = shopMemberWalletService.getCrossShopClearingReport(
                 targetShopId > 0 ? targetShopId : null, startDate, endDate);
         return R.ok().put("data", report);
+    }
+
+    @GetMapping("/overview")
+    public R businessOverview(@RequestParam(required = false) String startDate,
+            @RequestParam(required = false) String endDate,
+            @RequestParam(name = "shopId", required = false) Integer requestedShopId,
+            @RequestParam(defaultValue = "true") Boolean includeStoredBalance) {
+        Integer shopId = AdminShopRequest.getExplicitResolvedShopId(httpServletRequest);
+        if (requestedShopId != null && !requestedShopId.equals(shopId)) {
+            return R.error(4001, "门店参数与请求上下文不一致");
+        }
+        if (shopId == null) {
+            return R.error(4001, "请选择门店并提交一致的门店参数");
+        }
+        Shop shop = shopService.getById(shopId);
+        if (shop == null) {
+            return R.error(400, "门店不存在或无权访问");
+        }
+
+        LocalDateTime now = LocalDateTime.now(BUSINESS_ZONE);
+        LocalDate start;
+        LocalDate end;
+        try {
+            start = startDate != null ? LocalDate.parse(startDate)
+                    : endDate != null ? LocalDate.parse(endDate)
+                    : ShopBusinessWindowResolver.completedSettlementDay(shop, now);
+            end = endDate != null ? LocalDate.parse(endDate) : start;
+        } catch (DateTimeParseException invalidDate) {
+            return R.error(400, "营业日格式应为 yyyy-MM-dd");
+        }
+        long elapsedDays = ChronoUnit.DAYS.between(start, end);
+        if (elapsedDays < 0 || elapsedDays >= MAX_BUSINESS_DAYS) {
+            return R.error(400, "请选择最多 92 天的连续营业日");
+        }
+
+        Date[] window = ShopBusinessWindowResolver.settlementWindowRange(shop, start, end);
+        Map<String, Object> close = start.equals(end) && dailyCloseService != null
+                ? dailyCloseService.generateZReport(shopId, start.toString()) : null;
+        if (close == null) close = Collections.emptyMap();
+        boolean settled = Boolean.TRUE.equals(close.get("is_closed"));
+        String windowStart = formatTime(settled && close.get("window_start") instanceof Date
+                ? (Date) close.get("window_start") : window[0]);
+        String windowEnd = formatTime(settled && close.get("window_end") instanceof Date
+                ? (Date) close.get("window_end") : window[1]);
+
+        Sales sales;
+        if (start.equals(end)) {
+            Map<?, ?> summary = section(close, "sales_summary");
+            sales = new Sales(yuanRequired(summary.get("net_sales_fen")), yuanRequired(summary.get("gross_sales_fen")),
+                    yuanRequired(summary.get("discount_amount_fen")), yuanRequired(summary.get("refund_amount_fen")),
+                    requiredLong(summary.get("order_count")));
+        } else {
+            List<String> row = reportOrderAggregate.rowForShop(shopId, start + "~" + end, windowStart, windowEnd);
+            BigDecimal net = new BigDecimal(row.get(3));
+            BigDecimal discount = new BigDecimal(row.get(4));
+            BigDecimal refund = new BigDecimal(row.get(6));
+            sales = new Sales(net, net.add(discount).add(refund), discount, refund, Long.parseLong(row.get(1)));
+        }
+
+        Map<String, Object> metadata = new LinkedHashMap<>();
+        metadata.put("shopId", shopId);
+        metadata.put("shopName", shop.getName());
+        metadata.put("businessDay", start.toString());
+        metadata.put("endBusinessDay", end.toString());
+        metadata.put("windowStart", windowStart);
+        metadata.put("windowEnd", windowEnd);
+        metadata.put("windowEndExclusive", true);
+        metadata.put("generatedAt", REPORT_TIME.format(now));
+        metadata.put("isSettled", start.equals(end) ? settled : null);
+        metadata.put("reportType", "BUSINESS_OVERVIEW");
+        metadata.put("snapshotNo", settled ? close.get("snapshot_no") : null);
+        metadata.put("operatorName", settled ? close.get("operator_name") : null);
+        metadata.put("salesSource", start.equals(end) ? (settled ? "SEALED_DAILY_CLOSE" : "LIVE_DAILY_CLOSE")
+                : "PAID_ORDER_AGGREGATE");
+
+        Map<?, ?> bridge = section(close, "financial_bridge");
+        Long walletPrincipal = exactLong(bridge.get("wallet_principal_tender_fen"));
+        Long walletGift = exactLong(bridge.get("wallet_gift_tender_fen"));
+        Long bridgeReceivableFen = exactLong(bridge.get("eligible_receivable_sales_fen"));
+        Long closeCollections = exactLong(close.get("total_collections_fen"));
+        boolean includesBalance = Boolean.TRUE.equals(includeStoredBalance);
+
+        boolean legacySealedStub = settled
+                && !close.containsKey("financial_bridge")
+                && !close.containsKey("channels")
+                && !close.containsKey("financial_record_status");
+
+        Date winStartDate = parseReportTimestamp(windowStart, window[0]);
+        Date winEndDate = parseReportTimestamp(windowEnd, window[1]);
+
+        List<Order> paidOrders = Collections.emptyList();
+        if (!legacySealedStub && orderService != null) {
+            QueryWrapper<Order> paidQ = new QueryWrapper<Order>()
+                    .eq("shop_id", shopId)
+                    .eq("transac_status", "success")
+                    .and(w -> w.eq("is_test", 0).or().isNull("is_test"))
+                    .and(w -> w.in("order_receiving", "rec_order", "off_order").or().isNull("order_receiving"))
+                    .and(w -> w.ge("pay_time", winStartDate).lt("pay_time", winEndDate)
+                            .or(ow -> ow.isNull("pay_time").ge("order_time", winStartDate).lt("order_time", winEndDate)));
+            List<Order> loaded = orderService.list(paidQ);
+            if (loaded != null) {
+                paidOrders = loaded;
+            }
+        }
+
+        boolean multiDayCollectionSourceAvailable = start.equals(end)
+                || (orderService != null && !(sales.orderCount > 0 && paidOrders.isEmpty() && receivableService == null));
+
+        // Observed order-level tender breakdowns
+        BigDecimal orderBalancePrincipalBd = BigDecimal.ZERO;
+        BigDecimal orderBalanceGiftBd = BigDecimal.ZERO;
+        BigDecimal orderReceivableSalesBd = BigDecimal.ZERO;
+        BigDecimal orderWechatBd = BigDecimal.ZERO;
+        BigDecimal orderAlipayBd = BigDecimal.ZERO;
+        BigDecimal orderCashBd = BigDecimal.ZERO;
+        BigDecimal orderUnionpayBd = BigDecimal.ZERO;
+        int wechatOrderCount = 0;
+        int alipayOrderCount = 0;
+        int cashOrderCount = 0;
+        int unionpayOrderCount = 0;
+        int balanceOrderCount = 0;
+        int receivableOrderCount = 0;
+
+        for (Order o : paidOrders) {
+            String pm = o.getPayment_method() != null ? o.getPayment_method().trim() : "";
+            String pmLower = pm.toLowerCase(Locale.ROOT);
+            double netYuan = OrderNetRevenue.netRevenueYuan(o);
+            boolean isReceivable = ReceivableService.PAYMENT_METHOD_RECEIVABLE.equals(pm) || pm.contains("挂账");
+            if (isReceivable) {
+                orderReceivableSalesBd = orderReceivableSalesBd.add(BigDecimal.valueOf(netYuan));
+                receivableOrderCount++;
+                continue;
+            }
+            if (o.getPay_amount_gift() != null && o.getPay_amount_gift() > 0d) {
+                orderBalanceGiftBd = orderBalanceGiftBd.add(BigDecimal.valueOf(o.getPay_amount_gift()));
+            }
+            boolean hasExplicitSplit = (o.getPay_amount_wechat() != null && o.getPay_amount_wechat() > 0d)
+                    || (o.getPay_amount_alipay() != null && o.getPay_amount_alipay() > 0d)
+                    || (o.getPay_amount_cash() != null && o.getPay_amount_cash() > 0d)
+                    || (o.getPay_amount_balance() != null && o.getPay_amount_balance() > 0d);
+            if (hasExplicitSplit) {
+                if (o.getPay_amount_wechat() != null && o.getPay_amount_wechat() > 0d) {
+                    orderWechatBd = orderWechatBd.add(BigDecimal.valueOf(o.getPay_amount_wechat()));
+                    wechatOrderCount++;
+                }
+                if (o.getPay_amount_alipay() != null && o.getPay_amount_alipay() > 0d) {
+                    orderAlipayBd = orderAlipayBd.add(BigDecimal.valueOf(o.getPay_amount_alipay()));
+                    alipayOrderCount++;
+                }
+                if (o.getPay_amount_cash() != null && o.getPay_amount_cash() > 0d) {
+                    orderCashBd = orderCashBd.add(BigDecimal.valueOf(o.getPay_amount_cash()));
+                    cashOrderCount++;
+                }
+                if (o.getPay_amount_balance() != null && o.getPay_amount_balance() > 0d) {
+                    orderBalancePrincipalBd = orderBalancePrincipalBd.add(BigDecimal.valueOf(o.getPay_amount_balance()));
+                    balanceOrderCount++;
+                }
+            } else if (netYuan != 0d) {
+                BigDecimal netBd = BigDecimal.valueOf(netYuan);
+                if (pmLower.contains("alipay") || pm.contains("支付宝")) {
+                    orderAlipayBd = orderAlipayBd.add(netBd);
+                    alipayOrderCount++;
+                } else if (pmLower.contains("cash") || pm.contains("现金")) {
+                    orderCashBd = orderCashBd.add(netBd);
+                    cashOrderCount++;
+                } else if (pmLower.contains("union") || pm.contains("云闪付") || pm.contains("银联")) {
+                    orderUnionpayBd = orderUnionpayBd.add(netBd);
+                    unionpayOrderCount++;
+                } else if (pmLower.contains("balance") || pm.contains("余额") || pm.contains("储值")) {
+                    orderBalancePrincipalBd = orderBalancePrincipalBd.add(netBd);
+                    balanceOrderCount++;
+                } else {
+                    orderWechatBd = orderWechatBd.add(netBd);
+                    wechatOrderCount++;
+                }
+            }
+        }
+        orderBalancePrincipalBd = orderBalancePrincipalBd.setScale(2, RoundingMode.HALF_UP);
+        orderBalanceGiftBd = orderBalanceGiftBd.setScale(2, RoundingMode.HALF_UP);
+        orderReceivableSalesBd = orderReceivableSalesBd.setScale(2, RoundingMode.HALF_UP);
+        orderWechatBd = orderWechatBd.setScale(2, RoundingMode.HALF_UP);
+        orderAlipayBd = orderAlipayBd.setScale(2, RoundingMode.HALF_UP);
+        orderCashBd = orderCashBd.setScale(2, RoundingMode.HALF_UP);
+        orderUnionpayBd = orderUnionpayBd.setScale(2, RoundingMode.HALF_UP);
+
+        // Receivable window summary (for multi-day or live unsealed days)
+        ReceivableWindowSummary liveReceivableWindow = null;
+        if (!legacySealedStub && receivableService != null) {
+            try {
+                liveReceivableWindow = receivableService.summarizeWindow("1", shopId, winStartDate, winEndDate);
+            } catch (Exception ignored) {
+            }
+        }
+
+        BigDecimal storedConsumeVal;
+        if (walletPrincipal != null) {
+            storedConsumeVal = yuan(walletPrincipal);
+        } else if (!settled && multiDayCollectionSourceAvailable && orderService != null) {
+            storedConsumeVal = orderBalancePrincipalBd;
+        } else {
+            storedConsumeVal = null;
+        }
+
+        BigDecimal receivableAmountVal;
+        if (bridgeReceivableFen != null) {
+            receivableAmountVal = yuan(bridgeReceivableFen);
+        } else if (!settled && liveReceivableWindow != null) {
+            receivableAmountVal = yuan(liveReceivableWindow.getChargedFen());
+        } else if (!settled && multiDayCollectionSourceAvailable && orderService != null) {
+            receivableAmountVal = orderReceivableSalesBd;
+        } else {
+            receivableAmountVal = null;
+        }
+
+        Map<String, Object> revenue = new LinkedHashMap<>();
+        revenue.put("revenue", sales.net);
+        revenue.put("grossTotal", sales.gross);
+        revenue.put("discountTotal", sales.discount);
+        revenue.put("refundAmount", sales.refund);
+        revenue.put("giftPayAmount", orderBalanceGiftBd);
+        revenue.put("discountRate", sales.gross.signum() == 0
+                ? (legacySealedStub ? null : "0.00%")
+                : sales.discount.movePointRight(2).divide(sales.gross, 2, RoundingMode.HALF_UP) + "%");
+        revenue.put("orderCount", sales.orderCount);
+        revenue.put("storedConsume", storedConsumeVal);
+        revenue.put("receivableAmount", receivableAmountVal);
+
+        // Unsettled card & table metrics
+        int totalTables = 0;
+        int activeTables = 0;
+        if (!legacySealedStub && tableService != null) {
+            try {
+                List<Table> tables = tableService.list(new QueryWrapper<Table>().eq("shop_id", shopId));
+                if (tables != null) {
+                    totalTables = tables.size();
+                    activeTables = (int) tables.stream()
+                            .filter(t -> t.getStatus() != null && t.getStatus() != 0)
+                            .count();
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        Map<String, Object> unsettledMap = null;
+        if (!legacySealedStub && orderService != null) {
+            QueryWrapper<Order> unsettledQ = new QueryWrapper<Order>()
+                    .eq("shop_id", shopId)
+                    .eq("transac_status", "unsettled")
+                    .and(w -> w.eq("is_test", 0).or().isNull("is_test"))
+                    .ge("order_time", winStartDate)
+                    .lt("order_time", winEndDate);
+            List<Order> unsettledOrders = orderService.list(unsettledQ);
+            if (unsettledOrders == null) {
+                unsettledOrders = Collections.emptyList();
+            }
+            double unsettledTotal = round2Money(unsettledOrders.stream().mapToDouble(OrderNetRevenue::netRevenueYuan).sum());
+            double unsettledDiscount = round2Money(unsettledOrders.stream()
+                    .mapToDouble(o -> o.getDiscount_amount() != null ? o.getDiscount_amount() : 0d).sum());
+            double unsettledGross = round2Money(unsettledTotal + unsettledDiscount);
+            int dineInPersons = (int) unsettledOrders.stream().mapToLong(AdminReportController::parseDiners).sum();
+            int effectiveActiveTables = activeTables;
+            if (effectiveActiveTables == 0 && !unsettledOrders.isEmpty()) {
+                effectiveActiveTables = (int) unsettledOrders.stream()
+                        .map(Order::getTable_number)
+                        .filter(t -> t != null && !t.trim().isEmpty())
+                        .distinct()
+                        .count();
+            }
+            unsettledMap = new LinkedHashMap<>();
+            unsettledMap.put("unsettledTotal", unsettledTotal);
+            unsettledMap.put("unsettledGross", unsettledGross);
+            unsettledMap.put("unsettledDiscount", unsettledDiscount);
+            unsettledMap.put("unsettledOrders", unsettledOrders.size());
+            unsettledMap.put("dineInPersons", dineInPersons);
+            unsettledMap.put("activeTables", effectiveActiveTables);
+            unsettledMap.put("totalTables", Math.max(totalTables, effectiveActiveTables));
+        }
+
+        // Operational KPIs + per-channel breakdown (all / dineIn / takeout / delivery)
+        Map<String, Object> kpis = new LinkedHashMap<>();
+        if (legacySealedStub) {
+            kpis.put("avgOrderAmount", sales.orderCount == 0 ? null
+                    : sales.net.divide(BigDecimal.valueOf(sales.orderCount), 2, RoundingMode.HALF_UP));
+            kpis.put("refundAmount", sales.refund);
+        } else {
+            List<Order> dineInOrders = new ArrayList<>();
+            List<Order> takeoutPackOrders = new ArrayList<>();
+            List<Order> deliveryOrders = new ArrayList<>();
+            for (Order o : paidOrders) {
+                String dt = o.getDineInOrTakeOut() != null ? o.getDineInOrTakeOut().trim() : "堂食";
+                if (dt.contains("外卖")) {
+                    deliveryOrders.add(o);
+                } else if (dt.contains("自提") || dt.contains("打包") || dt.contains("外带")) {
+                    takeoutPackOrders.add(o);
+                } else {
+                    dineInOrders.add(o);
+                }
+            }
+            long spanDays = Math.max(1L, elapsedDays + 1L);
+            Map<String, Object> allChannelKpi = buildOverviewChannelKpi(
+                    paidOrders, sales.net, sales.refund, sales.orderCount, totalTables, spanDays);
+            Map<String, Object> dineInKpi = buildOverviewChannelKpi(
+                    dineInOrders, null, null, -1L, totalTables, spanDays);
+            Map<String, Object> takeoutKpi = buildOverviewChannelKpi(
+                    takeoutPackOrders, null, null, -1L, 0, spanDays);
+            Map<String, Object> deliveryKpi = buildOverviewChannelKpi(
+                    deliveryOrders, null, null, -1L, 0, spanDays);
+
+            kpis.putAll(allChannelKpi);
+            Map<String, Object> byChannel = new LinkedHashMap<>();
+            byChannel.put("all", allChannelKpi);
+            byChannel.put("dineIn", dineInKpi);
+            byChannel.put("takeout", takeoutKpi);
+            byChannel.put("delivery", deliveryKpi);
+            kpis.put("byChannel", byChannel);
+        }
+
+        // Discounts breakdown
+        List<Map<String, Object>> discountsList = null;
+        if (!legacySealedStub && orderService != null) {
+            discountsList = new ArrayList<>();
+            if (sales.discount.signum() > 0) {
+                int discCount = (int) paidOrders.stream()
+                        .filter(o -> o.getDiscount_amount() != null && o.getDiscount_amount() > 0d)
+                        .count();
+                if (discCount == 0) {
+                    discCount = (int) Math.max(1L, sales.orderCount);
+                }
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("name", "商家折扣与优惠抵扣");
+                row.put("count", discCount);
+                row.put("amount", sales.discount);
+                row.put("percentage", "100.0%");
+                discountsList.add(row);
+            }
+        }
+
+        // Tab 2: Dish sales overview & rankings
+        Map<String, Object> dishSalesMap = null;
+        if (!legacySealedStub && orderService != null) {
+            Map<String, Object> dishParams = new HashMap<>();
+            dishParams.put("startTime", windowStart);
+            dishParams.put("endTime", windowEnd);
+            dishParams.put("shopId", shopId);
+            dishParams.put("shop_id", shopId);
+
+            List<DishSalesDTO> dishSalesList = orderService.statisticsDishSales(dishParams);
+            if (dishSalesList == null) {
+                dishSalesList = Collections.emptyList();
+            }
+            List<CategorySalesDTO> catSalesList = orderService.statisticsCategorySales(dishParams);
+            if (catSalesList == null) {
+                catSalesList = Collections.emptyList();
+            }
+
+            long soldQuantity = dishSalesList.stream()
+                    .mapToLong(d -> d.getTotal_quantity() != null ? d.getTotal_quantity() : 0L)
+                    .sum();
+            double dishSalesAmount = round2Money(dishSalesList.stream().mapToDouble(d -> {
+                try {
+                    return d.getTotal_sales() != null ? Double.parseDouble(d.getTotal_sales()) : 0d;
+                } catch (Exception e) {
+                    return 0d;
+                }
+            }).sum());
+            double dishDiscountAmt = sales.discount.doubleValue();
+            double dishRefundAmt = sales.refund.doubleValue();
+            double dishGiftPayAmt = orderBalanceGiftBd.doubleValue();
+            double dishRevenueAmt = dishSalesAmount > 0d
+                    ? round2Money(Math.max(0d, dishSalesAmount - dishDiscountAmt - dishRefundAmt - dishGiftPayAmt))
+                    : sales.net.doubleValue();
+            double dishNetRatio = dishSalesAmount > 0d ? (dishRevenueAmt / dishSalesAmount) : 1d;
+
+            long refundDishQty = 0L;
+            long giftDishQty = 0L;
+            double giftDishAmount = 0d;
+            if (orderDetailService != null && !paidOrders.isEmpty()) {
+                try {
+                    List<Integer> paidOrderIds = paidOrders.stream()
+                            .map(Order::getId)
+                            .filter(Objects::nonNull)
+                            .collect(java.util.stream.Collectors.toList());
+                    if (!paidOrderIds.isEmpty()) {
+                        List<OrderDetail> details = orderDetailService.list(
+                                new QueryWrapper<OrderDetail>().in("mId", paidOrderIds));
+                        if (details != null) {
+                            for (OrderDetail od : details) {
+                                int qty = 0;
+                                try {
+                                    qty = od.getQuantity() != null ? Integer.parseInt(od.getQuantity().trim()) : 0;
+                                } catch (Exception ignored) {
+                                }
+                                int refundedQty = od.getRefunded_quantity() != null ? Math.max(0, od.getRefunded_quantity()) : 0;
+                                if ("refunded".equalsIgnoreCase(od.getLine_status())) {
+                                    refundDishQty += Math.max(refundedQty, Math.max(0, qty));
+                                } else {
+                                    refundDishQty += refundedQty;
+                                    boolean isComboComp = "combo_component".equalsIgnoreCase(od.getLine_type());
+                                    if (!isComboComp && qty > 0 && (od.getTotal_price() == null || od.getTotal_price() <= 0d)) {
+                                        giftDishQty += qty;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+
+            List<Map<String, Object>> majorCategories = new ArrayList<>();
+            int catRank = 1;
+            for (CategorySalesDTO cs : catSalesList) {
+                double catAmt = 0d;
+                try {
+                    catAmt = cs.getTotal_sales() != null ? Double.parseDouble(cs.getTotal_sales()) : 0d;
+                } catch (Exception ignored) {
+                }
+                long catQty = cs.getTotal_quantity() != null ? cs.getTotal_quantity() : 0L;
+                Map<String, Object> catRow = new LinkedHashMap<>();
+                catRow.put("rank", catRank++);
+                catRow.put("name", cs.getCategory_name() != null && !cs.getCategory_name().trim().isEmpty()
+                        ? cs.getCategory_name() : "未分类");
+                catRow.put("quantity", catQty);
+                catRow.put("amount", round2Money(catAmt));
+                catRow.put("revenue", round2Money(catAmt * dishNetRatio));
+                majorCategories.add(catRow);
+            }
+
+            List<Map<String, Object>> middleCategories = new ArrayList<>();
+            List<DishSalesDTO> sortedDishes = new ArrayList<>(dishSalesList);
+            sortedDishes.sort((a, b) -> Long.compare(
+                    b.getTotal_quantity() != null ? b.getTotal_quantity() : 0L,
+                    a.getTotal_quantity() != null ? a.getTotal_quantity() : 0L));
+            int dishRank = 1;
+            for (DishSalesDTO ds : sortedDishes) {
+                if (dishRank > 20) {
+                    break;
+                }
+                double dSales = 0d;
+                try {
+                    dSales = ds.getTotal_sales() != null ? Double.parseDouble(ds.getTotal_sales()) : 0d;
+                } catch (Exception ignored) {
+                }
+                Map<String, Object> dRow = new LinkedHashMap<>();
+                dRow.put("rank", dishRank++);
+                dRow.put("name", ds.getDish_name() != null ? ds.getDish_name() : "未知菜品");
+                dRow.put("quantity", ds.getTotal_quantity() != null ? ds.getTotal_quantity() : 0L);
+                dRow.put("amount", round2Money(dSales));
+                dRow.put("revenue", round2Money(dSales * dishNetRatio));
+                middleCategories.add(dRow);
+            }
+
+            BigDecimal grossDishBaseline = sales.gross.add(orderBalanceGiftBd).setScale(2, RoundingMode.HALF_UP);
+            dishSalesMap = new LinkedHashMap<>();
+            dishSalesMap.put("soldQuantity", soldQuantity);
+            dishSalesMap.put("dishRevenue", dishRevenueAmt);
+            dishSalesMap.put("dishDiscountAmount", round2Money(dishDiscountAmt));
+            dishSalesMap.put("dishSalesAmount", dishSalesAmount);
+            dishSalesMap.put("refundQuantity", refundDishQty);
+            dishSalesMap.put("refundAmount", sales.refund);
+            dishSalesMap.put("giftQuantity", giftDishQty);
+            dishSalesMap.put("giftAmount", round2Money(giftDishAmount));
+            dishSalesMap.put("grossRevenue", grossDishBaseline);
+            dishSalesMap.put("otherRevenueDiff", round2Money(grossDishBaseline.doubleValue() - dishSalesAmount));
+            dishSalesMap.put("majorCategories", majorCategories);
+            dishSalesMap.put("middleCategories", middleCategories);
+        }
+
+        // Member recharge & wallet metrics (shared by Tab 3 Reconciliation & Tab 4 Member)
+        BigDecimal rechargeTotalBd = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal rechargePrincipalBd = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal rechargeGiftBd = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal rechargeWechatBd = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal rechargeAlipayBd = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal rechargeCashBd = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal rechargeCardOtherBd = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        if (!legacySealedStub) {
+            List<MemberRecharge> recharges = Collections.emptyList();
+            if (memberRechargeService != null) {
+                QueryWrapper<MemberRecharge> mrq = new QueryWrapper<MemberRecharge>()
+                        .eq("shop_id", shopId)
+                        .in("status", Arrays.asList("success", "paid"))
+                        .and(w -> w.isNull("biz_type").or().eq("biz_type", MemberRecharge.BIZ_TYPE_RECHARGE))
+                        .gt("recharge_amount", BigDecimal.ZERO)
+                        .ge("pay_time", winStartDate)
+                        .lt("pay_time", winEndDate);
+                List<MemberRecharge> loadedRecharges = memberRechargeService.list(mrq);
+                if (loadedRecharges != null) {
+                    recharges = loadedRecharges;
+                }
+            }
+            for (MemberRecharge r : recharges) {
+                BigDecimal pAmt = r.getRecharge_amount() != null ? r.getRecharge_amount() : BigDecimal.ZERO;
+                String rpm = r.getPayment_method() != null ? r.getPayment_method().trim().toUpperCase(Locale.ROOT) : "";
+                if (MemberRecharge.PAYMENT_METHOD_CASH.equals(rpm) || rpm.contains("现金")) {
+                    rechargeCashBd = rechargeCashBd.add(pAmt);
+                } else if (MemberRecharge.PAYMENT_METHOD_ALIPAY.equals(rpm) || rpm.contains("支付宝")) {
+                    rechargeAlipayBd = rechargeAlipayBd.add(pAmt);
+                } else if (MemberRecharge.PAYMENT_METHOD_CARD.equals(rpm) || MemberRecharge.PAYMENT_METHOD_OTHER.equals(rpm)) {
+                    rechargeCardOtherBd = rechargeCardOtherBd.add(pAmt);
+                } else {
+                    rechargeWechatBd = rechargeWechatBd.add(pAmt);
+                }
+            }
+            rechargeWechatBd = rechargeWechatBd.setScale(2, RoundingMode.HALF_UP);
+            rechargeAlipayBd = rechargeAlipayBd.setScale(2, RoundingMode.HALF_UP);
+            rechargeCashBd = rechargeCashBd.setScale(2, RoundingMode.HALF_UP);
+            rechargeCardOtherBd = rechargeCardOtherBd.setScale(2, RoundingMode.HALF_UP);
+
+            Map<?, ?> closeRecharge = section(close, "member_recharge_summary");
+            Long closeRechargePrincipalFen = exactLong(closeRecharge.get("principal_fen"));
+            Long closeRechargeGiftFen = exactLong(closeRecharge.get("gift_fen"));
+            if (closeRechargePrincipalFen != null && closeRechargeGiftFen != null) {
+                rechargePrincipalBd = BigDecimal.valueOf(closeRechargePrincipalFen, 2);
+                rechargeGiftBd = BigDecimal.valueOf(closeRechargeGiftFen, 2);
+                rechargeTotalBd = rechargePrincipalBd.add(rechargeGiftBd);
+            } else if (!recharges.isEmpty()) {
+                for (MemberRecharge r : recharges) {
+                    if (r.getRecharge_amount() != null) {
+                        rechargePrincipalBd = rechargePrincipalBd.add(r.getRecharge_amount());
+                    }
+                    if (r.getGift_amount() != null) {
+                        rechargeGiftBd = rechargeGiftBd.add(r.getGift_amount());
+                    }
+                    if (r.getTotal_amount() != null) {
+                        rechargeTotalBd = rechargeTotalBd.add(r.getTotal_amount());
+                    }
+                }
+                if (rechargeTotalBd.signum() == 0 && rechargePrincipalBd.signum() > 0) {
+                    rechargeTotalBd = rechargePrincipalBd.add(rechargeGiftBd);
+                }
+                rechargePrincipalBd = rechargePrincipalBd.setScale(2, RoundingMode.HALF_UP);
+                rechargeGiftBd = rechargeGiftBd.setScale(2, RoundingMode.HALF_UP);
+                rechargeTotalBd = rechargeTotalBd.setScale(2, RoundingMode.HALF_UP);
+            }
+        }
+
+        BigDecimal receivableRepayBd = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        Map<?, ?> closeReceivable = section(close, "receivable_summary");
+        Long closeReceivableCollectedFen = exactLong(closeReceivable.get("collected_fen"));
+        if (closeReceivableCollectedFen != null) {
+            receivableRepayBd = BigDecimal.valueOf(closeReceivableCollectedFen, 2);
+        } else if (liveReceivableWindow != null) {
+            receivableRepayBd = BigDecimal.valueOf(liveReceivableWindow.getCollectedFen(), 2);
+        }
+
+        // Tab 3: Reconciliation & channelGroups (prefer authoritative t_payment_ledger on multi-day too)
+        BigDecimal effWechatBd = orderWechatBd;
+        BigDecimal effAlipayBd = orderAlipayBd;
+        BigDecimal effCashBd = orderCashBd;
+        BigDecimal effUnionpayBd = orderUnionpayBd;
+        BigDecimal effBalanceBd = storedConsumeVal != null ? storedConsumeVal : orderBalancePrincipalBd;
+        BigDecimal effGiftBd = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        int effWechatCnt = wechatOrderCount;
+        int effAlipayCnt = alipayOrderCount;
+        int effCashCnt = cashOrderCount;
+        int effUnionpayCnt = unionpayOrderCount;
+        int effBalanceCnt = balanceOrderCount;
+        boolean usedMultiDayLedger = false;
+
+        if (!start.equals(end) && !legacySealedStub && paymentLedgerMapper != null) {
+            try {
+                List<com.lanf.entity.PaymentLedger> winLedgers = paymentLedgerMapper.selectList(
+                        new QueryWrapper<com.lanf.entity.PaymentLedger>()
+                                .eq("shop_id", shopId)
+                                .eq("status", com.lanf.entity.PaymentLedger.STATUS_SUCCEEDED)
+                                .and(w -> w.eq("is_test", 0).or().isNull("is_test"))
+                                .ge("occurred_at", winStartDate)
+                                .lt("occurred_at", winEndDate));
+                if (winLedgers != null && !winLedgers.isEmpty()) {
+                    usedMultiDayLedger = true;
+                    long lWx = 0L, lAli = 0L, lCash = 0L, lUp = 0L, lBal = 0L, lGift = 0L;
+                    int cWx = 0, cAli = 0, cCash = 0, cUp = 0, cBal = 0;
+                    Map<String, String> pmByOrder = new HashMap<>();
+                    for (Order o : paidOrders) {
+                        if (o.getOrder_no() != null) {
+                            pmByOrder.put(o.getOrder_no(), o.getPayment_method());
+                        }
+                    }
+                    for (com.lanf.entity.PaymentLedger l : winLedgers) {
+                        long amt = l.getAmount_fen() != null ? l.getAmount_fen().longValue() : 0L;
+                        boolean isPay = !com.lanf.entity.PaymentLedger.ENTRY_TYPE_REFUND.equals(l.getEntry_type())
+                                && !com.lanf.entity.PaymentLedger.ENTRY_TYPE_REVERSAL.equals(l.getEntry_type());
+                        String ch = l.getChannel() != null ? l.getChannel().trim().toUpperCase(Locale.ROOT) : "";
+                        if (com.lanf.entity.PaymentLedger.CHANNEL_GIFT.equals(ch)) {
+                            lGift += amt;
+                        } else if (com.lanf.entity.PaymentLedger.CHANNEL_BALANCE_PRINCIPAL.equals(ch)) {
+                            lBal += amt;
+                            if (isPay) cBal++;
+                        } else {
+                            String code = PaymentChannelCatalog.reportingCode(l.getChannel(), pmByOrder.get(l.getOrder_no()));
+                            if ("alipay".equals(code)) {
+                                lAli += amt;
+                                if (isPay) cAli++;
+                            } else if ("cash".equals(code)) {
+                                lCash += amt;
+                                if (isPay) cCash++;
+                            } else if ("unionpay".equals(code) || "card".equals(code) || "other".equals(code)) {
+                                lUp += amt;
+                                if (isPay) cUp++;
+                            } else {
+                                lWx += amt;
+                                if (isPay) cWx++;
+                            }
+                        }
+                    }
+                    effWechatBd = BigDecimal.valueOf(lWx, 2);
+                    effAlipayBd = BigDecimal.valueOf(lAli, 2);
+                    effCashBd = BigDecimal.valueOf(lCash, 2);
+                    effUnionpayBd = BigDecimal.valueOf(lUp, 2);
+                    effBalanceBd = BigDecimal.valueOf(lBal, 2);
+                    effGiftBd = BigDecimal.valueOf(lGift, 2);
+                    effWechatCnt = cWx;
+                    effAlipayCnt = cAli;
+                    effCashCnt = cCash;
+                    effUnionpayCnt = cUp;
+                    effBalanceCnt = cBal;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+
+        Long collections = closeCollections;
+        if (!includesBalance && collections != null) {
+            collections = walletPrincipal == null || walletGift == null
+                    ? null : Math.subtractExact(Math.subtractExact(collections, walletPrincipal), walletGift);
+        }
+
+        BigDecimal totalCollectionsBd = yuan(collections);
+        String reconciliationStatus;
+        if (start.equals(end) && close.containsKey("total_collections_fen")) {
+            reconciliationStatus = totalCollectionsBd == null ? "UNAVAILABLE" : (settled ? "RECORDED" : "OBSERVED");
+        } else if (!legacySealedStub && (usedMultiDayLedger || multiDayCollectionSourceAvailable)) {
+            BigDecimal externalBizBd = effWechatBd.add(effAlipayBd).add(effCashBd).add(effUnionpayBd);
+            BigDecimal effectiveBizBd = includesBalance
+                    ? externalBizBd.add(effBalanceBd).add(effGiftBd)
+                    : externalBizBd;
+            totalCollectionsBd = effectiveBizBd.add(rechargePrincipalBd).add(receivableRepayBd)
+                    .setScale(2, RoundingMode.HALF_UP);
+            reconciliationStatus = "OBSERVED";
+        } else {
+            reconciliationStatus = "UNAVAILABLE";
+        }
+
+        Map<String, Object> reconciliation = new LinkedHashMap<>();
+        reconciliation.put("totalCollections", totalCollectionsBd);
+        reconciliation.put("includeStoredBalance", includesBalance);
+        reconciliation.put("status", reconciliationStatus);
+
+        if (!legacySealedStub && totalCollectionsBd != null) {
+            BigDecimal bizCollectionsBd = totalCollectionsBd
+                    .subtract(rechargePrincipalBd)
+                    .subtract(receivableRepayBd)
+                    .max(BigDecimal.ZERO)
+                    .setScale(2, RoundingMode.HALF_UP);
+            reconciliation.put("bizCollections", bizCollectionsBd);
+            reconciliation.put("memberRechargeCollections", rechargePrincipalBd);
+            reconciliation.put("receivableRepayCollections", receivableRepayBd);
+            reconciliation.put("depositCollections", BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
+            reconciliation.put("giftCardCollections", BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP));
+            reconciliation.put("hasAnomaly", false);
+            reconciliation.put("channelGroups", buildOverviewChannelGroups(
+                    close, includesBalance,
+                    effWechatBd, effWechatCnt,
+                    effAlipayBd, effAlipayCnt,
+                    effUnionpayBd, effUnionpayCnt,
+                    effCashBd, effCashCnt,
+                    effBalanceBd, effBalanceCnt,
+                    effGiftBd,
+                    rechargePrincipalBd, rechargeWechatBd, rechargeAlipayBd, rechargeCashBd, rechargeCardOtherBd,
+                    receivableRepayBd));
+        }
+
+        // Tab 4: Member overview
+        Map<String, Object> memberMap = null;
+        if (!legacySealedStub && (userService != null || memberRechargeService != null || shopMemberWalletService != null)) {
+            long newMembers = countShopNewMembers(shopId, winStartDate, winEndDate);
+            long totalMembers = countShopTotalMembers(shopId);
+            BigDecimal storedBalancePoolBd = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+            long activeBalanceMembers = 0L;
+            boolean loadedFromShopWallet = false;
+            if (shopMemberWalletService != null) {
+                try {
+                    List<ShopMemberWallet> wallets = shopMemberWalletService.list(
+                            new QueryWrapper<ShopMemberWallet>().eq("shop_id", shopId));
+                    if (wallets != null && !wallets.isEmpty()) {
+                        loadedFromShopWallet = true;
+                        for (ShopMemberWallet w : wallets) {
+                            BigDecimal p = w.getPrincipal_balance() != null ? w.getPrincipal_balance() : BigDecimal.ZERO;
+                            BigDecimal g = w.getGift_balance() != null ? w.getGift_balance() : BigDecimal.ZERO;
+                            BigDecimal sum = p.add(g);
+                            if (sum.signum() > 0) {
+                                storedBalancePoolBd = storedBalancePoolBd.add(sum);
+                                activeBalanceMembers++;
+                            }
+                        }
+                        storedBalancePoolBd = storedBalancePoolBd.setScale(2, RoundingMode.HALF_UP);
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            if (!loadedFromShopWallet && userService != null && shopId == 1) {
+                try {
+                    List<User> fundedUsers = userService.list(new QueryWrapper<User>().gt("balance", 0));
+                    if (fundedUsers != null) {
+                        for (User u : fundedUsers) {
+                            if (u.getBalance() != null && u.getBalance().signum() > 0) {
+                                storedBalancePoolBd = storedBalancePoolBd.add(u.getBalance());
+                                activeBalanceMembers++;
+                            }
+                        }
+                        storedBalancePoolBd = storedBalancePoolBd.setScale(2, RoundingMode.HALF_UP);
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+
+            BigDecimal memberConsumeBd = storedConsumeVal != null ? storedConsumeVal : orderBalancePrincipalBd;
+            memberMap = new LinkedHashMap<>();
+            memberMap.put("totalMembers", totalMembers);
+            memberMap.put("newMembers", newMembers);
+            memberMap.put("rechargeTotal", rechargeTotalBd);
+            memberMap.put("rechargePrincipal", rechargePrincipalBd);
+            memberMap.put("rechargeGift", rechargeGiftBd);
+            memberMap.put("memberConsumption", memberConsumeBd);
+            memberMap.put("storedBalancePool", storedBalancePoolBd);
+            memberMap.put("activeBalanceMembers", activeBalanceMembers);
+        }
+
+        String printableText = close.get("printable_text") instanceof String
+                ? (String) close.get("printable_text") : null;
+
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("metadata", metadata);
+        data.put("revenue", revenue);
+        if (unsettledMap != null) {
+            data.put("unsettled", unsettledMap);
+        }
+        data.put("operationalKpis", kpis);
+        if (discountsList != null) {
+            data.put("discounts", discountsList);
+        }
+        if (dishSalesMap != null) {
+            data.put("dishSales", dishSalesMap);
+        }
+        data.put("reconciliation", reconciliation);
+        if (memberMap != null) {
+            data.put("member", memberMap);
+        }
+
+        List<String> unavailable = new ArrayList<>();
+        if (unsettledMap == null) unavailable.add("unsettled");
+        if (discountsList == null) unavailable.add("discounts");
+        if (dishSalesMap == null) unavailable.add("dishSales");
+        if (memberMap == null) unavailable.add("member");
+        if (reconciliation.get("channelGroups") == null) unavailable.add("reconciliation.channelGroups");
+        if (printableText == null) unavailable.add("printableText");
+        if (revenue.get("storedConsume") == null) unavailable.add("revenue.storedConsume");
+        if (revenue.get("receivableAmount") == null) unavailable.add("revenue.receivableAmount");
+        if (!start.equals(end)) {
+            unavailable.add("recordedCloseTotals");
+        }
+        data.put("unavailable", unavailable);
+        data.put("printableText", printableText);
+        return R.ok().put("data", data).put("overview", data);
+    }
+
+    private long countShopTotalMembers(Integer shopId) {
+        if (userService == null) {
+            return 0L;
+        }
+        try {
+            QueryWrapper<User> uq = new QueryWrapper<User>()
+                    .isNotNull("phone").ne("TRIM(phone)", "");
+            if (shopId != null && shopId > 1) {
+                String subQuery = "SELECT openid FROM ("
+                        + "SELECT openid FROM t_order WHERE shop_id = " + shopId + " AND openid IS NOT NULL AND TRIM(openid) <> '' "
+                        + "UNION "
+                        + "SELECT pay_openid AS openid FROM t_order WHERE shop_id = " + shopId + " AND pay_openid IS NOT NULL AND TRIM(pay_openid) <> '' "
+                        + "UNION "
+                        + "SELECT openid FROM t_member_recharge WHERE shop_id = " + shopId + " AND openid IS NOT NULL AND TRIM(openid) <> '' "
+                        + "UNION "
+                        + "SELECT u_mr.openid FROM t_member_recharge mr JOIN t_user u_mr ON mr.user_id = u_mr.id WHERE mr.shop_id = " + shopId + " AND u_mr.openid IS NOT NULL AND TRIM(u_mr.openid) <> '' "
+                        + "UNION "
+                        + "SELECT u_mw.openid FROM t_shop_member_wallet mw JOIN t_user u_mw ON mw.user_id = u_mw.id WHERE mw.shop_id = " + shopId + " AND u_mw.openid IS NOT NULL AND TRIM(u_mw.openid) <> ''"
+                        + ") _shop_total_members";
+                uq.inSql("openid", subQuery);
+            }
+            return userService.count(uq);
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    private static Date parseReportTimestamp(String formatted, Date fallback) {
+        if (formatted == null || formatted.trim().isEmpty()) {
+            return fallback;
+        }
+        try {
+            LocalDateTime ldt = LocalDateTime.parse(formatted.trim(), REPORT_TIME);
+            return Date.from(ldt.atZone(BUSINESS_ZONE).toInstant());
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    private static long parseDiners(Order o) {
+        if (o == null || o.getNumber_of_diners() == null) {
+            return 0L;
+        }
+        try {
+            return Math.max(0L, Long.parseLong(o.getNumber_of_diners().trim()));
+        } catch (Exception e) {
+            return 0L;
+        }
+    }
+
+    private static Map<String, Object> buildOverviewChannelKpi(List<Order> channelOrders,
+                                                               BigDecimal overrideNet,
+                                                               BigDecimal overrideRefund,
+                                                               long overrideOrderCount,
+                                                               int totalTables,
+                                                               long spanDays) {
+        List<Order> safeOrders = channelOrders != null ? channelOrders : Collections.emptyList();
+        long count = overrideOrderCount >= 0L ? overrideOrderCount : safeOrders.size();
+        BigDecimal net = overrideNet != null
+                ? overrideNet
+                : BigDecimal.valueOf(safeOrders.stream().mapToDouble(OrderNetRevenue::netRevenueYuan).sum())
+                .setScale(2, RoundingMode.HALF_UP);
+        BigDecimal refund = overrideRefund != null
+                ? overrideRefund
+                : BigDecimal.valueOf(safeOrders.stream()
+                .mapToDouble(o -> o.getRefund_amount() != null ? o.getRefund_amount() : 0d).sum())
+                .setScale(2, RoundingMode.HALF_UP);
+        BigDecimal serviceFee = BigDecimal.valueOf(safeOrders.stream()
+                .mapToDouble(o -> o.getService_fee() != null ? o.getService_fee() : 0d).sum())
+                .setScale(2, RoundingMode.HALF_UP);
+
+        long diners = safeOrders.stream().mapToLong(AdminReportController::parseDiners).sum();
+        if (diners == 0L && count > 0L) {
+            diners = count;
+        }
+        long tableSessions = safeOrders.stream()
+                .filter(o -> o.getTable_number() != null && !o.getTable_number().trim().isEmpty())
+                .count();
+        long tableDenom = tableSessions > 0L ? tableSessions : count;
+        long effectiveDays = Math.max(1L, spanDays);
+        BigDecimal avgOrder = count > 0L
+                ? net.divide(BigDecimal.valueOf(count), 2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal avgTable = tableDenom > 0L
+                ? net.divide(BigDecimal.valueOf(tableDenom), 2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal turnover = totalTables > 0
+                ? BigDecimal.valueOf(tableSessions > 0L ? tableSessions : count)
+                .divide(BigDecimal.valueOf((long) totalTables * effectiveDays), 2, RoundingMode.HALF_UP)
+                : BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("orderCount", count);
+        m.put("revenue", net);
+        m.put("avgOrderAmount", avgOrder);
+        m.put("avgTableAmount", avgTable);
+        m.put("tableTurnoverRate", turnover);
+        m.put("dinerCount", diners);
+        m.put("refundAmount", refund);
+        m.put("serviceFee", serviceFee);
+        return m;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> buildOverviewChannelGroups(
+            Map<String, Object> close,
+            boolean includeStoredBalance,
+            BigDecimal wechatBd, int wechatCount,
+            BigDecimal alipayBd, int alipayCount,
+            BigDecimal unionpayBd, int unionpayCount,
+            BigDecimal cashBd, int cashCount,
+            BigDecimal balanceBd, int balanceCount,
+            BigDecimal giftBd,
+            BigDecimal rechargePrincipalBd,
+            BigDecimal rechargeWechatBd,
+            BigDecimal rechargeAlipayBd,
+            BigDecimal rechargeCashBd,
+            BigDecimal rechargeCardOtherBd,
+            BigDecimal receivableRepayBd) {
+        List<Map<String, Object>> groups = new ArrayList<>();
+        int seq = 1;
+        BigDecimal zero = BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP);
+
+        if (close != null && close.get("channels") instanceof List && !((List<?>) close.get("channels")).isEmpty()) {
+            for (Object item : (List<?>) close.get("channels")) {
+                if (!(item instanceof Map)) {
+                    continue;
+                }
+                Map<String, Object> ch = (Map<String, Object>) item;
+                String code = String.valueOf(ch.getOrDefault("code", ch.getOrDefault("channel_code", "other")));
+                String codeLower = code.toLowerCase(Locale.ROOT);
+                String label = ch.get("label") != null ? String.valueOf(ch.get("label"))
+                        : (ch.get("channel_name") != null ? String.valueOf(ch.get("channel_name"))
+                        : PaymentChannelCatalog.reportingLabel(code));
+                // 新增挂账不属于当期已收款，不应混入收款对账渠道总计
+                if (PaymentChannelCatalog.RECEIVABLE.equalsIgnoreCase(code) || label.contains("挂账")) {
+                    continue;
+                }
+                if (!includeStoredBalance && (codeLower.contains("balance") || codeLower.contains("gift")
+                        || label.contains("余额") || label.contains("储值") || label.contains("赠送"))) {
+                    continue;
+                }
+                long netFen = mapLong(ch, "net_amount_fen");
+                int cnt = (int) mapLong(ch, "success_count");
+                BigDecimal amt = BigDecimal.valueOf(netFen, 2);
+                if (amt.signum() == 0 && cnt == 0) {
+                    continue;
+                }
+                Map<String, Object> row = new LinkedHashMap<>();
+                row.put("seq", seq++);
+                row.put("name", label);
+                row.put("totalAmount", amt);
+                row.put("bizAmount", amt);
+                row.put("rechargeAmount", zero);
+                row.put("repayAmount", zero);
+                row.put("subChannels", Collections.emptyList());
+                groups.add(row);
+            }
+            if (rechargePrincipalBd != null && rechargePrincipalBd.signum() > 0) {
+                Map<String, Object> rechRow = new LinkedHashMap<>();
+                rechRow.put("seq", seq++);
+                rechRow.put("name", "会员充值收款");
+                rechRow.put("totalAmount", rechargePrincipalBd);
+                rechRow.put("bizAmount", zero);
+                rechRow.put("rechargeAmount", rechargePrincipalBd);
+                rechRow.put("repayAmount", zero);
+                rechRow.put("subChannels", Collections.emptyList());
+                groups.add(rechRow);
+            }
+            if (receivableRepayBd != null && receivableRepayBd.signum() > 0) {
+                Map<String, Object> repayRow = new LinkedHashMap<>();
+                repayRow.put("seq", seq++);
+                repayRow.put("name", "销账还款收款");
+                repayRow.put("totalAmount", receivableRepayBd);
+                repayRow.put("bizAmount", zero);
+                repayRow.put("rechargeAmount", zero);
+                repayRow.put("repayAmount", receivableRepayBd);
+                repayRow.put("subChannels", Collections.emptyList());
+                groups.add(repayRow);
+            }
+        } else {
+            // 若充值汇总来自快照但明细为空，归入微信默认渠道保证恒等
+            BigDecimal rWx = rechargeWechatBd != null ? rechargeWechatBd : zero;
+            BigDecimal rAli = rechargeAlipayBd != null ? rechargeAlipayBd : zero;
+            BigDecimal rCash = rechargeCashBd != null ? rechargeCashBd : zero;
+            BigDecimal rCard = rechargeCardOtherBd != null ? rechargeCardOtherBd : zero;
+            BigDecimal splitRechargeSum = rWx.add(rAli).add(rCash).add(rCard);
+            if (rechargePrincipalBd != null && rechargePrincipalBd.compareTo(splitRechargeSum) != 0) {
+                rWx = rWx.add(rechargePrincipalBd.subtract(splitRechargeSum));
+            }
+
+            BigDecimal onlineBiz = wechatBd.add(alipayBd).add(unionpayBd);
+            BigDecimal onlineRecharge = rWx.add(rAli).add(rCard);
+            BigDecimal onlineTotal = onlineBiz.add(onlineRecharge);
+            if (onlineTotal.signum() > 0 || (cashBd.add(rCash).signum() == 0 && (!includeStoredBalance || balanceBd.add(giftBd).signum() == 0))) {
+                List<Map<String, Object>> subs = new ArrayList<>();
+                if (wechatBd.add(rWx).signum() > 0 || (alipayBd.add(rAli).signum() == 0 && unionpayBd.add(rCard).signum() == 0)) {
+                    Map<String, Object> wx = new LinkedHashMap<>();
+                    wx.put("name", "微信支付");
+                    wx.put("amount", wechatBd.add(rWx).setScale(2, RoundingMode.HALF_UP));
+                    wx.put("bizAmount", wechatBd);
+                    wx.put("rechargeAmount", rWx);
+                    wx.put("orderCount", wechatCount);
+                    subs.add(wx);
+                }
+                if (alipayBd.add(rAli).signum() > 0) {
+                    Map<String, Object> ali = new LinkedHashMap<>();
+                    ali.put("name", "支付宝");
+                    ali.put("amount", alipayBd.add(rAli).setScale(2, RoundingMode.HALF_UP));
+                    ali.put("bizAmount", alipayBd);
+                    ali.put("rechargeAmount", rAli);
+                    ali.put("orderCount", alipayCount);
+                    subs.add(ali);
+                }
+                if (unionpayBd.add(rCard).signum() > 0) {
+                    Map<String, Object> up = new LinkedHashMap<>();
+                    up.put("name", "银联云闪付 / 刷卡");
+                    up.put("amount", unionpayBd.add(rCard).setScale(2, RoundingMode.HALF_UP));
+                    up.put("bizAmount", unionpayBd);
+                    up.put("rechargeAmount", rCard);
+                    up.put("orderCount", unionpayCount);
+                    subs.add(up);
+                }
+                Map<String, Object> onlineRow = new LinkedHashMap<>();
+                onlineRow.put("seq", seq++);
+                onlineRow.put("name", "在线支付");
+                onlineRow.put("totalAmount", onlineTotal.setScale(2, RoundingMode.HALF_UP));
+                onlineRow.put("bizAmount", onlineBiz.setScale(2, RoundingMode.HALF_UP));
+                onlineRow.put("rechargeAmount", onlineRecharge.setScale(2, RoundingMode.HALF_UP));
+                onlineRow.put("repayAmount", zero);
+                onlineRow.put("subChannels", subs);
+                groups.add(onlineRow);
+            }
+            if (cashBd.add(rCash).signum() > 0) {
+                Map<String, Object> cashRow = new LinkedHashMap<>();
+                cashRow.put("seq", seq++);
+                cashRow.put("name", "现金支付");
+                cashRow.put("totalAmount", cashBd.add(rCash).setScale(2, RoundingMode.HALF_UP));
+                cashRow.put("bizAmount", cashBd);
+                cashRow.put("rechargeAmount", rCash);
+                cashRow.put("repayAmount", zero);
+                cashRow.put("subChannels", Collections.emptyList());
+                groups.add(cashRow);
+            }
+            if (includeStoredBalance && balanceBd != null && balanceBd.signum() > 0) {
+                Map<String, Object> balRow = new LinkedHashMap<>();
+                balRow.put("seq", seq++);
+                balRow.put("name", "会员储值消费");
+                balRow.put("totalAmount", balanceBd);
+                balRow.put("bizAmount", balanceBd);
+                balRow.put("rechargeAmount", zero);
+                balRow.put("repayAmount", zero);
+                balRow.put("subChannels", Collections.emptyList());
+                groups.add(balRow);
+            }
+            if (includeStoredBalance && giftBd != null && giftBd.signum() > 0) {
+                Map<String, Object> giftRow = new LinkedHashMap<>();
+                giftRow.put("seq", seq++);
+                giftRow.put("name", "会员赠送金消费");
+                giftRow.put("totalAmount", giftBd);
+                giftRow.put("bizAmount", giftBd);
+                giftRow.put("rechargeAmount", zero);
+                giftRow.put("repayAmount", zero);
+                giftRow.put("subChannels", Collections.emptyList());
+                groups.add(giftRow);
+            }
+            if (receivableRepayBd != null && receivableRepayBd.signum() > 0) {
+                Map<String, Object> repayRow = new LinkedHashMap<>();
+                repayRow.put("seq", seq++);
+                repayRow.put("name", "销账还款收款");
+                repayRow.put("totalAmount", receivableRepayBd);
+                repayRow.put("bizAmount", zero);
+                repayRow.put("rechargeAmount", zero);
+                repayRow.put("repayAmount", receivableRepayBd);
+                repayRow.put("subChannels", Collections.emptyList());
+                groups.add(repayRow);
+            }
+        }
+        return groups;
+    }
+
+    private static String formatTime(Date date) {
+        return REPORT_TIME.format(date.toInstant().atZone(BUSINESS_ZONE));
+    }
+
+    private static Map<?, ?> section(Map<String, Object> report, String key) {
+        Object value = report.get(key);
+        return value instanceof Map ? (Map<?, ?>) value : Collections.emptyMap();
+    }
+
+    private static Long exactLong(Object value) {
+        if (!(value instanceof Number)) return null;
+        try {
+            return new BigDecimal(value.toString()).longValueExact();
+        } catch (ArithmeticException | NumberFormatException invalidNumber) {
+            return null;
+        }
+    }
+
+    private static long requiredLong(Object value) {
+        Long exact = exactLong(value);
+        if (exact == null) {
+            throw new ApiException(503, "SHOP_REPORT_UNAVAILABLE", "门店营业概况暂不可用");
+        }
+        return exact;
+    }
+
+    private static BigDecimal yuanRequired(Object value) {
+        return BigDecimal.valueOf(requiredLong(value), 2);
+    }
+
+    private static BigDecimal yuan(Long fen) {
+        return fen == null ? null : BigDecimal.valueOf(fen, 2);
+    }
+
+    private static final class Sales {
+        private final BigDecimal net;
+        private final BigDecimal gross;
+        private final BigDecimal discount;
+        private final BigDecimal refund;
+        private final long orderCount;
+
+        private Sales(BigDecimal net, BigDecimal gross, BigDecimal discount, BigDecimal refund, long orderCount) {
+            this.net = net;
+            this.gross = gross;
+            this.discount = discount;
+            this.refund = refund;
+            this.orderCount = orderCount;
+        }
     }
 }

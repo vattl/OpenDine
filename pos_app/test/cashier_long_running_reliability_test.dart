@@ -1,12 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:admin_panel_flutter/src/core/http_transport.dart';
-import 'package:admin_panel_flutter/src/core/network_status_monitor.dart';
-import 'package:admin_panel_flutter/src/core/cashier_operation_audit.dart';
-import 'package:admin_panel_flutter/src/features/kds_local/data/cashier_kds_database.dart';
-import 'package:admin_panel_flutter/src/features/kds_local/runtime/cashier_kds_runtime.dart';
-import 'package:admin_panel_flutter/src/features/kds_local/server/cashier_kds_lan_server.dart';
+import 'package:pos_app/src/core/http_transport.dart';
+import 'package:pos_app/src/core/network_status_monitor.dart';
+import 'package:pos_app/src/core/cashier_operation_audit.dart';
+import 'package:pos_app/src/features/kds_local/data/cashier_kds_database.dart';
+import 'package:pos_app/src/features/kds_local/runtime/cashier_kds_runtime.dart';
+import 'package:pos_app/src/features/kds_local/server/cashier_kds_lan_server.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _DelayedFakeTransport implements HttpTransport {

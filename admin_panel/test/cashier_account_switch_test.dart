@@ -28,6 +28,9 @@ class _FakeAuthRepository implements AuthRepository {
   @override
   Future<LoginSession> restoreSession(String token, {String actorName = ''}) =>
       throw UnimplementedError();
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
 void main() {

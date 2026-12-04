@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../cashier_shell/presentation/cashier_tokens.dart';
+export 'cashier_permission_guard.dart';
 
 enum SettingsDestination {
   store('店铺信息', Icons.storefront_outlined, '基础资料·店铺公告·营业日'),
@@ -158,6 +159,38 @@ extension SettingsDestinationSections on SettingsDestination {
       SettingsSectionSpec('statement', '流水对账', Icons.history_outlined),
     ],
   };
+
+  /// 根据当前操作员权限动态过滤可见的分区（高危分区仅限 admin:super）。
+  List<SettingsSectionSpec> visibleSections(
+    Set<String> permissions, {
+    bool isSuperAdmin = false,
+  }) {
+    final hasSuper = isSuperAdmin || permissions.contains('admin:super');
+    return sections.where((section) {
+      if (this == SettingsDestination.employee) {
+        if (const {
+          'matrix',
+          'api-permissions',
+          'permission-codes',
+          'policies',
+          'shops',
+        }.contains(section.id)) {
+          return hasSuper;
+        }
+      }
+      if (this == SettingsDestination.store) {
+        if (section.id == 'inheritance') {
+          return hasSuper;
+        }
+      }
+      if (this == SettingsDestination.log) {
+        if (section.id == 'runtime') {
+          return hasSuper;
+        }
+      }
+      return true;
+    }).toList();
+  }
 }
 
 enum SettingsConfigSource {

@@ -1,3 +1,4 @@
+import '../../../core/settlement_day.dart';
 import '../../../core/shop_summary.dart';
 
 class LoginSession {
@@ -78,7 +79,13 @@ class LoginSession {
           ? rawUserName
           : (rawActor.isNotEmpty ? rawActor : rawWorkNo),
       scope: _string(map['scope']).isEmpty ? 'SHOP' : _string(map['scope']),
-      permissions: _stringSet(map['permissions'] ?? map['permissionCodes']),
+      permissions: () {
+        final perms = _stringSet(map['permissions'] ?? map['permissionCodes']);
+        if (_bool(map['isSuperAdmin'] ?? map['is_super_admin'])) {
+          perms.add('admin:super');
+        }
+        return perms;
+      }(),
       shops: _shops(map['shops']),
       actorName: effectiveDisplayName.isNotEmpty
           ? effectiveDisplayName
@@ -95,9 +102,19 @@ class LoginSession {
         ? shopData.cast<String, Object?>()
         : <String, Object?>{};
 
+    final isSuper =
+        permissionMap.containsKey('isSuperAdmin') ||
+            permissionMap.containsKey('is_super_admin')
+        ? _bool(
+            permissionMap['isSuperAdmin'] ?? permissionMap['is_super_admin'],
+          )
+        : isSuperAdmin;
     final nextPermissions = _stringSet(
       permissionMap['permissions'] ?? permissionMap['permissionCodes'],
     );
+    if (isSuper) {
+      nextPermissions.add('admin:super');
+    }
     final nextShops = _shops(shopMap['shops'] ?? shopMap['list'] ?? shopData);
 
     final pWorkNo = _string(
@@ -193,6 +210,9 @@ List<ShopSummary> _shops(Object? value) {
         id: id,
         code: _string(map['code'] ?? map['shop_code'] ?? map['shopCode']),
         name: _string(map['name'] ?? map['shop_name'] ?? map['shopName']),
+        settleTime: ShopSettleTimeRegistry.normalizeSettleTime(
+          map['settleTime'] ?? map['settle_time'],
+        ),
       );
     }
   }

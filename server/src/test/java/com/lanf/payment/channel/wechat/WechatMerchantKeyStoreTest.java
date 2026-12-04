@@ -45,4 +45,41 @@ class WechatMerchantKeyStoreTest {
 
         assertNull(store.resolveBound(9L, 4, 7));
     }
+
+    @Test
+    void resolveForPay_withLegacySmallAmount_mapsToSmallAmountAndLegacy2() {
+        PaymentMerchantConfigService configs = mock(PaymentMerchantConfigService.class);
+        ResolvedWechatMerchant cfg = new ResolvedWechatMerchant();
+        cfg.merchantKey = "small_amount"; cfg.legacyMerchantId = "2"; cfg.dbConfigId = 11L;
+        cfg.dbCredentialVersion = 2; cfg.dbShopId = 7;
+        when(configs.resolveWechat(7, "small_amount")).thenReturn(cfg);
+
+        WechatMerchantKeyStore store = new WechatMerchantKeyStore();
+        ReflectionTestUtils.setField(store, "paymentMerchantConfigService", configs);
+        ReflectionTestUtils.setField(store, "platformPublicKeyLoader", mock(WechatPlatformPublicKeyLoader.class));
+
+        WechatMerchantKeyStore.ResolvedMerchant resolved = store.resolveForPay(7, "small_amount", null);
+
+        assertEquals("small_amount", resolved.merchantKey);
+        assertEquals("2", resolved.legacyMerchantId);
+        assertEquals(11L, resolved.dbConfigId);
+    }
+
+    @Test
+    void resolveForPay_withLegacy2_mapsToSmallAmountAndLegacy2() {
+        PaymentMerchantConfigService configs = mock(PaymentMerchantConfigService.class);
+        ResolvedWechatMerchant cfg = new ResolvedWechatMerchant();
+        cfg.merchantKey = "small_amount"; cfg.legacyMerchantId = "2"; cfg.dbConfigId = 12L;
+        cfg.dbCredentialVersion = 3; cfg.dbShopId = 7;
+        when(configs.resolveWechat(7, "small_amount")).thenReturn(cfg);
+
+        WechatMerchantKeyStore store = new WechatMerchantKeyStore();
+        ReflectionTestUtils.setField(store, "paymentMerchantConfigService", configs);
+        ReflectionTestUtils.setField(store, "platformPublicKeyLoader", mock(WechatPlatformPublicKeyLoader.class));
+
+        WechatMerchantKeyStore.ResolvedMerchant resolved = store.resolveForPay(7, "2", null);
+
+        assertEquals("small_amount", resolved.merchantKey);
+        assertEquals("2", resolved.legacyMerchantId);
+    }
 }

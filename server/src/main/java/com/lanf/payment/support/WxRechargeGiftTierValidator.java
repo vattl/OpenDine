@@ -1,23 +1,40 @@
 package com.lanf.payment.support;
 
+import com.lanf.config.RechargeTierSettings;
 import com.lanf.entity.R;
 
 import java.math.BigDecimal;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
- * C 端微信充值固定「充送」档位校验（与 {@code OrderController} 原逻辑一致）。
+ * C 端微信充值「充送」档位校验（支持后台动态配置 {@link RechargeTierSettings}，未注入时回退默认固定档位）。
  */
 public final class WxRechargeGiftTierValidator {
 
     public static final double MIN_YUAN = 50.00d;
     public static final double MAX_YUAN = 10000.00d;
 
-    private static final Map<BigDecimal, BigDecimal> GIFT_TIERS = giftTierMap();
+    private static final Map<BigDecimal, BigDecimal> DEFAULT_GIFT_TIERS = giftTierMap();
+    private static volatile RechargeTierSettings dynamicSettings;
 
     private WxRechargeGiftTierValidator() {
+    }
+
+    public static void bindDynamicSettings(RechargeTierSettings settings) {
+        dynamicSettings = settings;
+    }
+
+    public static double minYuan() {
+        RechargeTierSettings s = dynamicSettings;
+        return s != null ? s.getMinYuan() : MIN_YUAN;
+    }
+
+    public static double maxYuan() {
+        RechargeTierSettings s = dynamicSettings;
+        return s != null ? s.getMaxYuan() : MAX_YUAN;
     }
 
     private static Map<BigDecimal, BigDecimal> giftTierMap() {
@@ -35,9 +52,17 @@ public final class WxRechargeGiftTierValidator {
         if (giftBd == null || giftBd.compareTo(BigDecimal.ZERO) <= 0) {
             return null;
         }
-        BigDecimal expected = GIFT_TIERS.get(rechargeBd);
+        RechargeTierSettings s = dynamicSettings;
+        Map<BigDecimal, BigDecimal> activeMap = s != null ? s.getGiftTierMap() : DEFAULT_GIFT_TIERS;
+        BigDecimal expected = activeMap.get(rechargeBd);
         if (expected == null) {
-            return R.error("非活动档位不能使用赠送金额，活动本金为：200 / 500 / 1000 / 5000 / 10000 元");
+            if (activeMap.isEmpty()) {
+                return R.error("当前未配置充值赠送活动档位，暂不支持赠送金额");
+            }
+            String tierDesc = activeMap.keySet().stream()
+                    .map(bd -> bd.stripTrailingZeros().toPlainString())
+                    .collect(Collectors.joining(" / "));
+            return R.error("非活动档位不能使用赠送金额，活动本金为：" + tierDesc + " 元");
         }
         if (giftBd.compareTo(expected) != 0) {
             return R.error(String.format(

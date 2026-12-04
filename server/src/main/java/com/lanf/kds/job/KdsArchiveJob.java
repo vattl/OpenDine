@@ -1,6 +1,5 @@
 package com.lanf.kds.job;
 
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.lanf.kds.KdsItemStatus;
 import com.lanf.kds.entity.KdsShopConfig;
@@ -13,10 +12,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
 
 import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
+import java.util.Collections;
 
 /**
  * 已完成工单超时归档（默认 2 小时，按门店 archive_hours 配置）。
@@ -31,16 +32,22 @@ public class KdsArchiveJob {
     @Autowired
     private KdsShopConfigMapper shopConfigMapper;
     @Autowired
+    private PlatformTransactionManager transactionManager;
+    @Autowired
     private com.lanf.kds.service.KdsV2RetentionService retentionService;
     @Autowired(required = false)
     private com.lanf.kds.service.KdsWorkflowV2Service workflowV2Service;
 
     @Scheduled(cron = "0 */15 * * * ?")
     public void archiveDoneTickets() {
-        List<KdsShopConfig> configs = shopConfigMapper.selectList(null);
-        if (configs == null || configs.isEmpty()) {
-            return;
+        List<KdsShopConfig> configs;
+        try {
+            configs = shopConfigMapper.selectList(null);
+        } catch (Exception ex) {
+            log.warn("[kds] shop maintenance config read failed: {}", ex.getClass().getSimpleName());
+            configs = Collections.emptyList();
         }
+        if (configs == null) configs = Collections.emptyList();
         int total = 0;
         for (KdsShopConfig cfg : configs) {
             if (cfg == null || cfg.getShop_id() == null) {
@@ -53,13 +60,17 @@ public class KdsArchiveJob {
             Calendar cal = Calendar.getInstance();
             cal.add(Calendar.HOUR_OF_DAY, -hours);
             Date before = cal.getTime();
-            int n = ticketMapper.update(null, new UpdateWrapper<KdsTicket>()
-                    .eq("shop_id", cfg.getShop_id())
-                    .eq("item_status", KdsItemStatus.DONE)
-                    .eq("archived", 0)
-                    .lt("done_at", before)
-                    .set("archived", 1));
-            total += n;
+            try {
+                total += KdsArchiveBatchExecutor.execute(transactionManager, () -> ticketMapper.update(null, new UpdateWrapper<KdsTicket>()
+                        .eq("shop_id", cfg.getShop_id())
+                        .eq("item_status", KdsItemStatus.DONE)
+                        .eq("archived", 0)
+                        .lt("done_at", before)
+                        .set("archived", 1)
+                        .orderByAsc("id").last("LIMIT " + KdsArchiveBatchExecutor.BATCH_SIZE)));
+            } catch (Exception ex) {
+                log.warn("[kds] done archive failed for shop {}: {}", cfg.getShop_id(), ex.getClass().getSimpleName());
+            }
 
             // 异步维护：归档上一营业日遗留未划工单与批量缺票自愈，移出 bootstrap 读取热路径
             if (workflowV2Service != null) {

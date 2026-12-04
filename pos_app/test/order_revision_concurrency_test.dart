@@ -1,14 +1,14 @@
 import 'dart:convert';
 
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/core/http_transport.dart';
-import 'package:admin_panel_flutter/src/features/auth/data/access_approval_repository.dart';
-import 'package:admin_panel_flutter/src/features/auth/domain/access_approval_models.dart';
-import 'package:admin_panel_flutter/src/features/cashier_bills/domain/cashier_bill.dart';
-import 'package:admin_panel_flutter/src/features/cashier_shell/presentation/cashier_approval_dialog.dart';
-import 'package:admin_panel_flutter/src/features/orders/domain/admin_order.dart';
-import 'package:admin_panel_flutter/src/features/pos/data/real_pos_repository.dart';
-import 'package:admin_panel_flutter/src/features/pos/domain/pos_models.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/core/http_transport.dart';
+import 'package:pos_app/src/features/auth/data/access_approval_repository.dart';
+import 'package:pos_app/src/features/auth/domain/access_approval_models.dart';
+import 'package:pos_app/src/features/cashier_bills/domain/cashier_bill.dart';
+import 'package:pos_app/src/features/cashier_shell/presentation/cashier_approval_dialog.dart';
+import 'package:pos_app/src/features/orders/domain/admin_order.dart';
+import 'package:pos_app/src/features/pos/data/real_pos_repository.dart';
+import 'package:pos_app/src/features/pos/domain/pos_models.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

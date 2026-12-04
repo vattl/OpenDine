@@ -1,0 +1,34 @@
+{
+  "verification": "fresh empty database through final JAR",
+  "exit": 0,
+  "schema": "bootstrap_full_3fa0e6441db04987904d968a81330df4",
+  "versions": [
+    "V093",
+    "V094",
+    "V095"
+  ],
+  "columns": [
+    "id",
+    "shop_id",
+    "order_id",
+    "delivery_id",
+    "open_order_id",
+    "dispatch_attempt",
+    "parent_order_no",
+    "state",
+    "requested_at",
+    "next_query_at",
+    "lease_token",
+    "query_attempts",
+    "last_error",
+    "confirmed_at",
+    "confirmation_source",
+    "last_query_at",
+    "send_error",
+    "raw_cancel",
+    "liability_fee",
+    "waiting_generation",
+    "reconciliation_note"
+  ],
+  "jar_sha256": "1a4f173618e67dac2409c415652676124c5f5403b8a799185ec6f9724baaa8d8"
+}

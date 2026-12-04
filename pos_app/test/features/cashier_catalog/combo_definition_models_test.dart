@@ -1,6 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:admin_panel_flutter/src/features/cashier_catalog/domain/cashier_dish.dart';
-import 'package:admin_panel_flutter/src/features/cashier_catalog/domain/combo_definition_models.dart';
+import 'package:pos_app/src/features/cashier_catalog/domain/cashier_dish.dart';
+import 'package:pos_app/src/features/cashier_catalog/domain/combo_definition_models.dart';
 
 void main() {
   group('Combo Definition Models Test Suite', () {

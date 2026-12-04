@@ -5,6 +5,8 @@ import com.lanf.constant.AdminDataScope;
 import com.lanf.controller.OrderController;
 import com.lanf.controller.admin.AdminMemberController;
 import com.lanf.controller.admin.AdminOrderController;
+import com.lanf.dto.WalletDebitResult;
+import com.lanf.entity.MemberCrossShopClearing;
 import com.lanf.entity.Order;
 import com.lanf.entity.R;
 import com.lanf.entity.ShopMemberWallet;
@@ -13,14 +15,18 @@ import com.lanf.interceptor.SysInterceptor;
 import com.lanf.mapper.MemberCrossShopClearingMapper;
 import com.lanf.mapper.ShopMemberWalletMapper;
 import com.lanf.mapper.SystemConfigMapper;
+import com.lanf.mapper.UserMapper;
 import com.lanf.security.AdminShopScopeGuard;
 import com.lanf.service.*;
 import com.lanf.service.impl.ShopMemberWalletServiceImpl;
+import com.lanf.service.support.MemberAssetCoordinator;
 import com.lanf.util.SystemConfigTableSupport;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import java.math.BigDecimal;
 import java.util.*;
@@ -41,9 +47,12 @@ class MultiStoreIsolationAndCrossShopWalletTest {
     private IAdminShopAccessService adminShopAccessService;
     private AdminShopScopeGuard adminShopScopeGuard;
     private ShopMemberWalletMapper shopMemberWalletMapper;
+    private UserMapper userMapper;
     private MemberCrossShopClearingMapper crossShopClearingMapper;
     private SystemConfigMapper systemConfigMapper;
     private SystemConfigTableSupport systemConfigTableSupport;
+    private PlatformTransactionManager txManager;
+    private MemberAssetCoordinator assetCoordinator;
 
     private MockHttpServletRequest request;
 
@@ -53,6 +62,11 @@ class MultiStoreIsolationAndCrossShopWalletTest {
         request.setAttribute(SysInterceptor.ATTR_ADMIN_ID, 100);
         request.setAttribute(SysInterceptor.ATTR_RESOLVED_SHOP_ID, 1);
 
+        txManager = mock(PlatformTransactionManager.class);
+        lenient().when(txManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+        assetCoordinator = new MemberAssetCoordinator(txManager);
+
+        userMapper = mock(UserMapper.class);
         userService = mock(IUserService.class);
         memberRechargeService = mock(IMemberRechargeService.class);
         orderService = mock(IOrderService.class);
@@ -67,6 +81,8 @@ class MultiStoreIsolationAndCrossShopWalletTest {
 
         shopMemberWalletService = new ShopMemberWalletServiceImpl();
         ReflectionTestUtils.setField(shopMemberWalletService, "baseMapper", shopMemberWalletMapper);
+        ReflectionTestUtils.setField(shopMemberWalletService, "userMapper", userMapper);
+        ReflectionTestUtils.setField(shopMemberWalletService, "assetCoordinator", assetCoordinator);
         ReflectionTestUtils.setField(shopMemberWalletService, "systemConfigMapper", systemConfigMapper);
         ReflectionTestUtils.setField(shopMemberWalletService, "systemConfigTableSupport", systemConfigTableSupport);
         ReflectionTestUtils.setField(shopMemberWalletService, "crossShopClearingMapper", crossShopClearingMapper);
@@ -123,8 +139,16 @@ class MultiStoreIsolationAndCrossShopWalletTest {
         User u = new User();
         u.setId(10);
         u.setOpenid("test_openid_10");
+        u.setPrincipal_balance(BigDecimal.ZERO);
+        u.setGift_balance(BigDecimal.ZERO);
+        u.setBalance(BigDecimal.ZERO);
+        u.setPoints(0);
         when(userService.getUserByPhone("13800138000")).thenReturn(u);
         when(userService.addBalanceAndGift(eq(10), any(), any())).thenReturn(true);
+        when(userMapper.selectById(10)).thenReturn(u);
+        when(userMapper.selectByIdForUpdate(10)).thenReturn(u);
+        when(shopMemberWalletMapper.insert(any(ShopMemberWallet.class))).thenReturn(1);
+        when(shopMemberWalletMapper.addWalletAssets(any(), any(), any(), any(), any(), any())).thenReturn(1);
 
         Map<String, Object> body = new HashMap<>();
         body.put("phone", "13800138000");
@@ -133,7 +157,8 @@ class MultiStoreIsolationAndCrossShopWalletTest {
 
         R res = adminMemberController.recharge(body);
         assertEquals(0, res.get("code"));
-        verify(memberRechargeService).recordAdminSuccess(eq(10), eq("test_openid_10"), eq(1), eq(100), any(), any(), any(), any());
+        verify(memberRechargeService).recordAdminEntry(eq(10), eq("test_openid_10"), eq(1), eq(100), any(),
+                any(), any(), eq("RECHARGE"), eq("OTHER"), isNull(), any());
     }
 
     @Test
@@ -175,8 +200,29 @@ class MultiStoreIsolationAndCrossShopWalletTest {
         User u = new User();
         u.setId(10);
         u.setOpenid("test_openid_10");
+        u.setPrincipal_balance(new BigDecimal("100.00"));
+        u.setGift_balance(BigDecimal.ZERO);
+        u.setBalance(new BigDecimal("100.00"));
+        u.setPoints(0);
         when(userService.getUserByPhone("13800138000")).thenReturn(u);
-        when(userService.subtractWalletProportionalIfEnough(eq(10), any())).thenReturn(true);
+        when(userMapper.selectByIdForUpdate(10)).thenReturn(u);
+
+        WalletDebitResult debitResult = new WalletDebitResult(10, new BigDecimal("50.00"), BigDecimal.ZERO);
+        when(userService.debitWalletProportionalIfEnough(eq(10), any())).thenReturn(debitResult);
+        lenient().when(userService.subtractWalletProportionalIfEnough(eq(10), any())).thenReturn(true);
+
+        ShopMemberWallet wallet = ShopMemberWallet.builder()
+                .id(1L)
+                .user_id(10)
+                .shop_id(1)
+                .principal_balance(new BigDecimal("100.00"))
+                .gift_balance(BigDecimal.ZERO)
+                .total_recharge_principal(new BigDecimal("100.00"))
+                .total_recharge_gift(BigDecimal.ZERO)
+                .build();
+        when(shopMemberWalletMapper.selectByUserAndShopForUpdate(10, 1)).thenReturn(wallet);
+        when(shopMemberWalletMapper.selectWalletsByUserForUpdate(10)).thenReturn(Collections.singletonList(wallet));
+        when(shopMemberWalletMapper.subtractWalletSplitIfEnough(eq(1L), any(), any(), any())).thenReturn(1);
 
         Map<String, Object> body = new HashMap<>();
         body.put("phone", "13800138000");
@@ -185,8 +231,9 @@ class MultiStoreIsolationAndCrossShopWalletTest {
 
         R res = adminMemberController.deductBalance(body);
         assertEquals(0, res.get("code"));
-        verify(memberRechargeService).recordAdminSuccess(eq(10), eq("test_openid_10"), eq(1), eq(100), isNull(),
-                eq(new BigDecimal("-50.00")), eq(BigDecimal.ZERO), contains("线下现金退款"));
+        verify(memberRechargeService).recordAdminEntry(eq(10), eq("test_openid_10"), eq(1), eq(100), isNull(),
+                eq(new BigDecimal("-50.00")), eq(new BigDecimal("0.00")),
+                eq("ADMIN_DEDUCT"), isNull(), isNull(), contains("线下现金退款"));
     }
 
     @Test
@@ -232,6 +279,18 @@ class MultiStoreIsolationAndCrossShopWalletTest {
         cfg.setConfig_value("0");
         when(systemConfigMapper.selectByShopAndKey(eq(2), eq("member_balance_cross_shop_enabled"))).thenReturn(cfg);
 
+        User payer = new User();
+        payer.setId(10);
+        payer.setOpenid("test_user_10");
+        payer.setPhone("13800138000");
+        payer.setPrincipal_balance(new BigDecimal("500.00"));
+        payer.setGift_balance(BigDecimal.ZERO);
+        payer.setBalance(new BigDecimal("500.00"));
+        payer.setPoints(0);
+
+        lenient().when(userMapper.selectById(10)).thenReturn(payer);
+        when(userService.getUserByOpenid("test_user_10")).thenReturn(payer);
+
         // User 10 has ¥0 at Store 2
         when(shopMemberWalletMapper.selectByUserAndShop(10, 2)).thenReturn(null);
         when(shopMemberWalletMapper.selectWalletsWithBalance(10)).thenReturn(Collections.singletonList(
@@ -243,15 +302,6 @@ class MultiStoreIsolationAndCrossShopWalletTest {
         assertEquals(0, store2Bal.compareTo(BigDecimal.ZERO));
 
         // Attempting to check out at Store 2
-        User payer = new User();
-        payer.setId(10);
-        payer.setOpenid("test_user_10");
-        payer.setPhone("13800138000");
-        payer.setPrincipal_balance(new BigDecimal("500.00"));
-        payer.setGift_balance(BigDecimal.ZERO);
-        payer.setBalance(new BigDecimal("500.00"));
-
-        when(userService.getUserByOpenid("test_user_10")).thenReturn(payer);
 
         Order o = new Order();
         o.setOrder_no("ORD_TEST_201");
@@ -292,18 +342,33 @@ class MultiStoreIsolationAndCrossShopWalletTest {
         // Configure Store 2 as chain mode (cross_shop_balance_enabled = true / default)
         when(systemConfigMapper.selectByShopAndKey(anyInt(), eq("member_balance_cross_shop_enabled"))).thenReturn(null);
 
+        User activeUser = new User();
+        activeUser.setId(10);
+        activeUser.setOpenid("test_user_10");
+        activeUser.setPrincipal_balance(new BigDecimal("130.00"));
+        activeUser.setGift_balance(BigDecimal.ZERO);
+        activeUser.setBalance(new BigDecimal("130.00"));
+        activeUser.setPoints(0);
+        when(userMapper.selectByIdForUpdate(10)).thenReturn(activeUser);
+
         // User 10 has ¥30 at Store 2, and ¥100 at Store 1
         ShopMemberWallet walletShop2 = ShopMemberWallet.builder()
                 .id(1L).user_id(10).shop_id(2)
-                .principal_balance(new BigDecimal("30.00")).gift_balance(BigDecimal.ZERO).build();
+                .principal_balance(new BigDecimal("30.00")).gift_balance(BigDecimal.ZERO)
+                .total_recharge_principal(new BigDecimal("30.00")).total_recharge_gift(BigDecimal.ZERO).build();
         ShopMemberWallet walletShop1 = ShopMemberWallet.builder()
                 .id(2L).user_id(10).shop_id(1)
-                .principal_balance(new BigDecimal("100.00")).gift_balance(BigDecimal.ZERO).build();
+                .principal_balance(new BigDecimal("100.00")).gift_balance(BigDecimal.ZERO)
+                .total_recharge_principal(new BigDecimal("100.00")).total_recharge_gift(BigDecimal.ZERO).build();
 
         when(shopMemberWalletMapper.selectByUserAndShop(10, 2)).thenReturn(walletShop2);
         when(shopMemberWalletMapper.selectWalletsWithBalance(10)).thenReturn(Arrays.asList(walletShop2, walletShop1));
+        when(shopMemberWalletMapper.selectWalletsByUserForUpdate(10)).thenReturn(Arrays.asList(walletShop2, walletShop1));
+        when(shopMemberWalletMapper.subtractWalletSplitIfEnough(any(), any(), any(), any())).thenReturn(1);
+        when(crossShopClearingMapper.insert(any(MemberCrossShopClearing.class))).thenReturn(1);
 
         // User consumes ¥80 at Store 2: Store 2 local ¥30, Store 1 cross-store ¥50
+        ReflectionTestUtils.setField(shopMemberWalletService, "walletRefundAuthority", mock(com.lanf.service.WalletRefundAuthority.class));
         boolean ok = shopMemberWalletService.deductAndClearBalance(10, 2, new BigDecimal("80.00"), BigDecimal.ZERO, "ORD_TEST_202");
         assertTrue(ok);
 

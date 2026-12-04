@@ -1,0 +1,39 @@
+{
+  "actionId": "skill.load.read",
+  "version": 1,
+  "description": "按需加载专家方法论 Skill 文档（如备货与需求预测 inventory-demand-planning）；仅在当前问题确实涉及对应专业领域时调用，禁止普通查询无故加载",
+  "risk": "READ",
+  "permission": "report:view",
+  "entitlement": "ai.chat.use",
+  "roles": [
+    "OWNER",
+    "MANAGER",
+    "STAFF"
+  ],
+  "preconditions": [
+    "POS_MAPPED_STORE"
+  ],
+  "executorKey": "merchantReadQueryService",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "skillId": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      },
+      "section": {
+        "type": "string",
+        "enum": [
+          "core",
+          "frameworks",
+          "edge-cases"
+        ]
+      }
+    },
+    "required": [
+      "skillId"
+    ]
+  }
+}

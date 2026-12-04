@@ -5,6 +5,7 @@ import 'api_debug_log.dart';
 import 'app_config.dart';
 import 'cashier_operation_audit.dart';
 import 'crash_log.dart';
+import 'settlement_day.dart';
 import 'shop_summary.dart';
 
 export 'shop_summary.dart';
@@ -53,6 +54,26 @@ class AppState extends ChangeNotifier {
     return null;
   }
 
+  String get currentSettleTime =>
+      currentShop?.settleTime ?? ShopSettleTimeRegistry.defaultSettleTime;
+
+  String get currentSettlementWindowLabel => '营业日 $currentSettleTime 切日';
+
+  void updateShopSettleTime(int shopId, String settleTime) {
+    final normalized = ShopSettleTimeRegistry.normalizeSettleTime(settleTime);
+    shops = shops
+        .map(
+          (shop) => shop.id == shopId
+              ? shop.copyWith(settleTime: normalized)
+              : shop,
+        )
+        .toList(growable: false);
+    if (currentShopId == shopId) {
+      ShopSettleTimeRegistry.instance.update(normalized);
+    }
+    notifyListeners();
+  }
+
   bool hasPermission(String code) {
     if (code == 'public') return true;
     return permissions.contains(code);
@@ -76,6 +97,7 @@ class AppState extends ChangeNotifier {
         ? preferredShopId
         : (shops.isEmpty ? null : shops.first.id);
     CashierOperationAuditStore.instance.currentShopId = currentShopId;
+    ShopSettleTimeRegistry.instance.update(currentSettleTime);
     selectedIndex = 0;
     CrashLog.instance.recordBreadcrumb(
       category: 'auth',
@@ -109,6 +131,7 @@ class AppState extends ChangeNotifier {
     }
     CashierOperationAuditStore.instance.currentActorName = _lastActorName;
     CashierOperationAuditStore.instance.currentShopId = currentShopId;
+    ShopSettleTimeRegistry.instance.update(currentSettleTime);
     CrashLog.instance.recordBreadcrumb(
       category: 'auth',
       message: '权限刷新完成: ${_lastActorName ?? "未知"}, 门店: $currentShopId, 权限数: ${permissions.length}',
@@ -148,6 +171,7 @@ class AppState extends ChangeNotifier {
     );
     CashierOperationAuditStore.instance.currentActorName = null;
     CashierOperationAuditStore.instance.currentShopId = null;
+    ShopSettleTimeRegistry.instance.reset();
     notifyListeners();
   }
 
@@ -182,6 +206,7 @@ class AppState extends ChangeNotifier {
       data: {'previous_shop_id': previous, 'new_shop_id': shopId},
     );
     CashierOperationAuditStore.instance.currentShopId = shopId;
+    ShopSettleTimeRegistry.instance.update(currentSettleTime);
     CashierOperationAuditStore.instance.record(
       CashierOperationAuditDraft(
         module: 'shop',

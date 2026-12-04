@@ -1,6 +1,6 @@
 
 server:
-  port: 8080
+  port: ${SERVER_PORT:8080}
   servlet:
     context-path: /
   tomcat:
@@ -15,8 +15,8 @@ auth:
     previous-secret: "${AUTH_JWT_PREVIOUS_SECRET:}"
   user-token-ttl-ms: "${AUTH_USER_TOKEN_TTL_MS:604800000}"
   c-user-identity:
-    # 临时兼容旧版小程序（无 X-User-Token）。全员更新后设为 false
-    compatibility-enabled: "${AUTH_C_USER_IDENTITY_COMPATIBILITY_ENABLED:true}"
+    # Retired: these settings cannot enable credential-free customer authentication.
+    compatibility-enabled: "${AUTH_C_USER_IDENTITY_COMPATIBILITY_ENABLED:false}"
     compatibility-deadline: "${AUTH_C_USER_IDENTITY_COMPATIBILITY_DEADLINE:2026-12-31T23:59:59+08:00}"
     compatibility-mode: "${AUTH_C_USER_IDENTITY_COMPATIBILITY_MODE:legacy-openid}"
 approval:
@@ -31,9 +31,14 @@ spring:
   datasource:
     type: com.alibaba.druid.pool.DruidDataSource
     driver-class-name: com.mysql.cj.jdbc.Driver
-    url: jdbc:mysql://127.0.0.1:3306/db_diancan?serverTimezone=Asia/Shanghai
-    username: db_diancan
+    url: "${DB_URL:jdbc:mysql://127.0.0.1:3306/db_diancan?serverTimezone=Asia/Shanghai}"
+    username: "${DB_USERNAME:db_diancan}"
     password: "${DB_PASSWORD:}"
+    druid:
+      max-active: ${SPRING_DATASOURCE_DRUID_MAX_ACTIVE:30}
+      max-wait: ${SPRING_DATASOURCE_DRUID_MAX_WAIT:6000}
+      initial-size: ${SPRING_DATASOURCE_DRUID_INITIAL_SIZE:5}
+      min-idle: ${SPRING_DATASOURCE_DRUID_MIN_IDLE:5}
 
 mybatis-plus:
   type-aliases-package: com.lanf.entity,com.lanf.inventory.entity,com.lanf.kds.entity,com.lanf.marketing.entity,com.lanf.notify.entity,com.lanf.payment.entity,com.lanf.printing.entity,com.lanf.report.entity,com.lanf.settings.entity
@@ -67,10 +72,12 @@ offlineCollectImgsFilePath: /www/wwwroot/upload/offline-collect/
 # 线上支付 Facade（P2）：true 时 getPrepayId/payByBalance/recharge/回调 走 com.lanf.payment 包
 payment:
   use-facade: true
+  config-master-key: ${PAYMENT_CONFIG_MASTER_KEY:}
+  allow-plaintext-credentials: ${PAYMENT_ALLOW_PLAINTEXT_CREDENTIALS:false}
   # 运营后台上传微信商户 PEM 私钥目录（须与运行 Java 的用户可写，建议与 dish/avatar 同属 www:www）
   private-key-upload-dir: ${PAYMENT_PRIVATE_KEY_UPLOAD_DIR:/www/wwwroot/upload/payment-keys}
   personal-collect:
-    webhook-secret: ${PERSONAL_COLLECT_WEBHOOK_SECRET:your_webhook_secret}
+    webhook-secret: ${PERSONAL_COLLECT_WEBHOOK_SECRET:}
 
 app:
   public-base-url: ${APP_PUBLIC_BASE_URL:http://localhost:8080}
@@ -126,11 +133,13 @@ stock-prep-forecast:
   scheduled-enabled: false
   scheduled-cron: "0 0 3 * * ?"
 
+courier:
+  # 外卖运力平台账号密码加密主密钥（未单独配置时自动回退 PAYMENT_CONFIG_MASTER_KEY / APPROVAL_TOKEN_ENVELOPE_KEY / AUTH_JWT_CURRENT_SECRET）
+  credential-master-key: "${COURIER_CREDENTIAL_MASTER_KEY:}"
+
 zsq:
   api-base: https://zsq.wlhulian.com/api
-  # 可选：服务端固定账号（不配则走接口传参登录）
-  username: ${ZSQ_USERNAME:}
-  password: "${ZSQ_PASSWORD:}"
+  # 各门店真省钱运力账号与密码加密存储于 t_takeout_courier_platform（通过运营端 /admin/takeout/platforms/{id} 维护）
   role: merchant
   login-mode: password
   rider-speed-kmh: 20
@@ -148,6 +157,9 @@ zsq:
   http-read-timeout-ms: 5000
 
 kds:
+  event-bus:
+    # Disable only for an explicit single-instance deployment; multiple instances require Redis.
+    redis-enabled: ${KDS_EVENT_BUS_REDIS_ENABLED:true}
   projection-reconcile-interval-ms: 30000
   projection-reconcile-batch-size: 32
   projection-reconcile-budget-ms: 10000

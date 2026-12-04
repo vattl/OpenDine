@@ -36,6 +36,14 @@ class RealCashierCatalogRepository
   }
 
   @override
+  Future<void> reorderCategories(List<int> categoryIds) async {
+    await client.post(
+      categorySortEndpoint,
+      body: {'categoryIds': categoryIds},
+    );
+  }
+
+  @override
   Future<void> reorderDish({
     required int id,
     required int targetIndex,

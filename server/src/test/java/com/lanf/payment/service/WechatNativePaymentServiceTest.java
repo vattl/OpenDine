@@ -14,6 +14,8 @@ import org.springframework.dao.DuplicateKeyException;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.test.util.ReflectionTestUtils;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.web.client.HttpClientErrorException;
 
 import java.nio.charset.StandardCharsets;
@@ -23,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -37,11 +40,14 @@ class WechatNativePaymentServiceTest {
     private final WechatPaymentSuccessService successService = mock(WechatPaymentSuccessService.class);
     private final WechatMerchantKeyStore keyStore = mock(WechatMerchantKeyStore.class);
     private final WechatMerchantRoutingService routingService = mock(WechatMerchantRoutingService.class);
+    private final PlatformTransactionManager transactionManager = mock(PlatformTransactionManager.class);
     private WechatNativePaymentService service;
 
     @BeforeEach
     void setUp() {
         service = new WechatNativePaymentService();
+        when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+        service.configureReservationTransaction(transactionManager);
         ReflectionTestUtils.setField(service, "orderService", orderService);
         ReflectionTestUtils.setField(service, "attemptMapper", mapper);
         ReflectionTestUtils.setField(service, "apiClient", client);
@@ -55,6 +61,7 @@ class WechatNativePaymentServiceTest {
         when(routingService.route(any(Integer.class), any(Double.class), any(), any())).thenReturn("1");
         when(routingService.route(any(com.lanf.payment.routing.PaymentRoutingContext.class))).thenReturn("1");
         when(orderService.updateById(any(Order.class))).thenReturn(true);
+        when(mapper.insert(any(WechatNativePaymentAttemptEntity.class))).thenReturn(1);
     }
 
     @Test
@@ -227,7 +234,11 @@ class WechatNativePaymentServiceTest {
         WechatNativePaymentAttemptEntity attempt = inserted.getValue();
         assertEquals("UNKNOWN", attempt.getStatus());
         assertEquals("7:ORDER-1", attempt.getActive_key());
-        verify(mapper).updateById(attempt);
+        org.mockito.InOrder ordering = inOrder(mapper, transactionManager, client);
+        ordering.verify(mapper).insert(attempt);
+        ordering.verify(transactionManager).commit(any());
+        ordering.verify(client).create(any(), any(), any(), any(), any(), any(), any(), any());
+        ordering.verify(mapper).updateById(attempt);
     }
 
     @Test

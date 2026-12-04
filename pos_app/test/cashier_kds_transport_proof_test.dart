@@ -1,4 +1,4 @@
-import 'package:admin_panel_flutter/src/features/kds_local/server/cashier_kds_transport_proof.dart';
+import 'package:pos_app/src/features/kds_local/server/cashier_kds_transport_proof.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {

@@ -64,46 +64,75 @@
     <!-- 订单状态（有骑手地图时不重复展示外卖文案） -->
     <view v-if="!hideStatusForRiderHero" class="od-card od-card--status">
       <view class="order-remind">
-        <view v-if="other_data.transac_status === 'cancelled'">
-          <text class="od-status-title">订单已取消</text>
+        <view v-if="other_data.transac_status === 'cancelled'" class="od-status-block">
+          <view class="od-status-head">
+            <text class="od-status-title">订单已取消</text>
+            <text class="od-status-pill od-status-pill--muted">{{ getOrderStatusText() }}</text>
+          </view>
           <text class="od-status-sub">该订单已取消，无法继续操作</text>
         </view>
-        <view v-else-if="other_data.dineInOrTakeOut === '外卖'">
+        <view v-else-if="other_data.dineInOrTakeOut === '外卖'" class="od-status-block">
           <template v-if="other_data.transac_status === 'success'">
-            <text v-if="isTakeoutDeliveryCompleted" class="od-status-badge od-status-badge--done">配送已完成</text>
-            <text class="od-status-num">{{ other_data.id || orderId }}</text>
-            <text v-if="isTakeoutDeliveryCompleted" class="od-status-sub">您的外卖已送达，请查收餐品</text>
-            <text v-else class="od-status-sub">商家备餐完成后将尽快为您配送，请保持手机畅通</text>
+            <view class="od-status-center">
+              <text v-if="isTakeoutDeliveryCompleted" class="od-status-badge od-status-badge--done">配送已完成</text>
+              <text class="od-status-num">{{ other_data.id || orderId }}</text>
+              <text v-if="isTakeoutDeliveryCompleted" class="od-status-sub od-status-sub--center">您的外卖已送达，请查收餐品</text>
+              <text v-else-if="cancellationStatus" class="od-status-sub od-status-sub--center">{{ cancellationStatus.title }}</text>
+              <text v-else class="od-status-sub od-status-sub--center">商家备餐完成后将尽快为您配送，请保持手机畅通</text>
+            </view>
           </template>
           <template v-else>
-            <text class="od-status-title">订单未支付</text>
+            <view class="od-status-head">
+              <text class="od-status-title">订单未支付</text>
+              <text class="od-status-pill od-status-pill--red">{{ getOrderStatusText() }}</text>
+            </view>
             <text class="od-status-sub">订单未支付不会接单哦</text>
           </template>
         </view>
-        <view v-else-if="other_data.dineInOrTakeOut === '外带' || other_data.dineInOrTakeOut === '打包'">
+        <view v-else-if="other_data.dineInOrTakeOut === '外带' || other_data.dineInOrTakeOut === '打包'" class="od-status-block">
           <template v-if="other_data.transac_status === 'success'">
-            <text class="od-status-num">{{ other_data.id || orderId }}</text>
-            <text class="od-status-sub">稍后请凭取餐码前往取餐</text>
+            <view class="od-status-center">
+              <text class="od-status-code-label">取餐码</text>
+              <text class="od-status-num">{{ other_data.id || orderId }}</text>
+              <text class="od-status-sub od-status-sub--center">稍后请凭取餐码前往取餐</text>
+            </view>
           </template>
           <template v-else>
-            <text class="od-status-title">订单未支付</text>
+            <view class="od-status-head">
+              <text class="od-status-title">订单未支付</text>
+              <text class="od-status-pill od-status-pill--red">{{ getOrderStatusText() }}</text>
+            </view>
             <text class="od-status-sub">订单未支付不会接单哦</text>
           </template>
         </view>
-        <view v-else-if="other_data.transac_status === 'success'">
-          <text class="od-status-title">订单已完成，欢迎下次光临！</text>
-          <text class="od-status-sub">如有疑问请咨询前台</text>
+        <view v-else-if="other_data.transac_status === 'success'" class="od-status-block">
+          <view class="od-status-head">
+            <text class="od-status-title">订单已完成</text>
+            <text class="od-status-pill od-status-pill--dark">{{ getOrderStatusText() }}</text>
+          </view>
+          <text class="od-status-sub">欢迎下次光临，如有疑问请咨询前台</text>
         </view>
-        <view v-else>
-          <text class="od-status-title">下单成功，坐等开吃</text>
-          <text class="od-status-sub">为保证产品质量，请耐心等待</text>
+        <view v-else class="od-status-block">
+          <view class="od-status-head">
+            <text class="od-status-title">下单成功，坐等开吃</text>
+            <text class="od-status-pill od-status-pill--red">{{ getOrderStatusText() }}</text>
+          </view>
+          <text class="od-status-sub">为保证产品质量，现点现烤请耐心等待</text>
         </view>
+      </view>
+      <!-- 预估出餐内嵌条 -->
+      <view
+        v-if="other_data.transac_status !== 'cancelled' && other_data.transac_status !== 'success' && estimatedFinishTime"
+        class="od-eta-strip"
+      >
+        <text class="estimated-finish-title">预估出餐时间</text>
+        <text class="estimated-finish-value">{{ estimatedFinishTime }}</text>
       </view>
     </view>
 
-    <!-- 预估出餐 -->
+    <!-- 骑手地图可见时的独立预估出餐条 -->
     <view
-      v-if="other_data.transac_status !== 'cancelled' && other_data.transac_status !== 'success' && estimatedFinishTime"
+      v-if="hideStatusForRiderHero && other_data.transac_status !== 'cancelled' && other_data.transac_status !== 'success' && estimatedFinishTime"
       class="od-card od-card--estimate"
     >
       <text class="estimated-finish-title">预估出餐时间</text>
@@ -131,6 +160,15 @@
           <text class="od-kv-v">{{ other_data.dineInOrTakeOut }}</text>
         </view>
       </view>
+    </view>
+
+    <view v-if="isTakeoutOrder && cancellationStatus" class="od-card od-cancellation-card">
+      <view class="od-cancellation-banner" :class="{ 'od-cancellation-banner--confirmed': cancellationStatus.confirmed }">
+        <text class="od-cancellation-title">{{ cancellationStatus.title }}</text>
+        <text class="od-cancellation-copy">{{ cancellationStatus.description }}</text>
+      </view>
+      <text class="od-cancellation-guidance">上方配送状态单独同步，不代表订单或退款状态。配送异常请联系门店。</text>
+      <button class="od-cancellation-refresh" :disabled="cancellationRefreshing" @tap="refreshCancellation">{{ cancellationRefreshing ? '同步中' : '刷新配送状态' }}</button>
     </view>
 
     <!-- 配送信息 -->
@@ -280,21 +318,12 @@
         </view>
         <view class="total-item total-final-row">
           <text class="total-left">合计</text>
-          <text class="total-right total-amount">¥{{ displaySettAmount }}</text>
+          <text class="total-right total-amount">¥{{ checkoutAmountFormatted }}</text>
         </view>
       </view>
 
-      <view class="payment-method-block" v-if="other_data.transac_status === 'unsettled'">
+      <view class="payment-method-block" v-if="other_data.transac_status === 'unsettled' && showOnlinePaymentMethods">
         <view class="payment-method-title">支付方式</view>
-        <view v-if="!showOnlinePaymentMethods" class="payment-offline-hint">
-          <text>{{ paymentDisabledHint }}</text>
-          <view
-            v-if="showOfflineCollectEntry"
-            class="payment-offline-btn"
-            @click="openOfflineCollectQr"
-          >查看线下收款码</view>
-        </view>
-        <template v-else>
         <view class="payment-method-row">
           <view
             v-if="showWechatPayChip"
@@ -334,8 +363,11 @@
         <view class="payment-balance-tip" v-else-if="orderUsesCoupon">
           <text>已使用优惠券，本单不可用余额支付及夜间九折优惠，请使用微信支付。</text>
         </view>
+        <view class="payment-balance-tip" v-else-if="usesBalanceQuote && balanceQuoteFen <= 0">
+          <text>本单余额支付暂不可用，请刷新订单详情。</text>
+        </view>
         <view class="payment-balance-tip" v-else-if="nightNinefoldShowPreview">
-          <text>当前可享夜间九折优惠，不可使用余额支付，请使用微信支付。</text>
+          <text>{{ usesBalanceQuote ? '微信支付可享夜间九折，余额支付按订单原价扣款。' : '当前可享夜间九折优惠，不可使用余额支付，请使用微信支付。' }}</text>
         </view>
         <view
           class="payment-balance-tip"
@@ -344,7 +376,6 @@
           <text>当前余额不足以支付本单，请使用微信支付或</text>
           <text class="payment-recharge-link" @click.stop="goToMemberRecharge">去充值</text>
         </view>
-        </template>
       </view>
     </view>
 
@@ -392,15 +423,20 @@
   <!-- 底部操作栏 -->
     <view class="foot-section" :style="{ paddingBottom: Modelmes ? '35rpx' : '' }">
       <view class="add-a-dish" v-if="other_data.transac_status !== 'cancelled'">
+        <view v-if="showCancelOrderBtn" class="od-btn od-btn--ghost" @click="onCancelOrder">取消订单</view>
+        <view
+          v-if="other_data.transac_status === 'unsettled' && other_data.dineInOrTakeOut === '堂食' && other_data.table_number"
+          class="od-btn od-btn--outline"
+          @click="issueDiningInvite"
+        >同桌扫码</view>
+        <view v-if="showOrderCommentBtn" class="od-btn od-btn--outline" @click="onOpenOrderComment">去评价</view>
         <view
           v-if="other_data.transac_status === 'unsettled' && other_data.dineInOrTakeOut === '堂食'"
-          class="od-btn od-btn--primary"
+          class="od-btn od-btn--dark"
           @click="add_Dish"
         >
           加菜
         </view>
-        <view v-if="showCancelOrderBtn" class="od-btn od-btn--ghost" @click="onCancelOrder">取消订单</view>
-        <view v-if="showOrderCommentBtn" class="od-btn od-btn--outline" @click="onOpenOrderComment">去评价</view>
         <view
           v-if="showUnsettledFooterBtn"
           class="od-btn od-btn--primary"
@@ -419,23 +455,27 @@
     </view>
 
     <view
-      class="offline-collect-mask"
-      v-if="offlineCollectVisible"
-      @tap="closeOfflineCollect"
+      class="dining-qr-mask"
+      v-if="diningQrVisible"
+      @tap="closeDiningQr"
     >
-      <view class="offline-collect-sheet" @tap.stop="">
-        <text class="offline-collect-title">线下收款</text>
-        <text class="offline-collect-sub">请使用微信或支付宝「扫一扫」扫描下方二维码</text>
-        <image
-          v-if="offlineCollectQrUrl"
-          class="offline-collect-qr"
-          :src="offlineCollectQrUrl"
-          mode="aspectFit"
-          show-menu-by-longpress
-        />
-        <text v-else-if="offlineCollectLoading" class="offline-collect-loading">生成收款码中…</text>
-        <text v-else class="offline-collect-err">{{ offlineCollectError || '暂无法展示收款码' }}</text>
-        <view class="offline-collect-close" @tap="closeOfflineCollect">关闭</view>
+      <view class="dining-qr-sheet" @tap.stop="">
+        <text class="dining-qr-title">同桌扫码一起点 · {{ other_data.table_number }}号桌</text>
+        <text class="dining-qr-sub">朋友用微信扫一扫即可加入本桌订单，支持实时看单、加菜与结账</text>
+        <view class="dining-qr-box">
+          <image
+            v-if="diningQrUrl && !diningQrError"
+            class="dining-qr-img"
+            :src="diningQrUrl"
+            mode="aspectFit"
+            show-menu-by-longpress
+            @load="diningQrLoading = false"
+            @error="onDiningQrError"
+          />
+          <text v-if="diningQrLoading && !diningQrError" class="dining-qr-hint">二维码加载中…</text>
+          <text v-if="diningQrError" class="dining-qr-err">{{ diningQrError }}</text>
+        </view>
+        <view class="dining-qr-close" @tap="closeDiningQr">关闭</view>
       </view>
     </view>
 
@@ -464,6 +504,18 @@
       </view>
     </view>
       <global-activity-popup />
+      <global-loading />
+      <inline-auth-sheet
+        ref="authSheet"
+        :visible="showInlineAuthSheet"
+        :mode="inlineAuthMode"
+        :title="inlineAuthTitle"
+        :guestActionText="inlineAuthGuestText"
+        @close="showInlineAuthSheet = false; _guestPayAllowedOnce = false"
+        @login-success="onInlineLoginDone"
+        @guest-continue="onInlineGuestPayContinue"
+        @success="onInlineAuthSuccess"
+      />
   </view>
 </template>
 
@@ -508,6 +560,8 @@
     } from "../../utils/wechatPrepayNinefold.js"
     import {
       buildRiderDeliveryHero,
+      resolveTakeoutCancellation,
+      acceptTakeoutSnapshot,
       buildRiderMapState,
       formatRiderSyncTime,
       hasRiderUiContent,
@@ -518,7 +572,7 @@
       isTakeoutDeliveryCompleted,
     } from "../../utils/takeoutRiderTracking.js"
     import { isPageVmStillActive } from "../../utils/pageLifecycle.js"
-    import Order from '../../pages/skeleton-view/order.vue'
+    import Order from '../skeleton-view/order.vue'
     import paymentCapModule from "../../utils/paymentCapabilities.js"
 
     const paymentCap = paymentCapModule && paymentCapModule.default
@@ -553,7 +607,11 @@
     const {Modelmes} = app.globalData
 
     // 浠锋牸琛ラ浂
-    const Price = require('e-commerce_price')
+    // 价格补零辅助函数（自包含实现，避免依赖外部 npm 包）
+    const Price = (val) => {
+        const num = Number(val);
+        return isNaN(num) ? '0.00' : num.toFixed(2);
+    };
     export default{
         components:{Order},
         data() {
@@ -583,10 +641,12 @@
 				shopNameById: {},
                 /** 结账支付方式：wxpay 微信支付；balance 余额（POST /order/payByBalance） */
                 paymentMethod: 'wxpay',
+                balanceQuoteFen: null,
                 /** 账户余额（元），null 表示尚未拉取到 */
                 userBalance: null,
                 /** GET /order/getOrder 外卖时根级 TakeoutDelivery，与 openapi 一致；非外卖为 null */
                 takeoutDelivery: null,
+                cancellationRefreshing: false,
                 /** GET /order/takeout/order/tracking → ZsqRiderTrackingResponse */
                 riderTracking: null,
                 riderTrackingTimer: null,
@@ -596,6 +656,11 @@
                 comboDetailVisible: false,
                 comboDetailTitle: "",
                 comboDetailSummary: "",
+                showInlineAuthSheet: false,
+                inlineAuthMode: "phone",
+                inlineAuthTitle: "绑定手机号继续支付",
+                inlineAuthGuestText: "",
+                _guestPayAllowedOnce: false,
                 comboDetailItems: [],
                 /** GET /config/wechat-prepay-ninefold 规则（与 getPrepayId 九折一致） */
                 ninefoldConfig: null,
@@ -606,12 +671,30 @@
                 offlineCollectQrUrl: "",
                 offlineCollectLoading: false,
                 offlineCollectError: "",
+                diningQrVisible: false,
+                diningQrUrl: "",
+                diningQrLoading: false,
+                diningQrError: "",
                 /** POST /order/Business → Wxzf 为真时须联系服务员结账 */
                 businessWxzf: false,
                 businessFlagsLoaded: false,
             }
         },
         computed: {
+            cancellationStatus() {
+                const delivery = this.takeoutDel || {};
+                const operation = resolveTakeoutCancellation(delivery, this.other_data);
+                if (!operation || typeof operation !== 'object') return null;
+                const state = String(operation.cancellationState || '').toUpperCase();
+                if (state === 'CONFIRMED') {
+                    return { confirmed: true, title: '配送已取消', description: '配送平台已确认取消，骑手配送已结束。订单、支付与退款状态仍需分别查看。' };
+                }
+                if (state === 'REQUESTED') {
+                    return { confirmed: false, title: '取消申请已提交', description: '已保存取消请求，正在等待配送平台确认。骑手可能继续配送，请勿重复取消或重新叫骑手。' };
+                }
+                return { confirmed: false, title: '取消结果待确认', description: '配送平台暂未返回明确结果，骑手可能仍在配送。系统会继续查询，请勿重复取消或重新叫骑手。' };
+            },
+
             /** 外卖配送扩展对象（优先于 Order 扁平字段） */
             takeoutDel() {
                 const td = this.takeoutDelivery;
@@ -628,6 +711,7 @@
             },
             // 打包且未支付时显示取消订单按钮（契约：订单详情支持取消）
             showCancelOrderBtn() {
+                if (this.other_data && this.other_data.can_issue_dining_invite === false) return false;
                 const d = this.other_data || {};
                 return (d.dineInOrTakeOut === '打包' || d.dineInOrTakeOut === '外卖') && d.transac_status === 'unsettled';
             },
@@ -698,6 +782,7 @@
             /** 配送履约：Order.takeout_dispatch_status 与 TakeoutDelivery.dispatch_status 一致，优先 Order */
             takeoutDispatchLabel() {
                 if (!this.isTakeoutOrder) return '';
+                if (this.cancellationStatus) return this.cancellationStatus.title;
                 const del = this.takeoutDel;
                 const d = this.other_data || {};
                 const raw =
@@ -719,7 +804,7 @@
                 return map[s] || raw;
             },
             riderHero() {
-                return buildRiderDeliveryHero(this.riderTracking, this.takeoutDel);
+                return buildRiderDeliveryHero(this.riderTracking, { ...this.takeoutDel, cancellation: resolveTakeoutCancellation(this.takeoutDel, this.other_data) });
             },
             riderMapState() {
                 return buildRiderMapState(this.riderTracking, this.takeoutDel);
@@ -752,6 +837,8 @@
                 if (!this.isTakeoutOrder) return false;
                 const o = this.other_data || {};
                 if (String(o.transac_status || '').trim().toLowerCase() !== 'success') return false;
+                const cancellation = resolveTakeoutCancellation(this.takeoutDel, o);
+                if (cancellation && cancellation.cancellationState === 'CONFIRMED') return false;
                 if (this.isTakeoutDeliveryCompleted) return false;
                 if (hasRiderUiContent(this.riderHero, this.riderMapState)) return true;
                 return shouldPollTakeoutRiderTracking(this.takeoutDel, o, this.riderTracking);
@@ -888,7 +975,7 @@
                 });
             },
             showExistingDiscountRow() {
-                return this.feeDiscountDisplay.showExistingDiscountRow;
+                return !this.isQuotedBalanceSelected && this.feeDiscountDisplay.showExistingDiscountRow;
             },
             existingDiscountAmountFormatted() {
                 return Number(this.feeDiscountDisplay.existingDiscountAmount || 0).toFixed(2);
@@ -903,7 +990,7 @@
                 return Number(this.displayCouponRowAmount || 0).toFixed(2);
             },
             showNightNinefoldFeeRow() {
-                return this.feeDiscountDisplay.showNinefoldRow;
+                return !this.isQuotedBalanceSelected && this.feeDiscountDisplay.showNinefoldRow;
             },
             feeDetailNightNinefoldDiscountYuan() {
                 return this.feeDiscountDisplay.ninefoldAmount;
@@ -1105,6 +1192,7 @@
                 return this.paymentDisabledHint;
             },
             showUnsettledFooterBtn() {
+                if (this.other_data && this.other_data.can_issue_dining_invite === false) return false;
                 return (this.other_data || {}).transac_status === 'unsettled';
             },
             footerCheckoutBtnDisabled() {
@@ -1115,8 +1203,7 @@
                 return this.isCheckoutFooterEnabled;
             },
             showOfflineCollectEntry() {
-                if (this.isWaiterCheckoutOnly) return false;
-                return isOfflineCollectAvailable(this.paymentCapabilities);
+                return false;
             },
             canUseWechatPay() {
                 if (this.isWaiterCheckoutOnly) return false;
@@ -1155,14 +1242,31 @@
                 if (this.canUseWechatPay) return true;
                 return this.canPayByBalance;
             },
-            /** 是否可用余额全额支付（与 openapi /order/payByBalance 一致：不可与券、夜间九折叠加） */
+            usesBalanceQuote() {
+                return this.balanceQuoteFen !== null;
+            },
+            isQuotedBalanceSelected() {
+                return this.usesBalanceQuote && this.balanceQuoteFen > 0 && this.paymentMethod === 'balance';
+            },
+            balanceAmountFormatted() {
+                return this.usesBalanceQuote ? (this.balanceQuoteFen / 100).toFixed(2) : this.displaySettAmount;
+            },
+            checkoutAmountFormatted() {
+                return this.isQuotedBalanceSelected ? this.balanceAmountFormatted : this.displaySettAmount;
+            },
+            blocksBalanceForNinefold() {
+                return !this.usesBalanceQuote && this.nightNinefoldShowPreview;
+            },
             canPayByBalance() {
                 if ((this.other_data || {}).transac_status !== 'unsettled') return false;
                 if (!this.balanceChannelEnabled) return false;
                 if (this.orderHasCombo) return false;
                 if (this.orderUsesCoupon) return false;
-                if (this.nightNinefoldShowPreview) return false;
+                if (this.blocksBalanceForNinefold) return false;
                 if (this.userBalance == null || !Number.isFinite(Number(this.userBalance))) return false;
+                if (this.usesBalanceQuote) {
+                    return this.balanceQuoteFen > 0 && Math.round(Number(this.userBalance) * 100) >= this.balanceQuoteFen;
+                }
                 return Number(this.userBalance) + 1e-6 >= this.payAmountYuan;
             },
             userBalanceDisplayFormatted() {
@@ -1210,13 +1314,13 @@
                     this.paymentMethod = 'wxpay';
                 }
             },
-            nightNinefoldShowPreview(val) {
+            blocksBalanceForNinefold(val) {
                 if (val && this.paymentMethod === 'balance') {
                     this.paymentMethod = 'wxpay';
                 }
             },
             paymentMethod(val) {
-                if (val === 'balance' && this.nightNinefoldShowPreview && !this.orderUsesCoupon) {
+                if (val === 'balance' && this.blocksBalanceForNinefold && !this.orderUsesCoupon) {
                     this.paymentMethod = 'wxpay';
                 }
             },
@@ -1237,6 +1341,27 @@
             },
         },
         methods:{
+            issueDiningInvite() {
+                const tn = String((this.other_data && this.other_data.table_number) || this.table_number || '').trim();
+                if (!tn) {
+                    wx.showToast({ title: '未获取到桌号信息', icon: 'none' });
+                    return;
+                }
+                const sid = Number((this.other_data && this.other_data.shop_id) || getCurrentShopId() || 1) || 1;
+                const base = String(getBaseUrl() || '').replace(/\/+$/, '');
+                this.diningQrError = '';
+                this.diningQrLoading = true;
+                this.diningQrUrl = `${base}/admin/table/qrcode?number=${encodeURIComponent(tn)}&shop_id=${encodeURIComponent(String(sid))}`;
+                this.diningQrVisible = true;
+            },
+            closeDiningQr() {
+                this.diningQrVisible = false;
+                this.diningQrLoading = false;
+            },
+            onDiningQrError() {
+                this.diningQrLoading = false;
+                this.diningQrError = '桌台二维码加载失败，请让同伴直接扫描桌面二维码';
+            },
             staticUrl,
             dishImageUrlOrDefault,
             isPageAlive() {
@@ -1403,6 +1528,39 @@
                 this.comboDetailItems = view.items || [];
                 this.comboDetailVisible = true;
             },
+            onInlineLoginDone(authRes) {
+                const hasPhone = !!(authRes && authRes.hasPhone);
+                if (hasPhone) {
+                    this.showInlineAuthSheet = false;
+                    setTimeout(() => {
+                        if (typeof this.handlePayment === 'function') {
+                            this.handlePayment();
+                        }
+                    }, 120);
+                    return;
+                }
+                this.inlineAuthMode = "phone";
+                this.inlineAuthTitle = "绑定手机号继续支付";
+                this.inlineAuthGuestText = this.paymentMethod === 'wxpay' ? "暂不绑定，直接微信支付" : "";
+            },
+            onInlineGuestPayContinue() {
+                this.showInlineAuthSheet = false;
+                this._guestPayAllowedOnce = true;
+                setTimeout(() => {
+                    if (typeof this.handlePayment === 'function') {
+                        this.handlePayment();
+                    }
+                }, 120);
+            },
+            onInlineAuthSuccess() {
+                this.showInlineAuthSheet = false;
+                this._guestPayAllowedOnce = false;
+                setTimeout(() => {
+                    if (typeof this.handlePayment === 'function') {
+                        this.handlePayment();
+                    }
+                }, 120);
+            },
             closeComboDetail() {
                 this.comboDetailVisible = false;
             },
@@ -1483,9 +1641,13 @@
 						}
 						let res_data = payload.goods_list || []
 						this.overall = res_data.length
+						if (!acceptTakeoutSnapshot(this.takeoutDelivery, payload.delivery, this.other_data, payload.menu)) return;
 						this.takeoutDelivery = null;
 						this.riderTracking = null;
 						this.other_data = (payload && payload.menu) || {}
+                        const quote = payload.balanceQuoteFen;
+                        this.balanceQuoteFen = !Object.prototype.hasOwnProperty.call(payload, 'balanceQuoteFen')
+                            ? null : (Number.isSafeInteger(quote) && quote > 0 ? quote : 0);
 						// openapi：GET /order/getOrder 外卖时根级 delivery 为 TakeoutDelivery（address_full、receiver_*、delivery_fee、dispatch_status 等）
 						if (payload && typeof payload === 'object') {
 							if (payload.delivery != null && typeof payload.delivery === 'object') {
@@ -1567,6 +1729,14 @@
             applyTakeoutTrackingPayload(payload) {
                 if (!payload) return;
                 const { tracking, orderPatch, delivery } = parseTakeoutTrackingResponse(payload);
+                if (!acceptTakeoutSnapshot(this.takeoutDelivery, delivery, this.other_data, orderPatch)) return false;
+                if (orderPatch && typeof orderPatch === 'object') {
+                    this.other_data = { ...(this.other_data || {}), ...orderPatch };
+                }
+                if (delivery && typeof delivery === 'object') {
+                    this.takeoutDelivery = delivery;
+                    this.other_data.takeout_cancellation = delivery.cancellation || (orderPatch || {}).takeout_cancellation || null;
+                }
                 if (tracking) {
                     this.riderTracking = tracking;
                     this.riderTrackingUpdatedAt = Date.now();
@@ -1578,12 +1748,6 @@
                         if (r.lat != null) this.$set(del, 'zsq_rider_lat', r.lat);
                         if (r.lng != null) this.$set(del, 'zsq_rider_lng', r.lng);
                     }
-                }
-                if (orderPatch && typeof orderPatch === 'object') {
-                    this.other_data = { ...(this.other_data || {}), ...orderPatch };
-                }
-                if (delivery && typeof delivery === 'object') {
-                    this.takeoutDelivery = delivery;
                 }
                 const status = resolveTakeoutDispatchStatus(
                     tracking || this.riderTracking,
@@ -1612,7 +1776,7 @@
                         data: { openid, order_no: orderNo },
                         showLoading: !silent,
                     });
-                    if (!this.isPageAlive()) return;
+                    if (!this.isPageAlive() || ((this.other_data || {}).order_no || this.order_no) !== orderNo) return;
                     if (res && res.code === 0) {
                         this.applyTakeoutTrackingPayload(res);
                         const pts = this.riderMapIncludePoints;
@@ -1631,6 +1795,29 @@
                     if (this.isPageAlive()) {
                         this.riderTrackingRefreshing = false;
                     }
+                }
+            },
+            async refreshCancellation() {
+                if (!this.isTakeoutOrder || this.cancellationRefreshing) return;
+                const orderNo = (this.other_data || {}).order_no || this.order_no;
+                if (!orderNo) return;
+                this.cancellationRefreshing = true;
+                try {
+                    const response = await requestUtil({ url: '/order/getOrder', method: 'get', data: { order_no: orderNo }, showLoading: false });
+                    if (!this.isPageAlive() || ((this.other_data || {}).order_no || this.order_no) !== orderNo) return;
+                    const payload = response && response.data && typeof response.data === 'object' ? response.data : response;
+                    if (!payload || (response.code != null && response.code !== 0) || !payload.menu || payload.menu.order_no !== orderNo) {
+                        throw new Error('Delivery snapshot unavailable');
+                    }
+                    if (!acceptTakeoutSnapshot(this.takeoutDelivery, payload.delivery, this.other_data, payload.menu)) return;
+                    this.other_data = { ...this.other_data, ...payload.menu };
+                    this.takeoutDelivery = payload.delivery && typeof payload.delivery === 'object' ? payload.delivery : null;
+                    this.riderTracking = null;
+                    this.riderTrackingUpdatedAt = 0;
+                } catch (error) {
+                    if (this.isPageAlive()) wx.showToast({ title: '配送状态同步失败，请稍后重试', icon: 'none' });
+                } finally {
+                    if (this.isPageAlive()) this.cancellationRefreshing = false;
                 }
             },
             refreshRiderTracking() {
@@ -1761,7 +1948,7 @@
 					});
 					return;
 				}
-				if (this.nightNinefoldShowPreview) {
+				if (this.blocksBalanceForNinefold) {
 					wx.showToast({
 						title: '夜间九折优惠与余额支付不可同时使用，请使用微信支付',
 						icon: 'none',
@@ -1769,7 +1956,9 @@
 					return;
 				}
 				if (!this.canPayByBalance) {
-					if (this.userBalance == null || !Number.isFinite(Number(this.userBalance))) {
+					if (this.usesBalanceQuote && this.balanceQuoteFen <= 0) {
+						this.showToastMessage('本单余额支付暂不可用');
+					} else if (this.userBalance == null || !Number.isFinite(Number(this.userBalance))) {
 						wx.showToast({ title: '正在获取账户余额，请稍候', icon: 'none' });
 						this.refreshUserBalanceForPay();
 					} else {
@@ -1796,7 +1985,7 @@
 					this.userBalance != null && Number.isFinite(Number(this.userBalance))
 						? `¥${this.userBalanceDisplayFormatted}`
 						: '—';
-				const needTxt = `¥${this.displaySettAmount}`;
+				const needTxt = `¥${this.balanceAmountFormatted}`;
 				let content = `当前余额 ${balTxt}，本单应付 ${needTxt}。请先充值后再用余额支付，或选「改用微信支付」后再次点击结账。`;
 				if (serverMsg && String(serverMsg).trim()) {
 					content += `\n\n${String(serverMsg).trim()}`;
@@ -1840,7 +2029,7 @@
 					this.paymentMethod = 'wxpay';
 				}
 			},
-			async payOrderByBalance() {
+			async payOrderByBalance(orderNo, confirmedBalanceFen) {
 				if (!this.showOnlinePaymentMethods || !this.balanceChannelEnabled) {
 					this.showToastMessage(this.paymentDisabledHint);
 					return false;
@@ -1860,7 +2049,7 @@
 					});
 					return false;
 				}
-				if (this.nightNinefoldShowPreview) {
+				if (this.blocksBalanceForNinefold) {
 					wx.showToast({
 						title: '夜间九折优惠与余额支付不可同时使用，请使用微信支付',
 						icon: 'none',
@@ -1872,9 +2061,9 @@
 					url: '/order/payByBalance',
 					method: 'post',
 					data: {
-						orderNo: this.other_data.order_no,
+						orderNo,
 						openid,
-						coupon_id: '',
+						...(confirmedBalanceFen !== null ? { expectedBalanceFen: String(confirmedBalanceFen) } : {}),
 					},
 					showLoading: false,
 				});
@@ -1885,11 +2074,24 @@
 					if (res.payment_method) {
 						this.other_data.payment_method = res.payment_method;
 					}
+					if (confirmedBalanceFen !== null) {
+						if (res.alreadyPaid) {
+							await this.get_menu(false);
+						} else {
+							this.other_data.discount_amount = 0;
+							this.balanceQuoteFen = 0;
+						}
+					}
 					await this.refreshUserBalanceForPay();
 					this.showToastMessage(res.alreadyPaid ? '订单已支付' : '余额支付成功，已结账');
 					return true;
 				}
 				const payCode = res && Number(res.code);
+				if (payCode === 40937) {
+					await this.get_menu(false);
+					this.showToastMessage('余额支付金额或规则已更新，请重新确认');
+					return false;
+				}
 				if (
 					payCode === PAYMENT_ONLINE_DISABLED_CODE ||
 					payCode === PAYMENT_CHANNEL_DISABLED_CODE ||
@@ -1936,16 +2138,31 @@
 					this.showToastMessage(this.paymentDisabledHint);
 					return;
 				}
-				const openid = app.globalData.openid || wx.getStorageSync('openid');
-				const userInfo = app.globalData.userInfo || wx.getStorageSync('userInfo') || {};
-				const hasPhone = userInfo.phone && String(userInfo.phone).trim();
-				if (!openid || !hasPhone) {
-					const url = `/packageOther/order-details/details?order_no=${(this.other_data && this.other_data.order_no) || ''}`;
-					app.checkLogin(url);
-					wx.showToast({ title: '请先登录并绑定手机号', icon: 'none' });
+				let openid = app.globalData.openid || wx.getStorageSync('openid');
+				let userInfo = app.globalData.userInfo || wx.getStorageSync('userInfo') || {};
+				let hasPhone = !!(userInfo && userInfo.phone && String(userInfo.phone).trim() && userInfo.phone !== '未绑定手机');
+				const isLogged = typeof app.isExplicitlyLoggedIn === 'function'
+					? app.isExplicitlyLoggedIn()
+					: Boolean(openid);
+				if (!isLogged || !openid) {
+					this.inlineAuthMode = 'login';
+					this.inlineAuthTitle = '请先微信登录';
+					this.inlineAuthGuestText = '';
+					this.showInlineAuthSheet = true;
 					return;
 				}
-				if (this.paymentMethod === 'balance') {
+				if (!hasPhone && (this.paymentMethod === 'balance' || !this._guestPayAllowedOnce)) {
+					this.inlineAuthMode = 'phone';
+					this.inlineAuthTitle = this.paymentMethod === 'balance' ? '余额支付需验证手机号' : '绑定手机号同步会员权益';
+					this.inlineAuthGuestText = this.paymentMethod === 'wxpay' ? '暂不绑定，直接微信支付' : '';
+					this.showInlineAuthSheet = true;
+					return;
+				}
+				this._guestPayAllowedOnce = false;
+				const checkoutMethod = this.paymentMethod;
+				const orderNo = this.other_data.order_no;
+				const confirmedBalanceFen = this.balanceQuoteFen;
+				if (checkoutMethod === 'balance') {
 					if (this.orderHasCombo) {
 						wx.showToast({
 							title: COMBO_PAYMENT_RESTRICT_MSG,
@@ -1963,7 +2180,7 @@
 						this.paymentMethod = 'wxpay';
 						return;
 					}
-					if (this.nightNinefoldShowPreview) {
+					if (this.blocksBalanceForNinefold) {
 						wx.showToast({
 							title: '夜间九折优惠与余额支付不可同时使用，请使用微信支付',
 							icon: 'none',
@@ -1972,10 +2189,14 @@
 						return;
 					}
 					if (!this.canPayByBalance) {
-						this.openInsufficientBalanceModal();
+						if (this.usesBalanceQuote && this.balanceQuoteFen <= 0) {
+							this.showToastMessage('本单余额支付暂不可用，请刷新订单详情');
+						} else {
+							this.openInsufficientBalanceModal();
+						}
 						return;
 					}
-					const amount = this.displaySettAmount;
+					const amount = this.balanceAmountFormatted;
 					const ok = await new Promise((resolve) => {
 						wx.showModal({
 							title: '确认余额支付',
@@ -1985,12 +2206,17 @@
 							success: (r) => resolve(!!r.confirm),
 						});
 					});
-					if (!ok) return;
+					if (!ok || this.isProcessingPayment) return;
+					if (this.paymentMethod !== checkoutMethod || this.other_data.order_no !== orderNo
+						|| this.balanceQuoteFen !== confirmedBalanceFen) {
+						this.showToastMessage('订单支付信息已更新，请重新确认');
+						return;
+					}
 				}
 				this.isProcessingPayment = true;
 				try {
-					if (this.paymentMethod === 'balance') {
-						await this.payOrderByBalance();
+					if (checkoutMethod === 'balance') {
+						await this.payOrderByBalance(orderNo, confirmedBalanceFen);
 						return;
 					}
 					const result = await app.payOrder({
@@ -2012,12 +2238,14 @@
 								: Number(this.displayDiscountAmount) || 0,
 					});
 					if (result && result.success) {
+						if (result.newOrderNo) {
+							this.order_no = result.newOrderNo;
+							this.other_data.order_no = result.newOrderNo;
+						}
 						wx.removeStorageSync('selected_coupon');
-						this.other_data.order_receiving = 'rec_order';
-						this.showToastMessage('微信支付成功，已结账');
-						this.other_data.transac_status = "success";
-						this.other_data.payment_method = '微信支付';
+						this.showToastMessage('微信支付成功，正在确认订单状态');
 						await this.refreshUserBalanceForPay();
+						await this.get_menu();
 					} else {
 						
 						if (!app.globalData.openid) {
@@ -2274,39 +2502,51 @@
 					wx.showToast({ title: '订单号无效', icon: 'none' });
 					return;
 				}
-				const openid = app.globalData.openid;
-				if (!openid) {
-					wx.showToast({ title: '请先登录', icon: 'none' });
+				const runCancelModal = () => {
+					const openid = app.globalData.openid || wx.getStorageSync('openid');
+					if (!openid) return;
+					wx.showModal({
+						title: '取消订单',
+						content: '确定要取消该订单吗？',
+						confirmText: '确认取消',
+						cancelText: '再想想',
+						success: async (res) => {
+							if (!res.confirm) return;
+							try {
+								wx.showLoading({ title: '处理中...', mask: true });
+								const cancelPayload = { order_no: orderNo, openid };
+								if (this.other_data && this.other_data.shop_id) {
+									cancelPayload.shop_id = this.other_data.shop_id;
+								}
+								const result = await requestUtil({
+									url: '/order/cancel',
+									data: cancelPayload,
+									method: 'post',
+									showLoading: false
+								});
+								wx.hideLoading();
+								if (result && result.code === 0) {
+									this.other_data.transac_status = 'cancelled';
+									wx.showToast({ title: '订单已取消', icon: 'success' });
+								} else {
+									wx.showToast({ title: (result && result.msg) || '取消失败', icon: 'none' });
+								}
+							} catch (e) {
+								wx.hideLoading();
+								wx.showToast({ title: '取消失败，请重试', icon: 'none' });
+							}
+						}
+					});
+				};
+				if (this.$refs.authSheet && typeof this.$refs.authSheet.runSubmitAuth === 'function') {
+					this.$refs.authSheet.runSubmitAuth(runCancelModal, {
+						loginTitle: '请先登录后取消订单',
+						phoneTitle: '绑定手机号同步订单状态',
+						skipPhoneText: '暂不绑定，确认取消订单',
+					});
 					return;
 				}
-				wx.showModal({
-					title: '取消订单',
-					content: '确定要取消该订单吗？',
-					confirmText: '确认取消',
-					cancelText: '再想想',
-					success: async (res) => {
-						if (!res.confirm) return;
-						try {
-							wx.showLoading({ title: '处理中...', mask: true });
-							const result = await requestUtil({
-								url: '/order/cancel',
-								data: { order_no: orderNo, openid },
-								method: 'post',
-								showLoading: false
-							});
-							wx.hideLoading();
-							if (result && result.code === 0) {
-								this.other_data.transac_status = 'cancelled';
-								wx.showToast({ title: '订单已取消', icon: 'success' });
-							} else {
-								wx.showToast({ title: (result && result.msg) || '取消失败', icon: 'none' });
-							}
-						} catch (e) {
-							wx.hideLoading();
-							wx.showToast({ title: '取消失败，请重试', icon: 'none' });
-						}
-					}
-				});
+				runCancelModal();
 			},
 			refreshCurrentStoreName() {
 				const order = this.other_data || {};
@@ -2357,10 +2597,6 @@
 			},
         },
         async onShow() {
-			if (typeof app.guardToQueueIfReview === "function") {
-				const redirected = await app.guardToQueueIfReview();
-				if (redirected) return;
-			}
 			this.loadBusinessFlags();
 			this.loadPaymentCapabilities();
 			this.refreshCurrentStoreName();
@@ -2382,10 +2618,6 @@
             this.syncRiderTrackingSchedule();
         },
         async onLoad(options) {
-			if (typeof app.guardToQueueIfReview === "function") {
-				const redirected = await app.guardToQueueIfReview({ force: true });
-				if (redirected) return;
-			}
 			this.refreshCurrentStoreName();
 			this.loadShopNameMap();
 			// 每次进入订单详情都清理已选优惠券，避免从确认页残留并被自动选中
@@ -2402,6 +2634,7 @@
 					wx.reLaunch({
 					    url: `/pages/index/index`
 					});
+					return;
 				}
 			}
             this.loadBusinessFlags();
@@ -2422,51 +2655,52 @@
 </script>
 
 <style>
-/* ========== 页面与卡片（美团式） ========== */
+/* ========== 页面与卡片（极简黑白高对比） ========== */
 page {
-  background-color: #f5f5f5;
+  background-color: #f6f6f6;
 }
 
 .od-page {
   min-height: 100vh;
-  padding: 16rpx 16rpx 0;
+  padding: 24rpx 28rpx 0;
   box-sizing: border-box;
+  color: #1a1a1a;
 }
 
-/* ========== 骑手配送 Hero（地图置顶） ========== */
+/* ========== 骑手配送 Hero ========== */
 .od-rider-hero {
-  margin: -16rpx -16rpx 20rpx;
-  background: #fff;
-  border-radius: 0 0 24rpx 24rpx;
+  margin: 0 0 24rpx;
+  background: #ffffff;
+  border-radius: 32rpx;
   overflow: hidden;
-  box-shadow: 0 8rpx 24rpx rgba(0, 0, 0, 0.06);
+  box-shadow: 0 8rpx 32rpx rgba(0, 0, 0, 0.045);
 }
 
 .od-rider-map-wrap {
   width: 100%;
-  height: 420rpx;
+  height: 360rpx;
   position: relative;
 }
 
 .od-rider-map {
   width: 100%;
-  height: 420rpx;
+  height: 360rpx;
 }
 
 .od-rider-map--placeholder {
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(180deg, #e8f4ea 0%, #f5f5f5 100%);
+  background: linear-gradient(135deg, #eef1f4 0%, #e4e8ed 100%);
 }
 
 .od-rider-map-ph-text {
   font-size: 26rpx;
-  color: #888;
+  color: #8c8c8c;
 }
 
 .od-rider-hero-panel {
-  padding: 24rpx 24rpx 28rpx;
+  padding: 28rpx 32rpx 30rpx;
 }
 
 .od-rider-hero-head {
@@ -2486,7 +2720,7 @@ page {
 .od-rider-hero-title {
   display: block;
   font-size: 34rpx;
-  font-weight: 700;
+  font-weight: 800;
   color: #1a1a1a;
   line-height: 1.35;
 }
@@ -2494,64 +2728,67 @@ page {
 .od-rider-hero-sub {
   display: block;
   margin-top: 8rpx;
-  font-size: 26rpx;
-  color: #666;
+  font-size: 25rpx;
+  color: #777777;
   line-height: 1.45;
 }
 
 .od-rider-refresh-btn {
   flex-shrink: 0;
-  padding: 12rpx 24rpx;
+  padding: 10rpx 24rpx;
   border-radius: 999rpx;
-  border: 1rpx solid #ddd;
-  background: #fff;
+  border: 1.5rpx solid #e0e0e0;
+  background: #ffffff;
   font-size: 24rpx;
-  color: #333;
+  font-weight: 500;
+  color: #333333;
   line-height: 1.3;
 }
 
 .od-rider-refresh-btn--loading {
-  opacity: 0.65;
+  opacity: 0.55;
 }
 
 .od-rider-metrics {
   display: flex;
   flex-direction: row;
-  gap: 20rpx;
+  gap: 18rpx;
   margin-bottom: 24rpx;
 }
 
 .od-rider-metric {
   flex: 1;
   background: #f7f7f7;
-  border-radius: 16rpx;
-  padding: 20rpx 16rpx;
+  border-radius: 20rpx;
+  padding: 22rpx 16rpx;
   text-align: center;
 }
 
 .od-rider-metric--accent {
-  background: #fff5f0;
+  background: #f7f7f7;
 }
 
 .od-rider-metric-val {
   display: block;
-  font-size: 30rpx;
-  font-weight: 600;
-  color: #222;
-  line-height: 1.3;
+  font-size: 34rpx;
+  font-weight: 800;
+  color: #1a1a1a;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
 }
 
 .od-rider-metric-val--lg {
-  font-size: 44rpx;
-  font-weight: 700;
-  color: #ff5117;
+  font-size: 40rpx;
+  font-weight: 800;
+  color: #d9383a;
+  font-variant-numeric: tabular-nums;
 }
 
 .od-rider-metric-key {
   display: block;
   margin-top: 8rpx;
   font-size: 22rpx;
-  color: #999;
+  color: #8c8c8c;
 }
 
 .od-rider-contact {
@@ -2559,8 +2796,8 @@ page {
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  padding: 20rpx 0 8rpx;
-  border-top: 1rpx solid #f0f0f0;
+  padding: 22rpx 0 4rpx;
+  border-top: 1rpx solid #f2f2f2;
 }
 
 .od-rider-contact-info {
@@ -2571,52 +2808,55 @@ page {
 .od-rider-contact-label {
   display: block;
   font-size: 22rpx;
-  color: #999;
+  color: #8c8c8c;
 }
 
 .od-rider-contact-name {
   display: block;
   margin-top: 4rpx;
-  font-size: 30rpx;
-  font-weight: 600;
-  color: #222;
+  font-size: 28rpx;
+  font-weight: 700;
+  color: #1a1a1a;
 }
 
 .od-rider-contact-phone {
   display: block;
   margin-top: 4rpx;
   font-size: 24rpx;
-  color: #666;
+  color: #595959;
+  font-variant-numeric: tabular-nums;
 }
 
 .od-rider-call-btn {
   flex-shrink: 0;
-  padding: 14rpx 28rpx;
+  padding: 14rpx 30rpx;
   border-radius: 999rpx;
-  background: #ff5117;
-  color: #fff;
-  font-size: 26rpx;
+  background: #1a1a1a;
+  color: #ffffff;
+  font-size: 25rpx;
+  font-weight: 600;
   line-height: 1.3;
 }
 
 .od-rider-sync-hint {
   display: block;
-  margin-top: 12rpx;
+  margin-top: 14rpx;
   font-size: 22rpx;
-  color: #bbb;
+  color: #b0b0b0;
   text-align: right;
 }
 
+/* ========== 通用卡片 ========== */
 .od-card {
-  background: #fff;
-  border-radius: 20rpx;
-  padding: 24rpx 22rpx 20rpx;
-  margin-bottom: 20rpx;
-  box-shadow: 0 2rpx 16rpx rgba(0, 0, 0, 0.04);
+  background: #ffffff;
+  border-radius: 32rpx;
+  padding: 30rpx 32rpx;
+  margin-bottom: 24rpx;
+  box-shadow: 0 8rpx 32rpx rgba(0, 0, 0, 0.045);
 }
 
 .od-card--status {
-  padding: 28rpx 22rpx;
+  padding: 34rpx 32rpx 30rpx;
 }
 
 .od-card--estimate {
@@ -2624,20 +2864,20 @@ page {
   flex-direction: row;
   align-items: center;
   justify-content: space-between;
-  padding: 22rpx 22rpx;
+  padding: 24rpx 32rpx;
 }
 
 .od-card--notice {
-  padding: 20rpx 22rpx;
-  background: linear-gradient(135deg, #fff8e6 0%, #ffecd2 100%);
-  border: 1rpx solid #f0c674;
+  padding: 22rpx 28rpx;
+  background: #fdf9f0;
+  border: 1rpx solid #f1dfba;
   box-shadow: none;
 }
 
 .od-notice-text {
-  font-size: 26rpx;
+  font-size: 25rpx;
   font-weight: 600;
-  color: #b8860b;
+  color: #8f6318;
   line-height: 1.45;
 }
 
@@ -2651,34 +2891,49 @@ page {
 .od-card-head--line {
   padding-bottom: 20rpx;
   margin-bottom: 8rpx;
-  border-bottom: 1rpx solid #f0f0f0;
+  border-bottom: 1rpx solid #f2f2f2;
 }
 
 .od-card-title {
-  font-size: 26rpx;
-  font-weight: 400;
-  color: #999;
+  font-size: 30rpx;
+  font-weight: 700;
+  color: #1a1a1a;
 }
 
 .od-status-pill {
-  font-size: 24rpx;
+  flex-shrink: 0;
+  font-size: 22rpx;
   font-weight: 600;
-  color: #e10606;
-  padding: 6rpx 16rpx;
-  background: #fff5f3;
-  border-radius: 20rpx;
-  border: 1rpx solid rgba(225, 6, 6, 0.2);
+  color: #1a1a1a;
+  padding: 8rpx 20rpx;
+  background: #f3f3f3;
+  border-radius: 999rpx;
+}
+
+.od-status-pill--red {
+  color: #d9383a;
+  background: #fff2f2;
+}
+
+.od-status-pill--dark {
+  color: #ffffff;
+  background: #1a1a1a;
+}
+
+.od-status-pill--muted {
+  color: #8c8c8c;
+  background: #f3f3f3;
 }
 
 .od-kv-list {
-  padding-top: 4rpx;
+  padding-top: 2rpx;
 }
 
 .od-kv-row {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  padding: 18rpx 0;
+  padding: 16rpx 0;
   border-bottom: 1rpx solid #f5f5f5;
 }
 
@@ -2694,37 +2949,39 @@ page {
 
 .od-kv-k {
   flex-shrink: 0;
-  width: 140rpx;
-  font-size: 28rpx;
+  width: 150rpx;
+  font-size: 26rpx;
   font-weight: 400;
-  color: #999;
+  color: #8c8c8c;
 }
 
 .od-kv-v {
   flex: 1;
   min-width: 0;
-  font-size: 28rpx;
-  font-weight: 400;
-  color: #333;
+  font-size: 26rpx;
+  font-weight: 500;
+  color: #1a1a1a;
   text-align: right;
   word-break: break-all;
   line-height: 1.45;
 }
 
 .od-kv-v--strong {
-  font-weight: 600;
-  color: #222;
+  font-weight: 700;
+  color: #1a1a1a;
 }
 
 .od-kv-v--price {
-  color: #222;
-  font-weight: 500;
+  color: #1a1a1a;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .od-kv-v--mono {
-  font-size: 26rpx;
-  font-weight: 400;
-  color: #666;
+  font-size: 25rpx;
+  font-weight: 500;
+  color: #595959;
+  font-variant-numeric: tabular-nums;
 }
 
 .od-batch {
@@ -2735,591 +2992,845 @@ page {
   flex-shrink: 0;
   margin-left: 8rpx;
   font-size: 32rpx;
-  color: #ccc;
+  color: #c2c2c2;
   font-weight: 300;
 }
 
 .od-bottom-spacer {
-  height: calc(160rpx + env(safe-area-inset-bottom));
+  height: calc(168rpx + env(safe-area-inset-bottom));
+}
+
+/* ========== 顶部状态卡排版 ========== */
+.od-status-block {
+  width: 100%;
+}
+
+.od-status-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16rpx;
+}
+
+.od-status-center {
+  text-align: center;
+}
+
+.od-status-code-label {
+  display: block;
+  font-size: 24rpx;
+  color: #8c8c8c;
+  margin-bottom: 6rpx;
 }
 
 .od-status-title {
   display: block;
-  font-size: 40rpx;
-  font-weight: 700;
-  color: #222;
-  line-height: 1.35;
-  text-align: center;
+  font-size: 38rpx;
+  font-weight: 800;
+  color: #1a1a1a;
+  line-height: 1.3;
+  text-align: left;
 }
 
 .od-status-badge {
-  display: block;
+  display: inline-block;
   text-align: center;
-  font-size: 28rpx;
+  font-size: 24rpx;
   font-weight: 600;
-  line-height: 1.4;
+  line-height: 1.3;
+  padding: 6rpx 18rpx;
+  border-radius: 999rpx;
   margin-bottom: 12rpx;
 }
+
 .od-status-badge--done {
-  color: #2e9e5b;
+  color: #1f7a46;
+  background: #edf7f1;
 }
+
 .od-status-num {
   display: block;
   text-align: center;
   font-size: 72rpx;
-  font-weight: 700;
-  color: #222;
-  line-height: 1.2;
+  font-weight: 800;
+  color: #1a1a1a;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
 }
 
 .od-status-sub {
   display: block;
   margin-top: 12rpx;
-  font-size: 28rpx;
-  color: #888;
+  font-size: 25rpx;
+  color: #777777;
   line-height: 1.45;
+  text-align: left;
+}
+
+.od-status-sub--center {
   text-align: center;
+}
+
+.od-eta-strip {
+  margin-top: 24rpx;
+  padding: 18rpx 24rpx;
+  border-radius: 20rpx;
+  background: #f7f7f7;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
 }
 
 .order-remind {
   padding: 0;
 }
 
-
-/* 底部按钮 */
+/* ========== 底部操作按钮 ========== */
 .od-btn {
-  flex: 1;
-  min-width: 0;
-  height: 88rpx;
-  line-height: 88rpx;
+  flex: 0 0 auto;
+  min-width: 148rpx;
+  height: 78rpx;
+  line-height: 78rpx;
+  padding: 0 32rpx;
   text-align: center;
-  border-radius: 44rpx;
-  font-size: 30rpx;
+  border-radius: 999rpx;
+  font-size: 27rpx;
   font-weight: 700;
-  margin: 0 8rpx;
   box-sizing: border-box;
 }
 
 .od-btn--primary {
-  color: #fff;
-  background: linear-gradient(to right, #ff5117, #f0331a, #e10606, #d30606);
+  color: #ffffff;
+  background: #d9383a;
 }
 
 .od-btn--primary.disabled {
-  color: #fff;
-  background: #c8c8c8;
+  color: #ffffff;
+  background: #d4d4d4;
   opacity: 1;
 }
 
+.od-btn--dark {
+  color: #ffffff;
+  background: #1a1a1a;
+}
+
 .od-btn--ghost {
-  color: #666;
+  color: #595959;
   background: #f5f5f5;
-  border: 1rpx solid #e0e0e0;
+  border: 1.5rpx solid #eaeaea;
 }
 
 .od-btn--outline {
-  color: #e10606;
-  background: #fff;
-  border: 1rpx solid #e10606;
+  color: #1a1a1a;
+  background: #ffffff;
+  border: 1.5rpx solid #d9d9d9;
 }
 
-.dish-meta{
-    margin-top: 8rpx;
-    color: #8d8d8d;
-    font-size: 24rpx;
-    font-weight: 400;
-    line-height: 1.25;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+.dish-meta {
+  margin-top: 8rpx;
+  color: #8c8c8c;
+  font-size: 23rpx;
+  font-weight: 400;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.dish-qty{
-    margin-top: 8rpx;
-    color: #b7b7b7;
-    font-weight: 400;
-    font-size: 26rpx;
+
+.dish-qty {
+  margin-top: 8rpx;
+  color: #8c8c8c;
+  font-weight: 500;
+  font-size: 24rpx;
+  font-variant-numeric: tabular-nums;
 }
+
 .estimated-finish-title {
-	font-size: 26rpx;
-	color: #999;
-	font-weight: 400;
+  font-size: 25rpx;
+  color: #595959;
+  font-weight: 400;
 }
+
 .estimated-finish-value {
-	font-size: 28rpx;
-	color: #e10606;
-	font-weight: 600;
+  font-size: 27rpx;
+  color: #1a1a1a;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
-.foot-deta image{
-    width: 130rpx;
-    height: 130rpx;
-    border-radius: 10rpx;
+
+/* ========== 菜品列表 ========== */
+.foot-deta image {
+  width: 112rpx;
+  height: 112rpx;
+  border-radius: 20rpx;
+  background-color: #f5f5f5;
 }
-.foot-deta{
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    min-height: 130rpx;
-    margin: 0;
-    padding: 18rpx 0;
-    border-bottom: 1rpx solid #f1f1f1;
+
+.foot-deta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 112rpx;
+  margin: 0;
+  padding: 20rpx 0;
+  border-bottom: 1rpx solid #f2f2f2;
 }
-.foot-deta-last{
-    border-bottom: none;
+
+.foot-deta-last {
+  border-bottom: none;
+  padding-bottom: 4rpx;
 }
-.foot-deta--combo:active{
-    background-color: #fafafa;
+
+.foot-deta--combo:active {
+  background-color: #fafafa;
 }
-.dish-meta--combo{
-    color: #e10606;
+
+.dish-meta--combo {
+  color: #595959;
 }
-.dish-thumb-wrap{
-    flex-shrink: 0;
+
+.dish-thumb-wrap {
+  flex-shrink: 0;
 }
-.foot-name{
-    flex: 1;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
-    padding: 0 14rpx;
-    min-width: 0;
+
+.foot-name {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  padding: 0 20rpx;
+  min-width: 0;
 }
-.dish-name{
-    font-size: 28rpx !important;
-    font-weight: 600;
-    color: #222;
-    line-height: 1.35;
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
-    text-overflow: ellipsis;
-    overflow: hidden;
+
+.dish-name {
+  font-size: 28rpx !important;
+  font-weight: 700;
+  color: #1a1a1a;
+  line-height: 1.35;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  text-overflow: ellipsis;
+  overflow: hidden;
 }
-.dish-combo-tag{
-    display: inline-block;
-    margin-left: 8rpx;
-    padding: 0 8rpx;
-    font-size: 20rpx;
-    color: #e10606;
-    border: 1rpx solid #e10606;
-    border-radius: 6rpx;
-    vertical-align: middle;
+
+.dish-combo-tag {
+  display: inline-block;
+  margin-left: 8rpx;
+  padding: 2rpx 10rpx;
+  font-size: 20rpx;
+  font-weight: 600;
+  color: #ffffff;
+  background: #1a1a1a;
+  border-radius: 8rpx;
+  vertical-align: middle;
 }
-.dish-price-col{
-    width: 110rpx;
-    display: flex;
-    flex-direction: column;
-    align-items: flex-end;
-    justify-content: center;
+
+.dish-price-col {
+  flex-shrink: 0;
+  min-width: 116rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
 }
-.foot-total{
-    min-width: 0;
-    text-align: right;
-    font-weight: 500;
-    font-size: 28rpx;
-    color: #222;
-    line-height: 1.2;
+
+.foot-total {
+  min-width: 0;
+  text-align: right;
+  font-weight: 700;
+  font-size: 28rpx;
+  color: #1a1a1a;
+  line-height: 1.25;
+  font-variant-numeric: tabular-nums;
 }
-.total-list{
-    width: 100%;
+
+/* ========== 费用明细 ========== */
+.total-list {
+  width: 100%;
 }
-.total-item{
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 14rpx 0;
+
+.total-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14rpx 0;
 }
-.total-left{
-    color: #666;
-    font-size: 28rpx;
-    font-weight: 400;
+
+.total-left {
+  color: #595959;
+  font-size: 26rpx;
+  font-weight: 400;
 }
-.total-right{
-    color: #222;
-    font-size: 28rpx;
-    font-weight: 500;
+
+.total-right {
+  color: #1a1a1a;
+  font-size: 26rpx;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
+
 .total-right.od-price {
-    color: #222;
-    font-weight: 500;
+  color: #1a1a1a;
+  font-weight: 600;
 }
+
 .total-amount {
-    font-size: 30rpx;
-    font-weight: 600;
-    color: #222;
+  font-size: 40rpx;
+  font-weight: 800;
+  color: #d9383a;
+  font-variant-numeric: tabular-nums;
 }
+
 .total-final-row .total-left {
-    font-weight: 500;
-    color: #333;
+  font-size: 29rpx;
+  font-weight: 700;
+  color: #1a1a1a;
 }
+
 .total-coupon-row .total-left {
-    font-weight: 400;
-    color: #666;
+  font-weight: 400;
+  color: #595959;
 }
+
 .total-coupon-row.order-coupon-section {
-    margin-top: 8rpx;
-    padding-top: 8rpx;
-    border-top: 1rpx solid #f0f0f0;
+  margin-top: 8rpx;
+  padding-top: 16rpx;
+  border-top: 1rpx solid #f2f2f2;
 }
 
 .total-view .order-coupon-section .coupon-arrow,
 .total-coupon-row .coupon-arrow {
-    font-size: 26rpx;
-    color: #999;
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    flex: 1;
-    min-width: 0;
-    margin-left: 16rpx;
-    text-align: right;
-}
-.total-view .order-coupon-section .selected-coupon {
-    color: #e10606;
-    font-weight: 600;
-    margin-left: 0;
-}
-.total-view .order-coupon-section .coupon-count {
-    color: #999;
-    font-size: 24rpx;
-    margin-left: 4rpx;
-}
-.night-ninefold-tip {
-    margin: 12rpx 0 8rpx;
-    padding: 16rpx 20rpx;
-    background: linear-gradient(135deg, #f0f4ff 0%, #e8eeff 100%);
-    border-radius: 12rpx;
-    border: 1rpx solid rgba(79, 110, 200, 0.2);
-}
-.fee-detail-hint {
-    margin: -4rpx 0 8rpx;
-    padding: 0 4rpx;
-}
-.fee-detail-hint-text {
-    font-size: 22rpx;
-    color: #999;
-    line-height: 1.4;
-}
-.night-ninefold-tip-text {
-    font-size: 24rpx;
-    color: #4a5a8c;
-    line-height: 1.5;
-}
-.total-item .price-discount-value {
-    color: #eb5941;
-    font-weight: 500;
-}
-.total-final-row{
-    border-top: 1rpx dashed #eee;
-    margin-top: 8rpx;
-    padding-top: 16rpx;
+  font-size: 26rpx;
+  color: #8c8c8c;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex: 1;
+  min-width: 0;
+  margin-left: 16rpx;
+  text-align: right;
 }
 
+.total-view .order-coupon-section .selected-coupon {
+  color: #d9383a;
+  font-weight: 600;
+  margin-left: 0;
+}
+
+.total-view .order-coupon-section .coupon-count {
+  color: #d9383a;
+  font-size: 24rpx;
+  margin-left: 4rpx;
+}
+
+.night-ninefold-tip {
+  margin: 12rpx 0 8rpx;
+  padding: 16rpx 20rpx;
+  background: #f7f7f7;
+  border-radius: 16rpx;
+}
+
+.fee-detail-hint {
+  margin: -4rpx 0 8rpx;
+  padding: 0 4rpx;
+}
+
+.fee-detail-hint-text {
+  font-size: 22rpx;
+  color: #8c8c8c;
+  line-height: 1.4;
+}
+
+.night-ninefold-tip-text {
+  font-size: 23rpx;
+  color: #595959;
+  line-height: 1.5;
+}
+
+.total-item .price-discount-value {
+  color: #d9383a;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.total-final-row {
+  border-top: 1rpx solid #f2f2f2;
+  margin-top: 12rpx;
+  padding-top: 22rpx;
+  padding-bottom: 4rpx;
+}
+
+/* ========== 支付方式 ========== */
 .payment-method-block {
-    margin-top: 20rpx;
-    padding-top: 4rpx;
+  margin-top: 24rpx;
+  padding-top: 24rpx;
+  border-top: 1rpx solid #f2f2f2;
 }
+
 .payment-method-title {
-    font-size: 26rpx;
-    font-weight: 400;
-    color: #999;
-    margin-bottom: 16rpx;
+  font-size: 24rpx;
+  font-weight: 500;
+  color: #8c8c8c;
+  margin-bottom: 18rpx;
 }
+
 .payment-method-row {
-    display: flex;
-    gap: 20rpx;
+  display: flex;
+  gap: 18rpx;
 }
+
 .payment-chip {
-    flex: 1;
-    text-align: center;
-    padding: 20rpx 12rpx;
-    border-radius: 12rpx;
-    font-size: 28rpx;
-    color: #666;
-    background: #f5f5f5;
-    border: 2rpx solid transparent;
+  flex: 1;
+  text-align: center;
+  padding: 20rpx 16rpx;
+  border-radius: 999rpx;
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #595959;
+  background: #f5f5f5;
+  border: 1.5rpx solid transparent;
 }
+
 .payment-chip-active {
-    color: #fff;
-    font-weight: 600;
-    background: linear-gradient(to right, #ff5117, #f0331a, #e10606);
-    border-color: #e10606;
+  color: #ffffff;
+  font-weight: 600;
+  background: #1a1a1a;
+  border-color: #1a1a1a;
 }
+
 .payment-chip-disabled {
-    opacity: 0.45;
+  opacity: 0.42;
 }
+
 .payment-balance-text {
-    font-size: 24rpx;
-    font-weight: 500;
+  font-size: 23rpx;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
+
 .payment-recharge-link {
-	color: #e74c3c;
-	font-weight: 600;
-	text-decoration: underline;
-	margin-left: 4rpx;
+  color: #d9383a;
+  font-weight: 700;
+  text-decoration: underline;
+  margin-left: 6rpx;
 }
+
 .payment-balance-tip {
-    margin-top: 12rpx;
-    font-size: 24rpx;
-    color: #c45656;
-    line-height: 1.5;
+  margin-top: 14rpx;
+  font-size: 23rpx;
+  color: #8c8c8c;
+  line-height: 1.5;
 }
+
 .payment-offline-hint {
-    font-size: 28rpx;
-    color: #666;
-    line-height: 1.6;
-    padding: 8rpx 0;
+  font-size: 26rpx;
+  color: #595959;
+  line-height: 1.6;
+  padding: 8rpx 0;
 }
+
 .payment-offline-btn {
-    margin-top: 20rpx;
-    display: inline-block;
-    padding: 16rpx 32rpx;
-    border-radius: 12rpx;
-    font-size: 28rpx;
-    color: #fff;
-    font-weight: 600;
-    background: linear-gradient(to right, #ff5117, #e10606);
+  margin-top: 20rpx;
+  display: inline-block;
+  padding: 16rpx 36rpx;
+  border-radius: 999rpx;
+  font-size: 26rpx;
+  color: #ffffff;
+  font-weight: 600;
+  background: #1a1a1a;
 }
+
+/* ========== 线下收款码弹窗 ========== */
 .offline-collect-mask {
-    position: fixed;
-    left: 0;
-    right: 0;
-    top: 0;
-    bottom: 0;
-    z-index: 1200;
-    background: rgba(0, 0, 0, 0.55);
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: 40rpx;
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 1200;
+  background: rgba(0, 0, 0, 0.52);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 48rpx;
 }
+
 .offline-collect-sheet {
-    width: 100%;
-    max-width: 620rpx;
-    background: #fff;
-    border-radius: 24rpx;
-    padding: 36rpx 32rpx 28rpx;
-    box-sizing: border-box;
+  width: 100%;
+  max-width: 620rpx;
+  background: #ffffff;
+  border-radius: 32rpx;
+  padding: 40rpx 36rpx 32rpx;
+  box-sizing: border-box;
 }
+
 .offline-collect-title {
-    display: block;
-    font-size: 34rpx;
-    font-weight: 600;
-    color: #222;
-    text-align: center;
+  display: block;
+  font-size: 34rpx;
+  font-weight: 700;
+  color: #1a1a1a;
+  text-align: center;
 }
+
 .offline-collect-sub {
-    display: block;
-    margin-top: 12rpx;
-    font-size: 24rpx;
-    color: #888;
-    text-align: center;
-    line-height: 1.5;
+  display: block;
+  margin-top: 12rpx;
+  font-size: 24rpx;
+  color: #8c8c8c;
+  text-align: center;
+  line-height: 1.5;
 }
+
 .offline-collect-qr {
-    display: block;
-    width: 480rpx;
-    height: 480rpx;
-    margin: 28rpx auto 0;
+  display: block;
+  width: 460rpx;
+  height: 460rpx;
+  margin: 28rpx auto 0;
+  border-radius: 16rpx;
 }
+
 .offline-collect-loading,
 .offline-collect-err {
-    display: block;
-    margin: 40rpx 0;
-    text-align: center;
-    font-size: 28rpx;
-    color: #999;
+  display: block;
+  margin: 44rpx 0;
+  text-align: center;
+  font-size: 26rpx;
+  color: #8c8c8c;
 }
+
 .offline-collect-close {
-    margin-top: 24rpx;
-    text-align: center;
-    font-size: 30rpx;
-    color: #e10606;
-    padding: 16rpx;
+  margin-top: 28rpx;
+  height: 82rpx;
+  line-height: 82rpx;
+  border-radius: 999rpx;
+  background: #1a1a1a;
+  text-align: center;
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #ffffff;
 }
 
 .od-btn--long-label {
-    font-size: 26rpx;
-    line-height: 1.35;
-    padding-left: 20rpx;
-    padding-right: 20rpx;
-    white-space: normal;
-    min-height: 72rpx;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    text-align: center;
+  font-size: 25rpx;
+  line-height: 1.3;
+  padding-left: 24rpx;
+  padding-right: 24rpx;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
 }
 
-.foot-section{
-    position: fixed;
-    bottom: 0;
-    left: 0;
-    right: 0;
-    background: #fff;
-    box-shadow: 0 -4rpx 24rpx rgba(0, 0, 0, 0.06);
-    padding: 16rpx 16rpx calc(16rpx + env(safe-area-inset-bottom));
-    z-index: 9;
-    box-sizing: border-box;
+/* ========== 吸底操作栏 ========== */
+.foot-section {
+  position: fixed;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  background: rgba(255, 255, 255, 0.96);
+  border-top: 1rpx solid #f0f0f0;
+  box-shadow: 0 -8rpx 28rpx rgba(0, 0, 0, 0.04);
+  padding: 18rpx 28rpx calc(18rpx + env(safe-area-inset-bottom));
+  z-index: 9;
+  box-sizing: border-box;
 }
 
-.add-a-dish{
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    flex-wrap: wrap;
-    gap: 12rpx 0;
+.add-a-dish {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 16rpx;
 }
 
 .order-group-tag {
-    color: #e10606;
-    font-size: 24rpx;
-    padding: 6rpx 14rpx;
-    background-color: #fff5f3;
-    border-radius: 8rpx;
-    font-weight: 500;
-    border: 1rpx solid rgba(225, 6, 6, 0.15);
+  color: #1a1a1a;
+  font-size: 22rpx;
+  padding: 6rpx 16rpx;
+  background-color: #f3f3f3;
+  border-radius: 999rpx;
+  font-weight: 600;
 }
-
 
 .coupon-section {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    padding: 20rpx 30rpx;
-    margin-bottom: 20rpx;
-    border-bottom: 1rpx solid #eaeaea;
-}
-.coupon-label {
-    font-weight: bold;
-    font-size: 34rpx;
-    color: #c41e00;
-}
-.selected-coupon {
-    color: #e10606;
-    font-weight: 600;
-    font-size: 28rpx;
-    margin-left: 10rpx;
-}
-.coupon-count {
-    color: #ff6633;
-    font-size: 22rpx;
-   
-}
-.coupon-arrow {
-    font-size: 28rpx;
-    color: #ff5117;
-    font-weight: 600;
-    display: flex;
-    align-items: center;
-}
-.coupon-action {
-    margin-left: 12rpx;
-    font-size: 26rpx;
-    color: #ff5117;
-    opacity: 0.9;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 20rpx 30rpx;
+  margin-bottom: 20rpx;
+  border-bottom: 1rpx solid #f0f0f0;
 }
 
-/* 鎻愮ず妗嗘牱寮?*/
+.coupon-label {
+  font-weight: 700;
+  font-size: 30rpx;
+  color: #1a1a1a;
+}
+
+.selected-coupon {
+  color: #d9383a;
+  font-weight: 600;
+  font-size: 26rpx;
+  margin-left: 10rpx;
+}
+
+.coupon-count {
+  color: #d9383a;
+  font-size: 23rpx;
+}
+
+.coupon-arrow {
+  font-size: 26rpx;
+  color: #8c8c8c;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+}
+
+.coupon-action {
+  margin-left: 12rpx;
+  font-size: 25rpx;
+  color: #d9383a;
+}
+
+/* 提示框样式 */
 .toast {
-    position: fixed;
-    z-index: 1002;
-    top: 50%;
-    left: 50%;
-    transform: translate(-50%, -50%);
+  position: fixed;
+  z-index: 1002;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
 }
 
 .toast-content {
-    display: inline-block;
-    padding: 20rpx 30rpx;
-    background-color: rgba(0, 0, 0, 0.7);
-    color: #fff;
-    border-radius: 10rpx;
-    font-size: 30rpx;
+  display: inline-block;
+  padding: 20rpx 34rpx;
+  background-color: rgba(26, 26, 26, 0.86);
+  color: #ffffff;
+  border-radius: 20rpx;
+  font-size: 28rpx;
 }
 
 .disabled {
-    opacity: 0.6;
-    pointer-events: none;
+  opacity: 0.55;
+  pointer-events: none;
 }
 
-
+/* ========== 套餐子菜明细抽屉 ========== */
 .combo-detail-mask {
-    position: fixed;
-    left: 0;
-    right: 0;
-    top: 0;
-    bottom: 0;
-    z-index: 1200;
-    background: rgba(0, 0, 0, 0.45);
-    display: flex;
-    align-items: flex-end;
+  position: fixed;
+  left: 0;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  z-index: 1200;
+  background: rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: flex-end;
 }
+
 .combo-detail-sheet {
-    width: 100%;
-    max-height: 70vh;
-    background: #fff;
-    border-radius: 24rpx 24rpx 0 0;
-    padding: 28rpx 32rpx calc(28rpx + env(safe-area-inset-bottom));
-    box-sizing: border-box;
+  width: 100%;
+  max-height: 70vh;
+  background: #ffffff;
+  border-radius: 36rpx 36rpx 0 0;
+  padding: 32rpx 32rpx calc(32rpx + env(safe-area-inset-bottom));
+  box-sizing: border-box;
 }
+
 .combo-detail-head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    margin-bottom: 12rpx;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14rpx;
 }
+
 .combo-detail-title {
-    flex: 1;
-    font-size: 32rpx;
-    font-weight: 600;
-    color: #222;
-    padding-right: 16rpx;
+  flex: 1;
+  font-size: 32rpx;
+  font-weight: 700;
+  color: #1a1a1a;
+  padding-right: 16rpx;
 }
+
 .combo-detail-close {
-    font-size: 44rpx;
-    line-height: 1;
-    color: #999;
-    padding: 0 8rpx;
+  font-size: 44rpx;
+  line-height: 1;
+  color: #8c8c8c;
+  padding: 0 8rpx;
 }
+
 .combo-detail-summary {
-    display: block;
-    font-size: 24rpx;
-    color: #888;
-    line-height: 1.45;
-    margin-bottom: 16rpx;
+  display: block;
+  font-size: 24rpx;
+  color: #8c8c8c;
+  line-height: 1.45;
+  margin-bottom: 18rpx;
 }
+
 .combo-detail-scroll {
-    max-height: 50vh;
+  max-height: 50vh;
 }
+
 .combo-detail-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 18rpx 0;
-    border-bottom: 1rpx solid #f3f3f3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 20rpx 0;
+  border-bottom: 1rpx solid #f2f2f2;
 }
+
 .combo-detail-row:last-child {
-    border-bottom: none;
+  border-bottom: none;
 }
+
 .combo-detail-name {
-    flex: 1;
-    min-width: 0;
-    font-size: 28rpx;
-    font-weight: 600;
-    color: #222;
-    padding-right: 16rpx;
+  flex: 1;
+  min-width: 0;
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #1a1a1a;
+  padding-right: 16rpx;
 }
+
 .combo-detail-qty {
-    flex-shrink: 0;
-    font-size: 26rpx;
-    color: #999;
+  flex-shrink: 0;
+  font-size: 26rpx;
+  color: #8c8c8c;
+  font-variant-numeric: tabular-nums;
 }
+
 .combo-detail-empty {
-    padding: 40rpx 0;
-    text-align: center;
-    font-size: 26rpx;
-    color: #999;
+  padding: 44rpx 0;
+  text-align: center;
+  font-size: 26rpx;
+  color: #8c8c8c;
 }
 
 </style>
-    
+
+
+<style scoped>
+.od-cancellation-card {
+  padding: 30rpx 32rpx;
+}
+.od-cancellation-banner {
+  padding: 24rpx 26rpx;
+  border: 1rpx solid #f1dfba;
+  border-radius: 20rpx;
+  background: #fdf9f0;
+}
+.od-cancellation-banner--confirmed {
+  border-color: #c7e3d2;
+  background: #eef8f1;
+}
+.od-cancellation-title {
+  display: block;
+  font-size: 32rpx;
+  font-weight: 700;
+  color: #1a1a1a;
+  margin-bottom: 10rpx;
+}
+.od-cancellation-copy {
+  display: block;
+  font-size: 26rpx;
+  line-height: 1.55;
+  color: #333333;
+}
+.od-cancellation-guidance {
+  display: block;
+  font-size: 24rpx;
+  line-height: 1.55;
+  color: #8c8c8c;
+  margin-top: 16rpx;
+}
+.od-cancellation-refresh {
+  margin-top: 22rpx;
+  height: 78rpx;
+  line-height: 78rpx;
+  padding: 0 32rpx;
+  font-size: 26rpx;
+  font-weight: 600;
+  border-radius: 999rpx;
+  background: #1a1a1a;
+  color: #ffffff;
+}
+.od-cancellation-refresh::after {
+  border: none;
+}
+.od-cancellation-refresh[disabled] {
+  opacity: 0.48;
+}
+.dining-qr-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  background: rgba(0, 0, 0, 0.56);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 40rpx;
+}
+.dining-qr-sheet {
+  width: 600rpx;
+  background: #ffffff;
+  border-radius: 28rpx;
+  padding: 40rpx 36rpx 32rpx;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+.dining-qr-title {
+  font-size: 34rpx;
+  font-weight: 700;
+  color: #111827;
+}
+.dining-qr-sub {
+  margin-top: 10rpx;
+  font-size: 24rpx;
+  color: #6b7280;
+  line-height: 1.5;
+}
+.dining-qr-box {
+  margin-top: 28rpx;
+  width: 420rpx;
+  height: 420rpx;
+  border-radius: 20rpx;
+  background: #f9fafb;
+  border: 1rpx solid #e5e7eb;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+.dining-qr-img {
+  width: 380rpx;
+  height: 380rpx;
+}
+.dining-qr-hint {
+  font-size: 24rpx;
+  color: #9ca3af;
+}
+.dining-qr-err {
+  padding: 0 24rpx;
+  font-size: 24rpx;
+  color: #dc2626;
+  line-height: 1.5;
+}
+.dining-qr-close {
+  margin-top: 28rpx;
+  width: 100%;
+  height: 80rpx;
+  line-height: 80rpx;
+  border-radius: 999rpx;
+  background: #111827;
+  color: #ffffff;
+  font-size: 28rpx;
+  font-weight: 600;
+}
+</style>

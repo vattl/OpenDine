@@ -180,11 +180,11 @@ public class AuditLogAnnotationPlacementTest {
 
     @Test
     public void refundSettleAnnotated() throws Exception {
-        Method m = WechatRefundSettlementService.class.getMethod("settle", String.class, String.class, int.class, String.class);
+        Method m = WechatRefundSettlementService.class.getMethod("settleNotification", Map.class);
         AuditLog ann = m.getAnnotation(AuditLog.class);
-        assertNotNull("WechatRefundSettlementService.settle 缺 @AuditLog", ann);
+        assertNotNull("WechatRefundSettlementService.settleNotification 缺 @AuditLog", ann);
         assertEquals("refund_settle", ann.action());
-        assertEquals(OrderRefundDiffProvider.class, ann.diff());
+        assertEquals(com.lanf.audit.diff.WechatRefundDiffProvider.class, ann.diff());
     }
 
     private void assertAnnotated(Class<?> clazz, String methodName, String action) {

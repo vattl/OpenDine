@@ -43,6 +43,26 @@ public class CashierTableController {
     @Autowired
     private HttpServletRequest request;
 
+    @RequestMapping(value = "/list", method = {org.springframework.web.bind.annotation.RequestMethod.GET, org.springframework.web.bind.annotation.RequestMethod.POST})
+    public R list(@RequestBody(required = false) com.lanf.entity.PageBean pageBean) {
+        Integer shopId = currentShopId();
+        if (shopId == null) {
+            return R.error(4001, "缺少门店上下文，请传 X-Shop-Id 或 X-Shop-Code");
+        }
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("shop_id", shopId);
+        if (pageBean != null && pageBean.getStart() > 0) {
+            map.put("start", pageBean.getStart());
+            map.put("pageSize", pageBean.getPageSize());
+        }
+        List<Table> list = tableService.list(map);
+        Long total = tableService.getTotal(map);
+        Map<String, Object> resultMap = new LinkedHashMap<>();
+        resultMap.put("tableList", list);
+        resultMap.put("total", total);
+        return R.ok(resultMap);
+    }
+
     @PostMapping("/open")
     public R open(@RequestBody Map<String, Object> body) {
         return execute("OPEN", text(first(body, "tableNumber", "table_number", "number")), null, body);
@@ -138,10 +158,8 @@ public class CashierTableController {
             orderCheckoutBody.put("payment_method", paymentMethod);
             orderCheckoutBody.put("allowSlaveOrderCheckout", Boolean.TRUE);
             orderCheckoutBody.put("table_checkout", Boolean.TRUE);
-            if (force) {
-                orderCheckoutBody.put("_forcePreAuthorized", Boolean.TRUE);
-                orderCheckoutBody.put("_authorizedAdminId", authorizedAdminId[0]);
-            }
+            orderCheckoutBody.remove("_forcePreAuthorized");
+            orderCheckoutBody.remove("_authorizedAdminId");
             if (cashAmount != null) {
                 if (i == unsettledOrders.size() - 1) {
                     double prevPaid = totalPayable - com.lanf.util.OrderNetRevenue.netRevenueYuan(o);
@@ -151,7 +169,9 @@ public class CashierTableController {
                     orderCheckoutBody.put("cash_amount", com.lanf.util.OrderNetRevenue.netRevenueYuan(o));
                 }
             }
-            R res = cashierCheckoutService.checkout(shopId, orderCheckoutBody);
+            R res = force
+                    ? cashierCheckoutService.checkoutWithPreAuthorizedForce(shopId, orderCheckoutBody, authorizedAdminId[0])
+                    : cashierCheckoutService.checkout(shopId, orderCheckoutBody);
             if (!Integer.valueOf(0).equals(res.get("code"))) {
                 org.springframework.transaction.interceptor.TransactionAspectSupport.currentTransactionStatus().setRollbackOnly();
                 return res;

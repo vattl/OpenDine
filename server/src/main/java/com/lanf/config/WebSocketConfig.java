@@ -3,6 +3,7 @@ package com.lanf.config;
 import com.lanf.realtime.DishMenuWebSocketHandler;
 import com.lanf.realtime.KdsWebSocketHandler;
 import com.lanf.realtime.CashierEventWebSocketHandler;
+import com.lanf.realtime.TableCartWebSocketHandler;
 import com.lanf.realtime.UnifiedNotificationWebSocketHandler;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.annotation.Configuration;
@@ -26,6 +27,8 @@ public class WebSocketConfig implements WebSocketConfigurer {
     private CashierEventWebSocketHandler cashierEventWebSocketHandler;
     @Autowired(required = false)
     private UnifiedNotificationWebSocketHandler unifiedNotificationWebSocketHandler;
+    @Autowired(required = false)
+    private TableCartWebSocketHandler tableCartWebSocketHandler;
 
     @Override
     public void registerWebSocketHandlers(WebSocketHandlerRegistry registry) {
@@ -37,6 +40,10 @@ public class WebSocketConfig implements WebSocketConfigurer {
                 .setAllowedOrigins("*");
         if (unifiedNotificationWebSocketHandler != null) {
             registry.addHandler(unifiedNotificationWebSocketHandler, "/ws/v1/notify")
+                    .setAllowedOrigins("*");
+        }
+        if (tableCartWebSocketHandler != null) {
+            registry.addHandler(tableCartWebSocketHandler, "/ws/table-cart")
                     .setAllowedOrigins("*");
         }
     }

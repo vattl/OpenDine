@@ -1,36 +1,41 @@
 package com.lanf.payment.notify;
 
-import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
-import com.lanf.entity.MemberRecharge;
-import com.lanf.entity.User;
-import com.lanf.payment.channel.wechat.WechatMerchantKeyStore;
+import com.lanf.common.ApiException;
 import com.lanf.payment.support.PaymentNotifyState;
 import com.lanf.service.IMemberRechargeService;
-import com.lanf.service.IUserService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import java.io.PrintWriter;
 import java.io.StringWriter;
-import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
-import static org.mockito.Mockito.mock;
-import static org.mockito.Mockito.never;
-import static org.mockito.Mockito.verify;
-import static org.mockito.Mockito.when;
+import static org.mockito.Mockito.*;
 
+/**
+ * Unit tests for WechatMemberRechargeNotifyHandler responsibilities:
+ * - Dispatch and invocation of authoritative settlement command
+ * - Success ACK emitted strictly after database commit
+ * - Handling non-success callbacks without advisory cache poisoning
+ * - Guaranteeing duplicate notification IDs still invoke authoritative command
+ * - Error response constants emitted without leaking internal SQL or file paths
+ *
+ * Note: Actual database funds balance mutations and merchant validation rules
+ * (underpaid amounts, mchId, appId, shop mismatch, payer identity) are authoritatively tested
+ * with production services and actual H2 SQL in WechatRechargeAtomicityTest.
+ * Controlled merchant boundary; no MySQL/merchant certification.
+ */
 class WechatMemberRechargeNotifyHandlerTest {
 
     private final IMemberRechargeService memberRechargeService = mock(IMemberRechargeService.class);
-    private final IUserService userService = mock(IUserService.class);
-    private final WechatMerchantKeyStore merchantKeyStore = mock(WechatMerchantKeyStore.class);
     private WechatMemberRechargeNotifyHandler handler;
 
     @BeforeEach
@@ -38,32 +43,6 @@ class WechatMemberRechargeNotifyHandlerTest {
         handler = new WechatMemberRechargeNotifyHandler();
         ReflectionTestUtils.setField(handler, "paymentNotifyState", new PaymentNotifyState());
         ReflectionTestUtils.setField(handler, "memberRechargeService", memberRechargeService);
-        ReflectionTestUtils.setField(handler, "userService", userService);
-        ReflectionTestUtils.setField(handler, "merchantKeyStore", merchantKeyStore);
-    }
-
-    private WechatMerchantKeyStore.ResolvedMerchant sampleResolved(int shopId, String mchId, String appId) {
-        WechatMerchantKeyStore.ResolvedMerchant r = new WechatMerchantKeyStore.ResolvedMerchant();
-        r.dbShopId = shopId;
-        r.mchId = mchId;
-        r.appId = appId;
-        r.merchantKey = "default";
-        return r;
-    }
-
-    private MemberRecharge sampleRecharge(int shopId, double rechargeAmount, double giftAmount) {
-        MemberRecharge r = new MemberRecharge();
-        r.setId(101L);
-        r.setOrder_no("RCH20261021001");
-        r.setShop_id(shopId);
-        r.setOpenid("wx_user_openid_1");
-        r.setUser_id(12);
-        r.setChannel("wechat");
-        r.setStatus("pending");
-        r.setRecharge_amount(BigDecimal.valueOf(rechargeAmount));
-        r.setGift_amount(BigDecimal.valueOf(giftAmount));
-        r.setTotal_amount(BigDecimal.valueOf(rechargeAmount + giftAmount));
-        return r;
     }
 
     private Map<String, Object> samplePaymentResult(int totalFen, String mchId, String appId) {
@@ -81,98 +60,119 @@ class WechatMemberRechargeNotifyHandlerTest {
 
     @Test
     void handlesSuccessfulRechargeNotification() throws Exception {
-        MemberRecharge recharge = sampleRecharge(7, 100.0, 20.0);
-        when(memberRechargeService.getOne(any(QueryWrapper.class))).thenReturn(recharge);
-        when(merchantKeyStore.resolveForPay(7, "1", null))
-                .thenReturn(sampleResolved(7, "1900000001", "wx-app-1"));
-
-        User user = new User();
-        user.setId(12);
-        user.setOpenid("wx_user_openid_1");
-        when(userService.getUserByOpenid("wx_user_openid_1")).thenReturn(user);
-        when(userService.addBalanceAndGift(eq(12), any(BigDecimal.class), any(BigDecimal.class))).thenReturn(true);
-
         StringWriter sw = new StringWriter();
         PrintWriter pw = new PrintWriter(sw);
+
+        doAnswer(invocation -> {
+            assertFalse(sw.toString().contains("\"code\":\"SUCCESS\""),
+                    "Success ACK must NOT be written before settleWechatRecharge command commits");
+            return null;
+        }).when(memberRechargeService).settleWechatRecharge(any(), any(), any());
 
         handler.handle(pw, "NOTIFY_001", "RCH20261021001", "OUT_TRADE_001",
                 samplePaymentResult(10000, "1900000001", "wx-app-1"));
 
         assertTrue(sw.toString().contains("\"code\":\"SUCCESS\""));
-        verify(userService).addBalanceAndGift(eq(12), any(BigDecimal.class), any(BigDecimal.class));
-        verify(memberRechargeService).markSuccessWechat(eq("RCH20261021001"), eq("4200002131202610211234567890"), any());
+        verify(memberRechargeService).settleWechatRecharge(eq("RCH20261021001"), eq("OUT_TRADE_001"), any());
+    }
+
+    @Test
+    void handlesNonSuccessCallbackWithoutPoisoningCache() throws Exception {
+        StringWriter sw = new StringWriter();
+        PrintWriter pw = new PrintWriter(sw);
+
+        Map<String, Object> payment = samplePaymentResult(10000, "1900000001", "wx-app-1");
+        payment.put("trade_state", "USERPAYING");
+
+        handler.handle(pw, "NOTIFY_PENDING_001", "RCH20261021001", "OUT_TRADE_001", payment);
+
+        assertTrue(sw.toString().contains("\"code\":\"SUCCESS\""));
+        verify(memberRechargeService, never()).settleWechatRecharge(any(), any(), any());
+    }
+
+    @Test
+    void settlementFailurePropagatesWithoutBodyOrCacheMark() throws Exception {
+        StringWriter sw = new StringWriter();
+        PaymentNotifyState state=spy(new PaymentNotifyState());
+        ReflectionTestUtils.setField(handler,"paymentNotifyState",state);
+        RuntimeException failure=new RuntimeException("synthetic SQL /internal/path");
+        doThrow(failure).when(memberRechargeService).settleWechatRecharge(any(),any(),any());
+        RuntimeException observed=assertThrows(RuntimeException.class,()->handler.handle(new PrintWriter(sw),"failed","RCH103","RCH103",samplePaymentResult(10000,"mch","app")));
+        assertEquals(failure,observed);assertEquals("",sw.toString());verify(state,never()).markProcessed(any());
+    }
+
+    @Test
+    void duplicateNotificationStillInvokesAuthoritativeCommand() throws Exception {
+        StringWriter sw1 = new StringWriter();
+        PrintWriter pw1 = new PrintWriter(sw1);
+        handler.handle(pw1, "NOTIFY_DUP_001", "RCH20261021001", "OUT_TRADE_001",
+                samplePaymentResult(10000, "1900000001", "wx-app-1"));
+
+        StringWriter sw2 = new StringWriter();
+        PrintWriter pw2 = new PrintWriter(sw2);
+        handler.handle(pw2, "NOTIFY_DUP_001", "RCH20261021001", "OUT_TRADE_001",
+                samplePaymentResult(10000, "1900000001", "wx-app-1"));
+
+        verify(memberRechargeService, times(2)).settleWechatRecharge(eq("RCH20261021001"), eq("OUT_TRADE_001"), any());
     }
 
     @Test
     void rejectsUnderpaidAmountAttemptingToClaimGift() throws Exception {
-        MemberRecharge recharge = sampleRecharge(7, 100.0, 20.0);
-        when(memberRechargeService.getOne(any(QueryWrapper.class))).thenReturn(recharge);
-        when(merchantKeyStore.resolveForPay(7, "1", null))
-                .thenReturn(sampleResolved(7, "1900000001", "wx-app-1"));
+        doThrow(new ApiException(400, "RECHARGE_AMOUNT_MISMATCH", "充值金额不匹配"))
+                .when(memberRechargeService).settleWechatRecharge(any(), any(), any());
 
         StringWriter sw = new StringWriter();
         PrintWriter pw = new PrintWriter(sw);
 
-        handler.handle(pw, "NOTIFY_002", "RCH20261021001", "OUT_TRADE_001",
-                samplePaymentResult(1, "1900000001", "wx-app-1"));
+        assertThrows(ApiException.class, () -> handler.handle(pw, "NOTIFY_002", "RCH20261021001", "OUT_TRADE_001",
+                samplePaymentResult(1, "1900000001", "wx-app-1")));
 
-        assertTrue(sw.toString().contains("\"code\":\"FAIL\""));
-        assertTrue(sw.toString().contains("金额不匹配"));
-        verify(userService, never()).addBalanceAndGift(anyInt(), any(), any());
-        verify(memberRechargeService, never()).markSuccessWechat(any(), any(), any());
+        assertEquals("", sw.toString());
+        verify(memberRechargeService).settleWechatRecharge(eq("RCH20261021001"), eq("OUT_TRADE_001"), any());
     }
 
     @Test
     void rejectsMchIdMismatch() throws Exception {
-        MemberRecharge recharge = sampleRecharge(7, 100.0, 20.0);
-        when(memberRechargeService.getOne(any(QueryWrapper.class))).thenReturn(recharge);
-        when(merchantKeyStore.resolveForPay(7, "1", null))
-                .thenReturn(sampleResolved(7, "1900000001", "wx-app-1"));
+        doThrow(new ApiException(400, "MCHID_MISMATCH", "商户号不匹配"))
+                .when(memberRechargeService).settleWechatRecharge(any(), any(), any());
 
         StringWriter sw = new StringWriter();
         PrintWriter pw = new PrintWriter(sw);
 
-        handler.handle(pw, "NOTIFY_003", "RCH20261021001", "OUT_TRADE_001",
-                samplePaymentResult(10000, "1900000999", "wx-app-1"));
+        assertThrows(ApiException.class, () -> handler.handle(pw, "NOTIFY_003", "RCH20261021001", "OUT_TRADE_001",
+                samplePaymentResult(10000, "1900000999", "wx-app-1")));
 
-        assertTrue(sw.toString().contains("\"code\":\"FAIL\""));
-        assertTrue(sw.toString().contains("商户号不匹配"));
-        verify(userService, never()).addBalanceAndGift(anyInt(), any(), any());
+        assertEquals("", sw.toString());
+        verify(memberRechargeService).settleWechatRecharge(eq("RCH20261021001"), eq("OUT_TRADE_001"), any());
     }
 
     @Test
     void rejectsAppIdMismatch() throws Exception {
-        MemberRecharge recharge = sampleRecharge(7, 100.0, 20.0);
-        when(memberRechargeService.getOne(any(QueryWrapper.class))).thenReturn(recharge);
-        when(merchantKeyStore.resolveForPay(7, "1", null))
-                .thenReturn(sampleResolved(7, "1900000001", "wx-app-1"));
+        doThrow(new ApiException(400, "APPID_MISMATCH", "AppID不匹配"))
+                .when(memberRechargeService).settleWechatRecharge(any(), any(), any());
 
         StringWriter sw = new StringWriter();
         PrintWriter pw = new PrintWriter(sw);
 
-        handler.handle(pw, "NOTIFY_004", "RCH20261021001", "OUT_TRADE_001",
-                samplePaymentResult(10000, "1900000001", "wx-other-appid"));
+        assertThrows(ApiException.class, () -> handler.handle(pw, "NOTIFY_004", "RCH20261021001", "OUT_TRADE_001",
+                samplePaymentResult(10000, "1900000001", "wx-other-appid")));
 
-        assertTrue(sw.toString().contains("\"code\":\"FAIL\""));
-        assertTrue(sw.toString().contains("AppID不匹配"));
-        verify(userService, never()).addBalanceAndGift(anyInt(), any(), any());
+        assertEquals("", sw.toString());
+        verify(memberRechargeService).settleWechatRecharge(eq("RCH20261021001"), eq("OUT_TRADE_001"), any());
     }
 
     @Test
     void rejectsShopMismatch() throws Exception {
-        MemberRecharge recharge = sampleRecharge(7, 100.0, 20.0);
-        when(memberRechargeService.getOne(any(QueryWrapper.class))).thenReturn(recharge);
-        when(merchantKeyStore.resolveForPay(7, "1", null))
-                .thenReturn(sampleResolved(9, "1900000001", "wx-app-1"));
+        doThrow(new ApiException(400, "SHOP_MISMATCH", "商户不属于当前门店"))
+                .when(memberRechargeService).settleWechatRecharge(any(), any(), any());
 
         StringWriter sw = new StringWriter();
         PrintWriter pw = new PrintWriter(sw);
 
-        handler.handle(pw, "NOTIFY_005", "RCH20261021001", "OUT_TRADE_001",
-                samplePaymentResult(10000, "1900000001", "wx-app-1"));
+        assertThrows(ApiException.class, () -> handler.handle(pw, "NOTIFY_005", "RCH20261021001", "OUT_TRADE_001",
+                samplePaymentResult(10000, "1900000001", "wx-app-1")));
 
-        assertTrue(sw.toString().contains("\"code\":\"FAIL\""));
-        assertTrue(sw.toString().contains("商户不属于当前门店"));
-        verify(userService, never()).addBalanceAndGift(anyInt(), any(), any());
+        assertEquals("", sw.toString());
+        verify(memberRechargeService).settleWechatRecharge(eq("RCH20261021001"), eq("OUT_TRADE_001"), any());
     }
 }

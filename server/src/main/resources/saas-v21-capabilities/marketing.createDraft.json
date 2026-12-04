@@ -1,0 +1,58 @@
+{
+  "actionId": "marketing.createDraft",
+  "version": 1,
+  "description": "预览创建门店营销草稿",
+  "risk": "LOW",
+  "permission": "marketing:firstorder:manage",
+  "entitlement": "ai.chat.use",
+  "roles": [
+    "OWNER",
+    "MANAGER"
+  ],
+  "preconditions": [
+    "POS_MAPPED_STORE",
+    "USER_CONFIRMATION",
+    "REVALIDATE_DOMAIN"
+  ],
+  "executorKey": "v21MarketingDraft",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "name": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      },
+      "startsAt": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 32,
+        "format": "local-date-time"
+      },
+      "endsAt": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 32,
+        "format": "local-date-time"
+      },
+      "thresholdFen": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 2147483647
+      },
+      "discountFen": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 2147483647
+      }
+    },
+    "required": [
+      "name",
+      "startsAt",
+      "endsAt",
+      "thresholdFen",
+      "discountFen"
+    ]
+  }
+}

@@ -132,7 +132,7 @@ class TakeoutZsqRedispatchReuseTest {
         TakeoutZsqIntegrationServiceImpl service = new TakeoutZsqIntegrationServiceImpl(
                 deliveryService, orderService, configService, shopService, addressService,
                 zsqDeliveryService, new ObjectMapper(), mock(TakeoutDispatchAlertService.class),
-                mock(ZsqSystemSettings.class));
+                mock(ZsqSystemSettings.class), mock(com.lanf.service.CourierCancellationRecovery.class));
         return new Fixture(service, zsqDeliveryService, delivery);
     }
 

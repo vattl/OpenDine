@@ -10,9 +10,23 @@ public interface WechatMiniProgramAuthService {
      */
     String exchangeCodeForOpenid(String code);
 
-    /**
-     * 解析请求中的 openid：若提供 code 则优先用 code 换取最新 openid；
-     * 否则使用已有 openid；均无时返回 null。
-     */
+    String verifyExchangeOnly(String code);
+
+    default String exchangeCodeForLogin(String code) { return exchangeCodeForOpenid(code); }
+
+    /** Only a fresh server-side exchange supplies a trusted identity. */
     String resolveOpenid(String openid, String wxCode);
+
+    /** Successful provider proof whose database association cannot authorize private access. */
+    final class RestrictedLogin extends IllegalStateException {
+        private final String physicalOpenid;
+        private final boolean provenOriginal;
+        public RestrictedLogin(String physicalOpenid, boolean provenOriginal) {
+            super("Customer identity requires verification");
+            this.physicalOpenid = physicalOpenid;
+            this.provenOriginal = provenOriginal;
+        }
+        public boolean isProvenOriginal() { return provenOriginal; }
+        public String getPhysicalOpenid() { return physicalOpenid; }
+    }
 }

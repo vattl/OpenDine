@@ -66,6 +66,11 @@ public interface DrawerSessionService extends IService<DrawerSession> {
             String reason
     );
 
+    /** Cash refund with a separately verified supervisor approval, when required. */
+    CashMovement recordCashRefund(Integer shopId, String terminalId, String drawerCode,
+            Order order, PaymentLedger originalLedger, int refundFen,
+            Integer operatorId, Integer approverId, String reason);
+
     /**
      * 记录人工现金动作（加钞 CASH_IN / 支取 CASH_OUT / 投库 CASH_DROP / 弹箱 NO_SALE）
      */
@@ -99,6 +104,9 @@ public interface DrawerSessionService extends IService<DrawerSession> {
      * 查询钱箱会话的所有现金流水明细
      */
     List<CashMovement> listMovements(Long drawerSessionId);
+
+    /** Exact order/refund-ledger lookup; session ownership is checked by the database join. */
+    List<CashMovement> listOrderRefundProof(Order order, List<Long> refundLedgerIds);
 
     /**
      * 生成交班综合对账报告（多渠道实收 + 现金流转明细 + 盘点长短款）

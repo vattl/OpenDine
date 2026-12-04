@@ -1,11 +1,12 @@
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/features/auth/data/access_approval_repository.dart';
-import 'package:admin_panel_flutter/src/features/auth/domain/access_approval_models.dart';
-import 'package:admin_panel_flutter/src/features/cashier_bills/data/cashier_bill_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_bills/domain/cashier_bill.dart';
-import 'package:admin_panel_flutter/src/features/cashier_bills/presentation/cashier_bill_page.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/domain/cashier_settings.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/domain/receipt_preview_models.dart';
+import 'package:pos_app/src/features/cashier_bills/domain/bill_void_models.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/features/auth/data/access_approval_repository.dart';
+import 'package:pos_app/src/features/auth/domain/access_approval_models.dart';
+import 'package:pos_app/src/features/cashier_bills/data/cashier_bill_repository.dart';
+import 'package:pos_app/src/features/cashier_bills/domain/cashier_bill.dart';
+import 'package:pos_app/src/features/cashier_bills/presentation/cashier_bill_page.dart';
+import 'package:pos_app/src/features/cashier_settings/domain/cashier_settings.dart';
+import 'package:pos_app/src/features/cashier_settings/domain/receipt_preview_models.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -15,6 +16,16 @@ class _FakeBillRepository implements CashierBillRepository {
   _FakeBillRepository(this.bills);
 
   final List<CashierBill> bills;
+
+  @override
+  Future<void> toggleTestMark({
+    required int orderId,
+    required bool targetIsTest,
+    bool rollbackMemberAssets = true,
+    String? remark,
+  }) async {
+    throw UnsupportedError('toggleTestMark is outside this fixture scenario');
+  }
 
   @override
   Future<CashierBillResult> loadBills(CashierBillQuery query) async {
@@ -74,8 +85,11 @@ class _FakeBillRepository implements CashierBillRepository {
   Future<void> unCheckout({
     required String orderNo,
     required String reason,
+    bool offlineRefundConfirmed = false,
     String? approvalToken,
-  }) async {}
+  }) async {
+    throw UnsupportedError('unCheckout is outside this fixture scenario');
+  }
 
   @override
   Future<void> refundOrder({
@@ -131,7 +145,30 @@ class _FakeBillRepository implements CashierBillRepository {
   @override
   Future<CashierAuditTimeline> loadAuditTimeline(String orderNo) async =>
       CashierAuditTimeline(orderNo: orderNo, events: const []);
+
+  @override
+  Future<Map<String, dynamic>> syncWechatPayment(String orderNo) async =>
+      const {'code': 0, 'msg': '微信对账成功'};
+
+  @override
+  Future<BillVoidPreviewResult> previewVoidOrder({required String orderNo}) async =>
+      BillVoidPreviewResult(orderNo: orderNo);
+
+  @override
+  Future<BillVoidSubmitResult> submitVoidOrder({
+    required String orderNo,
+    required String reason,
+    String? stockAction,
+    bool offlineRefundConfirmed = false,
+    String? approvalToken,
+  }) async =>
+      BillVoidSubmitResult(voidNo: 'VOID-TEST', orderNo: orderNo, status: 'COMPLETED', message: '作废成功');
+
+  @override
+  Future<BillVoidDetailResult> getVoidDetail({required String voidNo}) async =>
+      BillVoidDetailResult(voidNo: voidNo, orderNo: '', status: 'COMPLETED');
 }
+
 
 class _MockApprovalRepo implements AccessApprovalRepository {
   _MockApprovalRepo({this.grantSuccess = true});

@@ -118,7 +118,12 @@ class AppVersionService {
         appVersionEndpoint,
         query: query,
       );
-      return AppVersionInfo.fromJson(data);
+      final rawInfo = AppVersionInfo.fromJson(data);
+      if (rawInfo.downloadUrl != null && rawInfo.downloadUrl!.isNotEmpty) {
+        final absUrl = resolveDownloadUri(rawInfo.downloadUrl!).toString();
+        return rawInfo.copyWith(downloadUrl: absUrl);
+      }
+      return rawInfo;
     } on ApiException catch (error) {
       // 404 说明服务端未配置当前平台/渠道的版本更新策略
       if (error.statusCode == 404 || error.code == 404) {
@@ -135,6 +140,24 @@ class AppVersionService {
     }
   }
 
+  /// 将下载地址解析为完整目标 URI（双轨支持相对路径与绝对直链，相对路径不暴露服务器域名）
+  Uri resolveDownloadUri(String url) {
+    final trimmed = url.trim();
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return Uri.parse(trimmed);
+    }
+    String base = '';
+    try {
+      base = client.baseUrl.trim();
+    } catch (_) {}
+    base = base.replaceAll(RegExp(r'/+$'), '');
+    final path = trimmed.startsWith('/') ? trimmed : '/$trimmed';
+    if (base.isEmpty) {
+      return Uri.parse(path);
+    }
+    return Uri.parse('$base$path');
+  }
+
   /// 下载安装包到指定路径，支持实时进度汇报与 HTML/大小异常预检
   Future<File> downloadPackage({
     required String downloadUrl,
@@ -146,7 +169,7 @@ class AppVersionService {
     final shouldCloseClient = httpClient == null;
 
     try {
-      final targetUri = Uri.parse(downloadUrl);
+      final targetUri = resolveDownloadUri(downloadUrl);
       var response = await clientToUse.send(http.Request('GET', targetUri));
 
       // 若检测到响应类型为网页 HTML，尝试向后台官方直链 /admin/app/packages/ 进行智能路由回退
@@ -154,13 +177,13 @@ class AppVersionService {
           response.headers['content-type']?.toLowerCase() ?? '';
       if (initialContentType.contains('text/html') ||
           initialContentType.contains('text/plain')) {
-        if (downloadUrl.contains('/packages/') ||
-            downloadUrl.contains('/downloads/')) {
-          final fallbackUrl = downloadUrl
+        if (targetUri.path.contains('/packages/') ||
+            targetUri.path.contains('/downloads/')) {
+          final fallbackPath = targetUri.path
               .replaceFirst('/packages/', '/admin/app/packages/')
               .replaceFirst('/downloads/', '/admin/app/packages/windows/');
-          if (fallbackUrl != downloadUrl) {
-            final fbUri = Uri.parse(fallbackUrl);
+          if (fallbackPath != targetUri.path) {
+            final fbUri = targetUri.replace(path: fallbackPath);
             final fbResponse = await clientToUse.send(http.Request('GET', fbUri));
             final fbContentType =
                 fbResponse.headers['content-type']?.toLowerCase() ?? '';
@@ -321,7 +344,7 @@ class AppVersionService {
   String _resolveFileName(AppVersionInfo info) {
     if (info.downloadUrl != null && info.downloadUrl!.isNotEmpty) {
       try {
-        final uri = Uri.parse(info.downloadUrl!);
+        final uri = resolveDownloadUri(info.downloadUrl!);
         final lastSeg = uri.pathSegments.isNotEmpty ? uri.pathSegments.last : '';
         if (lastSeg.contains('.')) return lastSeg;
       } catch (_) {}
@@ -342,7 +365,7 @@ class AppVersionService {
         if (urlStr == null || urlStr.trim().isEmpty) {
           throw StateError('未配置应用商店跳转地址');
         }
-        final uri = Uri.parse(urlStr);
+        final uri = resolveDownloadUri(urlStr);
         final launcher = urlLauncher ?? launchUrl;
         final ok = await launcher(uri, mode: LaunchMode.externalApplication);
         if (!ok) {

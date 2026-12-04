@@ -1,6 +1,11 @@
 package com.lanf.controller.admin;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+import com.lanf.entity.TakeoutDelivery;
+import com.lanf.service.impl.TakeoutDeliveryServiceImpl;
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import org.mockito.ArgumentCaptor;
 import com.lanf.entity.Order;
 import com.lanf.entity.OrderDetail;
 import com.lanf.entity.R;
@@ -23,6 +28,9 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.*;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -56,8 +64,7 @@ class AdminTableControllerTest {
         when(tableService.list(any(QueryWrapper.class))).thenReturn(Collections.singletonList(table));
         when(orderService.list(any(QueryWrapper.class))).thenReturn(Arrays.asList(first, second));
         when(detailService.list(any(QueryWrapper.class))).thenReturn(
-                Collections.singletonList(detail(10, 12.5)),
-                Collections.singletonList(detail(11, 20d)));
+                Arrays.asList(detail(10, 12.5), detail(11, 20d)));
         when(userService.list(any(QueryWrapper.class)))
                 .thenReturn(Collections.singletonList(member));
 
@@ -108,8 +115,7 @@ class AdminTableControllerTest {
         when(tableService.list(any(QueryWrapper.class))).thenReturn(Collections.singletonList(table));
         when(orderService.list(any(QueryWrapper.class))).thenReturn(Arrays.asList(requested, merged));
         when(detailService.list(any(QueryWrapper.class))).thenReturn(
-                Collections.singletonList(detail(20, 18d)),
-                Collections.singletonList(detail(21, 22d)));
+                Arrays.asList(detail(20, 18d), detail(21, 22d)));
 
         ReflectionTestUtils.setField(controller, "tableService", tableService);
         ReflectionTestUtils.setField(controller, "orderService", orderService);
@@ -228,6 +234,107 @@ class AdminTableControllerTest {
         // Allow empty
         R emptyRes = controller.delete(11);
         assertEquals(0, emptyRes.get("code"));
+    }
+
+    @Test
+    void status_shouldBatchTwentyOrdersAndKeepDetailsIsolated() {
+        AdminTableController controller = new AdminTableController();
+        ITableService tables = mock(ITableService.class);
+        IOrderService orders = mock(IOrderService.class);
+        IOrderDetailService details = mock(IOrderDetailService.class);
+        TakeoutDeliveryServiceImpl delivery = spy(new TakeoutDeliveryServiceImpl());
+        ReflectionTestUtils.setField(delivery, "cancellationRecovery", mock(com.lanf.service.CourierCancellationRecovery.class));
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute(SysInterceptor.ATTR_RESOLVED_SHOP_ID, 7);
+        Table table = new Table();
+        table.setNumber("A02");
+        table.setShop_id(7);
+        table.setStatus(1);
+        List<Order> selected = new ArrayList<>();
+        for (int i = 0; i < 20; i++) {
+            Order order = order(100 + i, "BATCH-" + i);
+            order.setSett_amount(10d);
+            selected.add(order);
+        }
+        OrderDetail second = detail(101, 0d);
+        second.setQuantity("2");
+        OrderDetail first = detail(100, 10d);
+        when(tables.list(any(QueryWrapper.class))).thenReturn(Collections.singletonList(table));
+        when(orders.list(any(QueryWrapper.class))).thenReturn(selected);
+        when(details.list(any(QueryWrapper.class))).thenReturn(Arrays.asList(second, first));
+        TakeoutDelivery row = new TakeoutDelivery();
+        row.setId(501L);
+        row.setOrder_id(101);
+        row.setDelivery_fee(new BigDecimal("3.50"));
+        doReturn(Collections.singletonList(row)).when(delivery).list(any(QueryWrapper.class));
+        // Legacy path also remains runnable so RED is the query-count assertion, not a missing mapper.
+        doReturn(row).when(delivery).getByOrderId(any(Integer.class));
+        ReflectionTestUtils.setField(controller, "tableService", tables);
+        ReflectionTestUtils.setField(controller, "orderService", orders);
+        ReflectionTestUtils.setField(controller, "orderDetailService", details);
+        ReflectionTestUtils.setField(controller, "takeoutDeliveryService", delivery);
+        ReflectionTestUtils.setField(controller, "httpServletRequest", request);
+
+        R result = controller.status("A02");
+
+        long detailReads = mockingDetails(details).getInvocations().stream()
+                .filter(call -> call.getMethod().getName().equals("list")).count();
+        long deliveryReads = mockingDetails(delivery).getInvocations().stream()
+                .filter(call -> call.getMethod().getName().equals("list")
+                        || call.getMethod().getName().equals("getByOrderId")).count();
+        assertEquals(2L, detailReads + deliveryReads, "batch child lookup budget");
+        assertEquals(1L, detailReads);
+        assertEquals(1L, deliveryReads);
+        verify(delivery, never()).enrichOrder(any(Order.class));
+        verify(delivery).enrichOrders(selected);
+        ArgumentCaptor<QueryWrapper> detailQuery = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(details).list(detailQuery.capture());
+        assertTrue(detailQuery.getValue().getSqlSegment().contains("mId IN"));
+        assertEquals(20, detailQuery.getValue().getParamNameValuePairs().size());
+        assertTrue(detailQuery.getValue().getParamNameValuePairs().containsValue(100));
+        assertTrue(detailQuery.getValue().getParamNameValuePairs().containsValue(119));
+        ArgumentCaptor<QueryWrapper> parentQuery = ArgumentCaptor.forClass(QueryWrapper.class);
+        verify(orders).list(parentQuery.capture());
+        assertTrue(parentQuery.getValue().getSqlSegment().contains("shop_id ="));
+        assertTrue(parentQuery.getValue().getParamNameValuePairs().containsValue(7));
+        assertSame(selected, result.get("orderList"));
+        assertEquals(Collections.singletonList(first), selected.get(0).getGoods_list());
+        assertEquals(Collections.singletonList(second), selected.get(1).getGoods_list());
+        assertTrue(selected.get(2).getGoods_list().isEmpty());
+        assertEquals(null, selected.get(0).getDelivery_fee());
+        assertEquals(3.5d, selected.get(1).getDelivery_fee());
+        assertEquals(200d, table.getAmount());
+        List<Map<String, Object>> audits = (List<Map<String, Object>>) result.get("amountAudits");
+        assertEquals("BATCH-0", audits.get(0).get("order_no"));
+        assertEquals(0, audits.get(0).get("gifted_line_count"));
+        assertEquals(1, audits.get(1).get("gifted_line_count"));
+        assertEquals(2, audits.get(1).get("gifted_quantity"));
+    }
+
+    @Test
+    void status_emptyOrdersShouldSkipChildQueries() {
+        AdminTableController controller = new AdminTableController();
+        ITableService tables = mock(ITableService.class);
+        IOrderService orders = mock(IOrderService.class);
+        IOrderDetailService details = mock(IOrderDetailService.class);
+        ITakeoutDeliveryService delivery = mock(ITakeoutDeliveryService.class);
+        Table table = new Table();
+        table.setNumber("A02");
+        table.setStatus(1);
+        when(tables.list(any(QueryWrapper.class))).thenReturn(Collections.singletonList(table));
+        when(orders.list(any(QueryWrapper.class))).thenReturn(Collections.emptyList());
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute(SysInterceptor.ATTR_RESOLVED_SHOP_ID, 7);
+        ReflectionTestUtils.setField(controller, "tableService", tables);
+        ReflectionTestUtils.setField(controller, "orderService", orders);
+        ReflectionTestUtils.setField(controller, "orderDetailService", details);
+        ReflectionTestUtils.setField(controller, "takeoutDeliveryService", delivery);
+        ReflectionTestUtils.setField(controller, "httpServletRequest", request);
+        R result = controller.status("A02");
+        assertTrue(((List<?>) result.get("orderList")).isEmpty());
+        verifyNoInteractions(details);
+        verify(delivery, never()).enrichOrder(any(Order.class));
+        assertEquals(0d, table.getAmount());
     }
 
     private static Order order(int id, String orderNo) {

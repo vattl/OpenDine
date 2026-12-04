@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/admin_api_client.dart';
@@ -6,25 +7,20 @@ import '../../../core/cashier_operation_audit.dart';
 import '../../auth/data/access_approval_repository.dart';
 import '../../cashier_shell/presentation/cashier_approval_dialog.dart';
 import '../../cashier_shell/presentation/cashier_components.dart';
-import '../../cashier_shell/presentation/cashier_section_visibility.dart';
+import '../../cashier_shell/presentation/cashier_tokens.dart';
 import '../../pos/presentation/pos_notice_dialog.dart';
 import '../data/cashier_member_repository.dart';
 import '../domain/cashier_member.dart';
-import '../../cashier_settings/presentation/cashier_settings_shared.dart';
-import '../../cashier_shell/presentation/cashier_tokens.dart';
 import 'member_consumption_order_detail_dialog.dart';
+import 'member_merge_dialog.dart';
 
-/// 会员主界面（图1：统计卡 + 搜索 + 工具栏 + 会员表格）与会员详情页（图2）。
+/// POS 收银端 · 会员查询与服务工作台。
 ///
-/// 数据全部来自真实接口：
-/// - 统计卡：GET /admin/member/stats（v1.2.231）
-/// - 列表 / 搜索：POST /admin/order/getUserInfo
-/// - 详情：GET /admin/member/profile、GET /admin/member/consumption、
-///   GET /admin/member/recharge/list
-/// - 一键发券：GET /admin/coupon/list + POST /admin/coupon/batch-send
-///
-/// 等级口径：0=普通会员 / 1=白银会员 / 2=黄金会员 / 3=铂金会员（前端展示约定，
-/// 后端仅存整数等级）。积分/余额变动为派生列，口径见详情页表头脚注。
+/// 遵循收银端隐私与极简操作规范：
+/// 1. 不加载、不展示全店会员列表、月度经营统计；只有总部管理员能处理重复账户；
+/// 2. 初始仅提供「查询会员」入口（支持手机号 / 姓名 / 会员号）；
+/// 3. 只有查询并选中具体会员后，才解锁用户信息、消费记录、充值记录、
+///    持有优惠券查看，以及会员充值、定向赠券、绑定当前订单等操作。
 class CashierMemberPage extends StatefulWidget {
   const CashierMemberPage({
     super.key,
@@ -43,10 +39,7 @@ class CashierMemberPage extends StatefulWidget {
 
   final CashierMemberRepository repository;
   final AccessApprovalRepository? approvalRepository;
-
-  /// 当前登录角色权限码集合，控制「一键发券」等按钮显隐。
   final Set<String> permissions;
-
   final bool canRecharge;
   final bool canBindOrder;
   final int? currentOrderId;
@@ -60,502 +53,354 @@ class CashierMemberPage extends StatefulWidget {
   State<CashierMemberPage> createState() => _CashierMemberPageState();
 }
 
-enum _MemberView { list, detail, rechargeLogs }
+enum _DetailTab { consumption, recharge, coupons }
 
-class _CashierMemberPageState extends State<CashierMemberPage>
-    with CashierSectionVisibilityMixin {
+class _CashierMemberPageState extends State<CashierMemberPage> {
   final _queryController = TextEditingController();
+  final _queryFocusNode = FocusNode();
 
-  // 列表视图
-  List<CashierMemberRow> _rows = const [];
-  int _total = 0;
-  int _page = 1;
-  static const _pageSize = 20;
-  bool _listLoading = false;
-  int _requestSeq = 0;
-  String? _listError;
-  CashierMemberStats _stats = const CashierMemberStats();
-  bool _statsLoading = true;
-  bool _statsFailed = false;
+  // 查询状态
+  bool _searching = false;
+  bool _hasSearched = false;
+  String? _searchError;
+  List<CashierMemberRow> _searchMatches = const [];
 
-  // 详情视图
-  _MemberView _view = _MemberView.list;
-  String? _detailPhone;
-  final Set<String> _unmaskedMemberPhones = <String>{};
+  // 已解锁的当前会员状态
   CashierMemberProfile? _profile;
   List<MemberConsumptionRecord> _consumption = const [];
   List<MemberRechargeRecord> _recharges = const [];
+  List<CashierUserCoupon> _memberCoupons = const [];
+  List<CashierPersonaTag> _personaTags = const [];
   bool _detailLoading = false;
   String? _detailError;
+  _DetailTab _activeTab = _DetailTab.consumption;
 
-  // UI061: 选中的会员画像与近期消费历史
-  CashierMemberRow? _selectedMember;
-  List<MemberConsumptionRecord> _personaConsumption = const [];
-  bool _personaLoading = false;
+  List<DuplicateMemberGroup> _duplicates = [];
+  int _governanceGeneration = 0;
+  final _governanceChanges = ValueNotifier<int>(0);
+  bool _duplicatesLoading = false;
+  bool _governanceDenied = false;
+  bool _governanceDialogOpen = false;
+  // The in-flight lease follows the request, including forced dialog closure.
+  bool _governanceMergeInFlight = false;
+  String? _duplicatesError;
+  Set<String> _permissionSnapshot = {};
 
-  // 充值记录视图（单查用户 / 按时间查全部）
-  final _logPhoneController = TextEditingController();
-  DateTime? _logStart;
-  DateTime? _logEnd;
-  List<RechargeLogRow> _logRows = const [];
-  int _logTotal = 0;
-  int _logPage = 1;
-  static const _logPageSize = 20;
-  bool _logLoading = false;
-  bool _logLoaded = false;
-  String? _logError;
-  int _logRequestSeq = 0;
+  // The server currently grants HQ only to super_admin, including its existing
+  // effective-permission exemption. No client permission string promotes a shop.
+  bool get _canGovern => widget.isSuperAdmin && !_governanceDenied;
+
+  bool _isGovernanceDenial(Object error) => error is ApiException &&
+      ([401, 403, 4003].contains(error.code) || [401, 403].contains(error.statusCode));
+
+  void _denyGovernance() {
+    if (!mounted) return;
+    setState(() {
+      _governanceGeneration++;
+      _duplicates = [];
+      _duplicatesLoading = false;
+      _duplicatesError = null;
+      _governanceDenied = true;
+    });
+    _governanceChanges.value++;
+  }
+
+  @override
+  void didUpdateWidget(covariant CashierMemberPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.repository != widget.repository || oldWidget.currentAccount != widget.currentAccount ||
+        oldWidget.isSuperAdmin != widget.isSuperAdmin || !setEquals(_permissionSnapshot, widget.permissions)) {
+      _permissionSnapshot = Set.of(widget.permissions);
+      _governanceGeneration++;
+      _duplicates = [];
+      _duplicatesError = null;
+      _duplicatesLoading = false;
+      _governanceDenied = false;
+      _governanceChanges.value++;
+      if (_canGovern) _loadDuplicates();
+    }
+  }
+
+  Future<void> _loadDuplicates({bool supersede = false}) async {
+    if (!_canGovern || (_duplicatesLoading && !supersede)) return;
+    final generation = ++_governanceGeneration;
+    final repository = widget.repository;
+    setState(() { _duplicatesLoading = true; _duplicatesError = null; _duplicates = []; });
+    try {
+      final list = await repository.loadDuplicates();
+      if (!mounted || generation != _governanceGeneration || !_canGovern || repository != widget.repository) return;
+      setState(() { _duplicates = list; _duplicatesLoading = false; });
+    } catch (error) {
+      if (!mounted || generation != _governanceGeneration || !_canGovern) return;
+      if (_isGovernanceDenial(error)) { _denyGovernance(); return; }
+      final detail = error is ApiException
+          ? error.message.trim()
+          : error is FormatException
+          ? error.message.trim()
+          : '';
+      final msg = detail.isEmpty
+          ? '暂时无法获取重复账号，请稍后重试。'
+          : '暂时无法获取重复账号，请稍后重试（$detail）。';
+      setState(() { _duplicates = []; _duplicatesLoading = false; _duplicatesError = msg; });
+    }
+  }
+
+  bool _isCurrentGovernance(int generation) =>
+      mounted && _canGovern && generation == _governanceGeneration;
+
+  // The page owns request completion even after its dialog has been removed.
+  void _governanceSubmissionChanged(bool pending) {
+    if (!mounted) return;
+    setState(() => _governanceMergeInFlight = pending);
+    if (!pending && _canGovern) {
+      _loadDuplicates(supersede: true);
+      _resetToLookup();
+    }
+  }
+
+  Future<void> _openGovernanceDialog() async {
+    if (!_canGovern || _duplicates.isEmpty || _duplicatesLoading || _governanceDialogOpen || _governanceMergeInFlight) return;
+    final generation = _governanceGeneration;
+    final group = _duplicates.first;
+    final repository = widget.repository;
+    _governanceDialogOpen = true;
+    try {
+      await showDialog<bool>(context: context, builder: (context) => MemberMergeDialog(
+        group: group, repository: repository,
+        authorizationChanges: _governanceChanges,
+        isAuthorized: () => _isCurrentGovernance(generation),
+        onDenied: _denyGovernance,
+        onSubmissionChanged: _governanceSubmissionChanged,
+      ));
+    } finally { _governanceDialogOpen = false; }
+  }
 
   @override
   void initState() {
     super.initState();
-    _loadList();
-    _loadStats();
+    _permissionSnapshot = Set.of(widget.permissions);
+    _loadDuplicates();
   }
 
-  @override
-  Duration get sectionPollInterval => const Duration(seconds: 15);
-
-  /// 侧边栏切回可见 / 可见轮询：列表视图刷新列表与统计；详情视图刷新档案与记录。
-  /// 静默失败保留旧数据，不清除输入或错误提示。
-  @override
-  Future<void> refreshSectionSilently() async {
-    if (_view == _MemberView.detail) {
-      final phone = _detailPhone;
-      if (phone == null || _detailLoading || _profile == null) return;
-      try {
-        final results = await Future.wait<Object>([
-          widget.repository.loadProfile(phone),
-          widget.repository.loadConsumption(phone),
-          widget.repository.loadRecharges(phone),
-        ]);
-        if (!mounted) return;
-        setState(() {
-          _profile = results[0] as CashierMemberProfile;
-          _consumption = results[1] as List<MemberConsumptionRecord>;
-          _recharges = results[2] as List<MemberRechargeRecord>;
-        });
-      } catch (_) {
-        // 静默失败：保留当前画面，下轮再试。
-      }
-      return;
-    }
-    if (_listLoading) return;
-    try {
-      await Future.wait([_loadList(silent: true), _loadStats(silent: true)]);
-    } catch (_) {
-      // 静默失败：保留当前画面，下轮再试。
-    }
-  }
+  // 手机号脱敏状态（按会员手机号记录已解锁明文集合）
+  final Set<String> _unmaskedPhones = <String>{};
 
   @override
   void dispose() {
+    _governanceGeneration++;
+    _governanceChanges.value++;
+    _governanceChanges.dispose();
     _queryController.dispose();
-    _logPhoneController.dispose();
+    _queryFocusNode.dispose();
     super.dispose();
   }
 
-  Future<void> _loadList({bool silent = false}) async {
-    // 抢占式加载：每次调用领取新序号，过期响应按序号丢弃，杜绝快速翻页/静默刷新竞态。
-    final seq = ++_requestSeq;
-    if (!silent) {
-      setState(() {
-        _listLoading = true;
-        _listError = null;
-      });
+  bool get _hasDirectPhoneViewPermission =>
+      widget.isSuperAdmin ||
+      widget.permissions.contains('user:phone:view') ||
+      widget.permissions.contains('user:view') ||
+      widget.permissions.contains('admin:super') ||
+      widget.permissions.contains('admin:manage');
+
+  bool get _canGrantCoupon =>
+      widget.isSuperAdmin ||
+      widget.permissions.contains('coupon:manage') ||
+      widget.permissions.contains('cashier:operate');
+
+  bool _isPhoneUnmasked(String phone) => _unmaskedPhones.contains(phone);
+
+  String _maskPhone(String phone) {
+    final trimmed = phone.trim();
+    if (trimmed.length >= 7) {
+      return '${trimmed.substring(0, 3)}****${trimmed.substring(trimmed.length - 4)}';
     }
-    try {
-      final result = await widget.repository.loadMembers(
-        page: _page,
-        pageSize: _pageSize,
-        query: _queryController.text.trim(),
+    return trimmed;
+  }
+
+  Future<void> _togglePhoneMask(String phone) async {
+    final trimmed = phone.trim();
+    if (trimmed.isEmpty) return;
+    if (_isPhoneUnmasked(trimmed)) {
+      setState(() => _unmaskedPhones.remove(trimmed));
+      return;
+    }
+    if (!_hasDirectPhoneViewPermission && widget.approvalRepository != null) {
+      final grant = await showCashierApprovalDialog(
+        context,
+        repository: widget.approvalRepository!,
+        currentAccount: widget.currentAccount,
+        request: CashierApprovalRequest(
+          title: '查看会员隐私信息审批',
+          permission: 'user:phone:view',
+          permissionLabel: '查看会员完整手机号',
+          bizType: 'member_phone_unmask',
+          bizId: _maskPhone(trimmed),
+        ),
       );
-      if (!mounted || seq != _requestSeq) return;
+      if (grant == null || !mounted) return;
+    }
+    setState(() => _unmaskedPhones.add(trimmed));
+    CashierOperationAuditStore.instance.record(
+      CashierOperationAuditDraft(
+        module: 'member',
+        action: 'unmask_phone',
+        result: 'success',
+        targetType: 'member',
+        targetId: _maskPhone(trimmed),
+      ),
+    );
+  }
+
+  Future<void> _copyPhone(String phone) async {
+    final trimmed = phone.trim();
+    if (trimmed.isEmpty) return;
+    if (!_isPhoneUnmasked(trimmed) && !_hasDirectPhoneViewPermission) {
+      if (widget.approvalRepository != null) {
+        final grant = await showCashierApprovalDialog(
+          context,
+          repository: widget.approvalRepository!,
+          currentAccount: widget.currentAccount,
+          request: CashierApprovalRequest(
+            title: '查看会员隐私信息审批',
+            permission: 'user:phone:view',
+            permissionLabel: '复制会员完整手机号',
+            bizType: 'member_phone_copy',
+            bizId: _maskPhone(trimmed),
+          ),
+        );
+        if (grant == null || !mounted) return;
+      }
+      if (mounted) {
+        setState(() => _unmaskedPhones.add(trimmed));
+      }
+    }
+    await Clipboard.setData(ClipboardData(text: trimmed));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('手机号已复制到剪贴板'),
+        duration: Duration(seconds: 2),
+      ),
+    );
+  }
+
+  Future<void> _searchMember() async {
+    final raw = _queryController.text.trim();
+    if (raw.isEmpty) {
       setState(() {
-        _rows = result.rows;
-        _total = result.total;
-        _listLoading = false;
-        final maxPages = result.total == 0
-            ? 1
-            : ((result.total + _pageSize - 1) ~/ _pageSize);
-        if (_page > maxPages) _page = maxPages;
+        _searchError = '请输入会员手机号、姓名或会员号后再查询';
+        _hasSearched = false;
+        _searchMatches = const [];
+      });
+      return;
+    }
+
+    setState(() {
+      _searching = true;
+      _hasSearched = true;
+      _searchError = null;
+    });
+
+    try {
+      final isExactPhone = RegExp(r'^1\d{10}$').hasMatch(raw);
+      final paged = await widget.repository.loadMembers(
+        page: 1,
+        pageSize: 20,
+        query: raw,
+        phone: isExactPhone ? raw : '',
+      );
+      if (!mounted) return;
+
+      if (paged.rows.isEmpty) {
+        if (isExactPhone) {
+          // 精确手机号兜底查 profile
+          try {
+            await _loadMemberWorkspace(raw);
+            if (mounted) {
+              setState(() => _searching = false);
+            }
+            return;
+          } catch (_) {}
+        }
+        setState(() {
+          _searching = false;
+          _searchMatches = const [];
+          _searchError = '未找到匹配的会员，请核对手机号或姓名后重试';
+        });
+        return;
+      }
+
+      if (paged.rows.length == 1) {
+        final target = paged.rows.first;
+        setState(() {
+          _searching = false;
+          _searchMatches = const [];
+        });
+        await _loadMemberWorkspace(target.phone);
+        return;
+      }
+
+      setState(() {
+        _searching = false;
+        _searchMatches = paged.rows;
+        _profile = null;
       });
     } catch (error) {
-      if (!mounted || seq != _requestSeq) return;
-      setState(() {
-        _listLoading = false;
-        _listError = _message(error);
-      });
-    }
-  }
-
-  Future<void> _loadStats({bool silent = false}) async {
-    if (!silent) {
-      setState(() {
-        _statsLoading = true;
-        _statsFailed = false;
-      });
-    }
-    try {
-      final stats = await widget.repository.loadStats();
       if (!mounted) return;
       setState(() {
-        _stats = stats;
-        _statsLoading = false;
-      });
-    } catch (_) {
-      if (!mounted) return;
-      setState(() {
-        _statsLoading = false;
-        _statsFailed = true;
+        _searching = false;
+        _searchMatches = const [];
+        _searchError = _message(error);
       });
     }
   }
 
-  Future<void> _search() async {
-    setState(() => _page = 1);
-    await _loadList();
-  }
-
-  Future<void> _goToPage(int page) async {
-    if (_listLoading) return;
-    setState(() => _page = page);
-    await _loadList();
-  }
-
-  bool get _hasUnsettledOrder =>
-      widget.currentOrderId != null &&
-      widget.currentOrderNo?.isNotEmpty == true &&
-      widget.currentTableNumber?.isNotEmpty == true &&
-      widget.currentOrderStatus?.toLowerCase() == 'unsettled';
-
-  Future<void> _openDetail(CashierMemberRow row) async {
-    setState(() {
-      _view = _MemberView.detail;
-      _detailPhone = row.phone;
-    });
-    await _loadDetail(row.phone);
-  }
-
-  void _backToList() {
-    if (_detailPhone != null) {
-      _unmaskedMemberPhones.remove(_detailPhone);
-    }
-    setState(() {
-      _view = _MemberView.list;
-      _detailPhone = null;
-      _profile = null;
-      _consumption = const [];
-      _recharges = const [];
-      _detailError = null;
-    });
-    _loadList(silent: true);
-    _loadStats(silent: true);
-  }
-
-  Future<void> _selectMember(CashierMemberRow row) async {
-    setState(() {
-      _selectedMember = row;
-      _personaLoading = true;
-      _personaConsumption = const [];
-    });
-    try {
-      final consumption = await widget.repository.loadConsumption(row.phone);
-      if (!mounted || _selectedMember?.phone != row.phone) return;
-      setState(() {
-        _personaConsumption = consumption;
-        _personaLoading = false;
-      });
-    } catch (_) {
-      if (!mounted || _selectedMember?.phone != row.phone) return;
-      setState(() {
-        _personaLoading = false;
-      });
-    }
-  }
-
-  Future<void> _rechargeMemberRow(CashierMemberRow row) async {
-    final success = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => _RechargeByPhoneDialog(
-        repository: widget.repository,
-        initialPhone: row.phone,
-      ),
-    );
-    if (success == true) {
-      _loadList(silent: true);
-      _loadStats(silent: true);
-      if (_selectedMember?.phone == row.phone) {
-        _selectMember(row);
-      }
-    }
-  }
-
-  Future<void> _openConsumptionDetailDialog(MemberConsumptionRecord record) async {
-    await showDialog<void>(
-      context: context,
-      builder: (context) => MemberConsumptionOrderDetailDialog(
-        record: record,
-        repository: widget.repository,
-      ),
-    );
-  }
-
-  Future<void> _togglePhoneMask(
-    String phone,
-    String memberName,
-    int memberId,
-  ) async {
+  Future<void> _loadMemberWorkspace(String phone) async {
     final cleanPhone = phone.trim();
-    if (cleanPhone.isEmpty) return;
-
-    if (_unmaskedMemberPhones.contains(cleanPhone)) {
-      setState(() {
-        _unmaskedMemberPhones.remove(cleanPhone);
-      });
+    if (cleanPhone.isEmpty) {
+      setState(() => _detailError = '该会员未绑定手机号，无法加载完整档案');
       return;
     }
-
-    final canViewPrivacy =
-        widget.permissions.contains('user:view') ||
-        widget.permissions.contains('admin:manage') ||
-        widget.isSuperAdmin;
-
-    if (canViewPrivacy) {
-      setState(() {
-        _unmaskedMemberPhones.add(cleanPhone);
-      });
-      CashierOperationAuditStore.instance.record(
-        CashierOperationAuditDraft(
-          module: 'member',
-          action: 'view_privacy_phone',
-          result: 'success',
-          actorName: widget.currentAccount,
-          targetType: 'member',
-          targetId: cleanPhone,
-          detail: {
-            'member_id': memberId,
-            'member_name': memberName,
-            'member_phone': cleanPhone,
-            'direct_permission': true,
-          },
-        ),
-      );
-      return;
-    }
-
-    // 无直接权限，弹出店长现场审批弹窗
-    if (widget.approvalRepository == null) {
-      await showPosNotice(
-        context,
-        title: '提示',
-        message: '未配置审批服务，无法申请查看权限',
-        tone: PosNoticeTone.warning,
-      );
-      return;
-    }
-
-    final grant = await showCashierApprovalDialog(
-      context,
-      request: CashierApprovalRequest(
-        title: '查看会员隐私信息审批',
-        permission: 'user:view',
-        permissionLabel: '查看会员完整手机号',
-        bizType: 'VIEW_PRIVACY',
-        bizId: cleanPhone,
-        hint: '需店长或具备 user:view 权限的主管现场授权',
-      ),
-      repository: widget.approvalRepository!,
-      currentAccount: widget.currentAccount,
-    );
-
-    if (!mounted) return;
-
-    if (grant != null) {
-      setState(() {
-        _unmaskedMemberPhones.add(cleanPhone);
-      });
-      CashierOperationAuditStore.instance.record(
-        CashierOperationAuditDraft(
-          module: 'member',
-          action: 'view_privacy_phone',
-          result: 'success',
-          actorName: widget.currentAccount,
-          targetType: 'member',
-          targetId: cleanPhone,
-          detail: {
-            'member_id': memberId,
-            'member_name': memberName,
-            'member_phone': cleanPhone,
-            'authorized_by': grant.authorizerName,
-            'approval_no': grant.approvalNo,
-            'direct_permission': false,
-          },
-        ),
-      );
-    } else {
-      CashierOperationAuditStore.instance.record(
-        CashierOperationAuditDraft(
-          module: 'member',
-          action: 'view_privacy_phone',
-          result: 'blocked',
-          actorName: widget.currentAccount,
-          targetType: 'member',
-          targetId: cleanPhone,
-          errorMsg: '未获得查看权限',
-        ),
-      );
-      await showPosNotice(
-        context,
-        title: '提示',
-        message: '未获得查看权限，已保持脱敏隐藏',
-        tone: PosNoticeTone.info,
-      );
-    }
-  }
-
-  Future<void> _copyPhone(
-    String phone,
-    String memberName,
-    int memberId,
-  ) async {
-    final cleanPhone = phone.trim();
-    if (cleanPhone.isEmpty) return;
-
-    final isAlreadyUnmasked = _unmaskedMemberPhones.contains(cleanPhone);
-    final canViewPrivacy =
-        widget.permissions.contains('user:view') ||
-        widget.permissions.contains('admin:manage') ||
-        widget.isSuperAdmin;
-
-    if (isAlreadyUnmasked || canViewPrivacy) {
-      if (!isAlreadyUnmasked) {
-        setState(() {
-          _unmaskedMemberPhones.add(cleanPhone);
-        });
-      }
-      Clipboard.setData(ClipboardData(text: cleanPhone));
-      CashierOperationAuditStore.instance.record(
-        CashierOperationAuditDraft(
-          module: 'member',
-          action: 'copy_privacy_phone',
-          result: 'success',
-          actorName: widget.currentAccount,
-          targetType: 'member',
-          targetId: cleanPhone,
-          detail: {
-            'member_id': memberId,
-            'member_name': memberName,
-            'member_phone': cleanPhone,
-            'direct_permission': true,
-          },
-        ),
-      );
-      if (!mounted) return;
-      showSettingsSaved(context, '手机号已复制到剪贴板');
-      return;
-    }
-
-    // 脱敏态且无直接权限，调起审批
-    if (widget.approvalRepository == null) {
-      await showPosNotice(
-        context,
-        title: '提示',
-        message: '未配置审批服务，无法申请复制权限',
-        tone: PosNoticeTone.warning,
-      );
-      return;
-    }
-
-    final grant = await showCashierApprovalDialog(
-      context,
-      request: CashierApprovalRequest(
-        title: '复制会员隐私信息审批',
-        permission: 'user:view',
-        permissionLabel: '复制会员完整手机号',
-        bizType: 'VIEW_PRIVACY',
-        bizId: cleanPhone,
-        hint: '需店长或具备 user:view 权限的主管现场授权',
-      ),
-      repository: widget.approvalRepository!,
-      currentAccount: widget.currentAccount,
-    );
-
-    if (!mounted) return;
-
-    if (grant != null) {
-      setState(() {
-        _unmaskedMemberPhones.add(cleanPhone);
-      });
-      Clipboard.setData(ClipboardData(text: cleanPhone));
-      CashierOperationAuditStore.instance.record(
-        CashierOperationAuditDraft(
-          module: 'member',
-          action: 'copy_privacy_phone',
-          result: 'success',
-          actorName: widget.currentAccount,
-          targetType: 'member',
-          targetId: cleanPhone,
-          detail: {
-            'member_id': memberId,
-            'member_name': memberName,
-            'member_phone': cleanPhone,
-            'authorized_by': grant.authorizerName,
-            'approval_no': grant.approvalNo,
-            'direct_permission': false,
-          },
-        ),
-      );
-      if (!mounted) return;
-      showSettingsSaved(context, '授权通过，手机号已复制到剪贴板');
-    } else {
-      CashierOperationAuditStore.instance.record(
-        CashierOperationAuditDraft(
-          module: 'member',
-          action: 'copy_privacy_phone',
-          result: 'blocked',
-          actorName: widget.currentAccount,
-          targetType: 'member',
-          targetId: cleanPhone,
-          errorMsg: '未获得复制权限',
-        ),
-      );
-      await showPosNotice(
-        context,
-        title: '提示',
-        message: '未获得查看权限，无法复制完整手机号',
-        tone: PosNoticeTone.info,
-      );
-    }
-  }
-
-  Future<void> _loadDetail(String phone) async {
     setState(() {
       _detailLoading = true;
       _detailError = null;
-      _profile = null;
-      _consumption = const [];
-      _recharges = const [];
+      _searchMatches = const [];
     });
+
     try {
-      final results = await Future.wait<Object>([
-        widget.repository.loadProfile(phone),
-        widget.repository.loadConsumption(phone),
-        widget.repository.loadRecharges(phone),
-      ]);
+      final profileFuture = widget.repository.loadProfile(cleanPhone);
+      final consumptionFuture = widget.repository.loadConsumption(cleanPhone);
+      final rechargeFuture = widget.repository.loadRecharges(cleanPhone);
+
+      final profile = await profileFuture;
+      final consumption = await consumptionFuture;
+      final recharges = await rechargeFuture;
+
+      List<CashierPersonaTag> tags = const [];
+      try {
+        tags = await widget.repository.loadPersonaTags(
+          phone: cleanPhone,
+          memberId: profile.member.id,
+        );
+      } catch (_) {}
+
+      List<CashierUserCoupon> coupons = const [];
+      if (profile.member.hasOpenid) {
+        try {
+          coupons = await widget.repository.loadMemberCoupons(
+            openid: profile.member.openid!,
+          );
+        } catch (_) {}
+      }
+
       if (!mounted) return;
       setState(() {
-        _profile = results[0] as CashierMemberProfile;
-        _consumption = results[1] as List<MemberConsumptionRecord>;
-        _recharges = results[2] as List<MemberRechargeRecord>;
+        _profile = profile;
+        _consumption = consumption;
+        _recharges = recharges;
+        _personaTags = tags;
+        _memberCoupons = coupons;
         _detailLoading = false;
-      });
-    } on MemberNotFoundException {
-      if (!mounted) return;
-      setState(() {
-        _detailLoading = false;
-        _detailError = '未找到该手机号对应的会员';
       });
     } catch (error) {
       if (!mounted) return;
@@ -566,1911 +411,1406 @@ class _CashierMemberPageState extends State<CashierMemberPage>
     }
   }
 
-  Future<void> _bind() async {
-    final profile = _profile;
-    if (profile == null || !_hasUnsettledOrder) return;
-    final success = await showDialog<bool>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => _BindOrderDialog(
-        repository: widget.repository,
-        member: profile.member,
-        orderId: widget.currentOrderId!,
-        orderNo: widget.currentOrderNo!,
-        tableNumber: widget.currentTableNumber!,
-      ),
-    );
-    if (success == true) await _loadDetail(profile.member.phone);
+  void _resetToLookup() {
+    setState(() {
+      _queryController.clear();
+      _searching = false;
+      _hasSearched = false;
+      _searchError = null;
+      _searchMatches = const [];
+      _profile = null;
+      _consumption = const [];
+      _recharges = const [];
+      _memberCoupons = const [];
+      _personaTags = const [];
+      _detailLoading = false;
+      _detailError = null;
+      _activeTab = _DetailTab.consumption;
+    });
+    _queryFocusNode.requestFocus();
   }
 
-  Future<void> _recharge() async {
+  Future<void> _openRecharge() async {
     final profile = _profile;
     if (profile == null) return;
-    final success = await showDialog<bool>(
+    String? approvalToken;
+    if (!widget.canRecharge) {
+      if (widget.approvalRepository == null) {
+        await showPosNotice(
+          context,
+          title: '权限不足',
+          message: '当前账号无会员充值权限（user:points）',
+        );
+        return;
+      }
+      final grant = await showCashierApprovalDialog(
+        context,
+        repository: widget.approvalRepository!,
+        currentAccount: widget.currentAccount,
+        request: CashierApprovalRequest(
+          title: '会员充值权限审批',
+          permission: 'user:points',
+          permissionLabel: '为会员 ${profile.member.name} 办理储值充值',
+          bizType: 'member_recharge',
+          bizId: _maskPhone(profile.member.phone),
+        ),
+      );
+      if (grant == null || !mounted) return;
+      approvalToken = grant.approvalToken;
+    }
+
+    final ok = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (context) => _RechargeDialog(
         repository: widget.repository,
         member: profile.member,
+        approvalToken: approvalToken,
       ),
     );
-    if (success == true) {
-      await _loadDetail(profile.member.phone);
-      _loadList(silent: true);
-      _loadStats(silent: true);
+    if (ok == true && mounted) {
+      await _loadMemberWorkspace(profile.member.phone);
     }
   }
 
-  Future<void> _rechargeByPhone() async {
-    final success = await showDialog<bool>(
+  Future<void> _openTargetedCouponGrant() async {
+    final profile = _profile;
+    if (profile == null) return;
+    if (!_canGrantCoupon) {
+      await showPosNotice(
+        context,
+        title: '权限不足',
+        message: '当前账号无赠券权限（coupon:manage）',
+      );
+      return;
+    }
+
+    final granted = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
-      builder: (context) =>
-          _RechargeByPhoneDialog(repository: widget.repository),
+      builder: (context) => _TargetedCouponGrantDialog(
+        repository: widget.repository,
+        member: profile.member,
+      ),
     );
-    if (success == true) {
-      _loadList(silent: true);
-      _loadStats(silent: true);
+    if (granted == true && mounted) {
+      await _loadMemberWorkspace(profile.member.phone);
     }
   }
 
-  Future<void> _batchSendCoupon() async {
-    await showDialog<void>(
+  Future<void> _openBindOrder() async {
+    final profile = _profile;
+    final orderId = widget.currentOrderId;
+    if (profile == null || orderId == null) return;
+
+    final bound = await showDialog<bool>(
       context: context,
-      builder: (context) => _CouponSendDialog(repository: widget.repository),
+      barrierDismissible: false,
+      builder: (context) => _BindOrderDialog(
+        repository: widget.repository,
+        member: profile.member,
+        orderId: orderId,
+        orderNo: widget.currentOrderNo ?? '#$orderId',
+        tableNumber: widget.currentTableNumber ?? '',
+      ),
     );
-  }
-
-  Future<void> _createMember() async {
-    await showDialog<void>(
-      context: context,
-      builder: (context) => const _CreateMemberDialog(),
-    );
-  }
-
-  void _openRechargeLogs() {
-    setState(() {
-      _view = _MemberView.rechargeLogs;
-      _logPage = 1;
-    });
-    _loadRechargeLogs();
-  }
-
-  void _backFromLogs() {
-    setState(() => _view = _MemberView.list);
-    _loadList(silent: true);
-    _loadStats(silent: true);
-  }
-
-  String? _formatLogDate(DateTime? d) {
-    if (d == null) return null;
-    final y = d.year.toString().padLeft(4, '0');
-    final m = d.month.toString().padLeft(2, '0');
-    final day = d.day.toString().padLeft(2, '0');
-    return '$y-$m-$day 00:00:00';
-  }
-
-  String? _formatLogEnd(DateTime? d) {
-    if (d == null) return null;
-    final y = d.year.toString().padLeft(4, '0');
-    final m = d.month.toString().padLeft(2, '0');
-    final day = d.day.toString().padLeft(2, '0');
-    return '$y-$m-$day 23:59:59';
-  }
-
-  Future<void> _loadRechargeLogs({bool silent = false}) async {
-    final seq = ++_logRequestSeq;
-    if (!silent) {
-      setState(() {
-        _logLoading = true;
-        _logError = null;
-      });
-    }
-    try {
-      final result = await widget.repository.loadRechargeLogs(
-        page: _logPage,
-        pageSize: _logPageSize,
-        phone: _logPhoneController.text.trim(),
-        startTime: _formatLogDate(_logStart) ?? '',
-        endTime: _formatLogEnd(_logEnd) ?? '',
+    if (bound == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('已将 ${profile.member.name} 绑定至当前订单')),
       );
-      if (!mounted || seq != _logRequestSeq) return;
-      setState(() {
-        _logRows = result.rows;
-        _logTotal = result.total;
-        _logLoading = false;
-        _logLoaded = true;
-        final maxPages = result.total == 0
-            ? 1
-            : ((result.total + _logPageSize - 1) ~/ _logPageSize);
-        if (_logPage > maxPages) _logPage = maxPages;
-      });
-    } catch (error) {
-      if (!mounted || seq != _logRequestSeq) return;
-      setState(() {
-        _logLoading = false;
-        _logError = _message(error);
-      });
+      await _loadMemberWorkspace(profile.member.phone);
     }
   }
 
-  Future<void> _searchRechargeLogs() async {
-    setState(() => _logPage = 1);
-    await _loadRechargeLogs();
-  }
-
-  Future<void> _goLogPage(int page) async {
-    if (_logLoading) return;
-    setState(() => _logPage = page);
-    await _loadRechargeLogs();
-  }
-
-  Future<void> _pickLogDate({required bool isStart}) async {
-    final now = DateTime.now();
-    final picked = await showDatePicker(
+  Future<void> _openConsumptionDetail(MemberConsumptionRecord record) async {
+    await showDialog<void>(
       context: context,
-      initialDate: (isStart ? _logStart : _logEnd) ?? now,
-      firstDate: DateTime(2020, 1, 1),
-      lastDate: now,
+      builder: (context) => MemberConsumptionOrderDetailDialog(
+        repository: widget.repository,
+        record: record,
+      ),
     );
-    if (picked == null || !mounted) return;
-    setState(() {
-      if (isStart) {
-        _logStart = picked;
-      } else {
-        _logEnd = picked;
-      }
-    });
   }
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: context.cashier.canvas,
-      child: switch (_view) {
-        _MemberView.detail => _detailView(),
-        _MemberView.rechargeLogs => _rechargeLogsView(),
-        _MemberView.list => _listView(),
-      },
+    final theme = context.cashier;
+    return Container(
+      color: theme.canvas,
+      padding: const EdgeInsets.all(20),
+      child: _profile != null || _detailLoading
+          ? _buildWorkspaceStage(theme)
+          : _buildLookupStage(theme),
     );
   }
 
-  // ---------- 图1 会员主界面 (UI061 左右双栏极简工业风) ----------
+  Widget _buildDuplicateWarningBanner() {
+    final colors = context.cashier;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final warning = dark ? const Color(0xfffcd34d) : const Color(0xff92400e);
+    final warningBackground = dark ? const Color(0xff302510) : const Color(0xfffffbeb);
+    final failed = _governanceDenied || _duplicatesError != null;
+    final empty = !_duplicatesLoading && !failed && _duplicates.isEmpty;
+    final foreground = failed ? colors.danger : empty ? colors.inkMuted : warning;
+    final message = _governanceDenied ? '当前账号无会员治理权限，请联系总部管理员。'
+        : _duplicatesError ?? (_duplicatesLoading ? '正在查询重复账号…'
+        : empty ? '总部会员治理：当前未发现重复手机号账号。' : '发现 ${_duplicates.length} 组重复手机号账号，请核对后处理。');
+    return Container(
+      key: const Key('member-governance-status'),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      decoration: BoxDecoration(color: failed ? colors.dangerBackground : empty ? colors.surface : warningBackground,
+        borderRadius: BorderRadius.circular(8), border: Border.all(color: empty ? colors.border : failed ? foreground : const Color(0xffd6aa54))),
+      child: LayoutBuilder(builder: (context, constraints) {
+        final text = Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (!empty) Text(_governanceDenied ? '会员治理权限已失效' : failed ? '会员治理加载失败' : '重复账号治理 · 总部',
+            style: TextStyle(fontSize: 15, height: 1.5, fontWeight: FontWeight.w600, color: foreground)),
+          Text(message, style: TextStyle(fontSize: 13, height: 1.5, color: foreground)),
+        ]);
+        final action = _canGovern && !_duplicatesLoading && !empty
+            ? OutlinedButton(onPressed: _governanceMergeInFlight ? null : failed ? _loadDuplicates : _openGovernanceDialog,
+              style: OutlinedButton.styleFrom(foregroundColor: foreground, minimumSize: const Size(0,44),
+                side: BorderSide(color:foreground), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                padding: const EdgeInsets.symmetric(horizontal:16,vertical:9)),
+              child: Text(failed ? '重新加载' : '处理重复账号')) : null;
+        if (constraints.maxWidth < 650) return Column(crossAxisAlignment: CrossAxisAlignment.start,
+          children:[text, if(action!=null) ...[const SizedBox(height:12),action]]);
+        return Row(children:[Expanded(child:text),if(action!=null) ...[const SizedBox(width:16),action]]);
+      }),
+    );
+  }
 
-  Widget _listView() {
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final isTwoColumn = constraints.maxWidth >= 900;
-        return Padding(
-          padding: const EdgeInsets.all(10),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              _statsRow(constraints.maxWidth),
-              const SizedBox(height: 10),
-              Expanded(
-                child: isTwoColumn
-                    ? Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Expanded(
-                            flex: 6,
-                            child: _buildMemberLeftPane(),
-                          ),
-                          const SizedBox(width: 10),
-                          SizedBox(
-                            width: 460,
-                            child: _buildMemberPersonaPane(),
-                          ),
-                        ],
-                      )
-                    : _buildMemberLeftPane(),
+  Widget _buildLookupStage(CashierTokens theme) {
+    return Center(
+      child: SingleChildScrollView(
+        child: Container(
+          width: 680,
+          padding: const EdgeInsets.all(36),
+          decoration: BoxDecoration(
+            color: theme.surface,
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: theme.border),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.04),
+                blurRadius: 20,
+                offset: const Offset(0, 6),
               ),
             ],
           ),
-        );
-      },
-    );
-  }
-
-  Widget _statsRow(double maxWidth) {
-    final cards = [
-      _statCard(
-        key: const Key('member-stats-count'),
-        label: '会员总数',
-        value: _statsText(_count(_stats.memberCount)),
-      ),
-      _statCard(
-        key: const Key('member-stats-month-new'),
-        label: '今日新增',
-        value: _statsText(_count(_stats.todayNewCount)),
-      ),
-      _statCard(
-        key: const Key('member-stats-month-recharge'),
-        label: '储值总额',
-        value: _statsText(_money(_stats.totalBalance)),
-      ),
-      _statCard(
-        key: const Key('member-stats-month-points'),
-        label: '积分发放',
-        value: _statsText(_count(_stats.totalPoints)),
-      ),
-    ];
-    if (maxWidth >= 900) {
-      return Row(
-        children: [
-          for (var i = 0; i < cards.length; i++) ...[
-            if (i > 0) const SizedBox(width: 10),
-            Expanded(child: cards[i]),
-          ],
-        ],
-      );
-    }
-    return Wrap(
-      spacing: 10,
-      runSpacing: 10,
-      children: [
-        for (final card in cards) SizedBox(width: (maxWidth - 10) / 2, child: card),
-      ],
-    );
-  }
-
-  String _statsText(String value) =>
-      _statsLoading || _statsFailed ? '—' : value;
-
-  Widget _statCard({
-    required Key key,
-    required String label,
-    required String value,
-  }) {
-    return Container(
-      key: key,
-      height: 104,
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
-      decoration: BoxDecoration(
-        color: context.cashier.surface,
-        border: Border.all(color: context.cashier.border),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w600,
-              color: context.cashier.inkSecondary,
-            ),
-          ),
-          const SizedBox(height: 6),
-          FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Text(
-              value,
-              style: TextStyle(
-                fontSize: 34,
-                fontWeight: FontWeight.w900,
-                fontFamily: 'monospace',
-                color: context.cashier.ink,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildMemberLeftPane() {
-    return Container(
-      decoration: BoxDecoration(
-        color: context.cashier.surface,
-        border: Border.all(color: context.cashier.border),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          _toolbar(),
-          Expanded(child: _memberTable()),
-          _paginationBar(),
-        ],
-      ),
-    );
-  }
-
-  Widget _toolbar() {
-    final searchField = ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 300),
-      child: SizedBox(
-        height: 50,
-        child: TextField(
-          key: const Key('member-search-input'),
-          controller: _queryController,
-          enabled: !_listLoading,
-          onSubmitted: (_) => _search(),
-          style: TextStyle(fontSize: 16, color: context.cashier.ink),
-          decoration: InputDecoration(
-            hintText: '输入手机号/会员姓名/卡号检索...',
-            hintStyle: TextStyle(fontSize: 15, color: context.cashier.inkMuted),
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
-              borderSide: BorderSide(color: context.cashier.border),
-            ),
-            enabledBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
-              borderSide: BorderSide(color: context.cashier.border),
-            ),
-            focusedBorder: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(8),
-              borderSide: BorderSide(color: context.cashier.selected),
-            ),
-            filled: true,
-            fillColor: context.cashier.subtle,
-            isDense: true,
-            contentPadding: const EdgeInsets.symmetric(vertical: 12, horizontal: 14),
-          ),
-        ),
-      ),
-    );
-    final searchButton = SizedBox(
-      height: 50,
-      child: ElevatedButton(
-        key: const Key('member-search-button'),
-        style: ElevatedButton.styleFrom(
-          backgroundColor: context.cashier.surface,
-          foregroundColor: context.cashier.ink,
-          elevation: 0,
-          side: BorderSide(color: context.cashier.border),
-          padding: const EdgeInsets.symmetric(horizontal: 18),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        ),
-        onPressed: (_listLoading && _rows.isEmpty) ? null : _search,
-        child: const Text('搜索', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-      ),
-    );
-    final couponButton = widget.permissions.contains('coupon:manage')
-        ? SizedBox(
-            height: 50,
-            child: OutlinedButton(
-              key: const Key('member-batch-coupon-button'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: context.cashier.ink,
-                side: BorderSide(color: context.cashier.border),
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-              ),
-              onPressed: _batchSendCoupon,
-              child: const Text('一键发券', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-            ),
-          )
-        : null;
-    final rechargeButton = widget.canRecharge
-        ? SizedBox(
-            height: 50,
-            child: OutlinedButton(
-              key: const Key('member-recharge-button'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: context.cashier.ink,
-                side: BorderSide(color: context.cashier.border),
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-              ),
-              onPressed: _rechargeByPhone,
-              child: const Text('储值', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-            ),
-          )
-        : null;
-    final logsButton = SizedBox(
-      height: 50,
-      child: OutlinedButton(
-        key: const Key('member-recharge-logs-button'),
-        style: OutlinedButton.styleFrom(
-          foregroundColor: context.cashier.ink,
-          side: BorderSide(color: context.cashier.border),
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        ),
-        onPressed: _openRechargeLogs,
-        child: const Text('充值记录', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-      ),
-    );
-    final createButton = SizedBox(
-      height: 50,
-      child: ElevatedButton(
-        key: const Key('member-create-button'),
-        style: ElevatedButton.styleFrom(
-          backgroundColor: context.cashier.btnPrimaryBg,
-          foregroundColor: context.cashier.btnPrimaryInk,
-          elevation: 0,
-          padding: const EdgeInsets.symmetric(horizontal: 20),
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-        ),
-        onPressed: _createMember,
-        child: const Text('+快速注册新会员', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-      ),
-    );
-    return Container(
-      height: 70,
-      padding: const EdgeInsets.symmetric(horizontal: 18),
-      decoration: BoxDecoration(
-        color: context.cashier.surface,
-        border: Border(bottom: BorderSide(color: context.cashier.border)),
-      ),
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          if (constraints.maxWidth >= 960) {
-            return Row(
-              children: [
-                searchField,
-                const SizedBox(width: 8),
-                searchButton,
-                const Spacer(),
-                logsButton,
-                if (couponButton != null) ...[
-                  const SizedBox(width: 8),
-                  couponButton,
-                ],
-                if (rechargeButton != null) ...[
-                  const SizedBox(width: 8),
-                  rechargeButton,
-                ],
-                const SizedBox(width: 8),
-                createButton,
-              ],
-            );
-          }
-          return SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                searchField,
-                const SizedBox(width: 8),
-                searchButton,
-                const SizedBox(width: 8),
-                logsButton,
-                if (couponButton != null) ...[
-                  const SizedBox(width: 8),
-                  couponButton,
-                ],
-                if (rechargeButton != null) ...[
-                  const SizedBox(width: 8),
-                  rechargeButton,
-                ],
-                const SizedBox(width: 8),
-                createButton,
-              ],
-            ),
-          );
-        },
-      ),
-    );
-  }
-
-  static const _headerLabels = ['姓名', '手机号', '等级', '储值余额', '积分', '操作'];
-  static const _headerFlex = [12, 11, 9, 9, 7, 7];
-
-  Widget _memberTable() {
-    if (_listLoading && _rows.isEmpty) {
-      return const CashierStateView(
-        state: CashierViewState.loading,
-        title: '正在加载会员',
-        message: '请稍候',
-      );
-    }
-    if (_listError != null && _rows.isEmpty) {
-      return CashierStateView(
-        state: CashierViewState.error,
-        title: _listError!,
-        message: '请重试',
-        actionLabel: '重试',
-        onAction: _loadList,
-      );
-    }
-    if (_rows.isEmpty) {
-      return const CashierStateView(
-        state: CashierViewState.empty,
-        title: '暂无会员',
-        message: '换个关键词搜索，或点击「+新增会员」',
-      );
-    }
-    return Column(
-      children: [
-        _tableHeader(),
-        Expanded(
-          child: ListView.builder(
-            itemCount: _rows.length,
-            itemBuilder: (context, index) =>
-                _memberRow(_rows[index], index),
-          ),
-        ),
-        if (_listLoading)
-          const LinearProgressIndicator(minHeight: 2),
-      ],
-    );
-  }
-
-  Widget _tableHeader() {
-    return Container(
-      height: 60,
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      decoration: BoxDecoration(
-        color: context.cashier.subtle,
-        border: Border(bottom: BorderSide(color: context.cashier.border)),
-      ),
-      child: Row(
-        children: [
-          for (var i = 0; i < _headerLabels.length; i++)
-            Expanded(
-              flex: _headerFlex[i],
-              child: Text(
-                _headerLabels[i],
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                  color: context.cashier.inkSecondary,
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _memberRow(CashierMemberRow row, int index) {
-    final isSelected = _selectedMember?.id == row.id;
-    return InkWell(
-      key: Key('member-row-' + row.id.toString()),
-      onTap: () => _selectMember(row),
-      hoverColor: context.cashier.row,
-      child: Container(
-        height: 84,
-        padding: const EdgeInsets.symmetric(horizontal: 20),
-        decoration: BoxDecoration(
-          color: isSelected
-              ? context.cashier.selectedBackground
-              : Colors.transparent,
-          border: Border(
-            bottom: BorderSide(color: context.cashier.border),
-            left: isSelected
-                ? BorderSide(color: context.cashier.selected, width: 5)
-                : BorderSide.none,
-          ),
-        ),
-        child: Row(
-          children: [
-            Expanded(
-              flex: 12,
-              child: InkWell(
-                onTap: () => _openDetail(row),
-                borderRadius: BorderRadius.circular(6),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      row.name.trim().isEmpty ? '未命名会员' : row.name,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.w700,
-                        color: context.cashier.ink,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Expanded(
-              flex: 11,
-              child: Text(
-                maskedPhone(row.phone),
-                style: TextStyle(
-                  fontSize: 17,
-                  fontFamily: 'monospace',
-                  color: context.cashier.inkMuted,
-                ),
-              ),
-            ),
-            Expanded(
-              flex: 9,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: _LevelBadge(level: row.level),
-              ),
-            ),
-            Expanded(
-              flex: 9,
-              child: Text(
-                _money(row.balance),
-                style: TextStyle(
-                  fontSize: 18,
-                  fontFamily: 'monospace',
-                  fontWeight: FontWeight.w800,
-                  color: context.cashier.ink,
-                ),
-              ),
-            ),
-            Expanded(
-              flex: 7,
-              child: Text(
-                _count(row.points),
-                style: TextStyle(
-                  fontSize: 17,
-                  fontFamily: 'monospace',
-                  color: context.cashier.inkMuted,
-                ),
-              ),
-            ),
-            Expanded(
-              flex: 7,
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: OutlinedButton(
-                  key: Key('member-row-detail-' + row.id.toString()),
-                  onPressed: () => _openDetail(row),
-                  style: OutlinedButton.styleFrom(
-                    side: BorderSide(color: context.cashier.border),
-                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-                    minimumSize: const Size(66, 46),
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-                  ),
-                  child: Text(
-                    '详情',
-                    style: TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w700,
-                      color: context.cashier.ink,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  int get _totalPages =>
-      _total == 0 ? 1 : ((_total + _pageSize - 1) ~/ _pageSize);
-
-  Widget _paginationBar() {
-    return Container(
-      height: 68,
-      padding: const EdgeInsets.symmetric(horizontal: 20),
-      decoration: BoxDecoration(
-        color: context.cashier.surface,
-        border: Border(top: BorderSide(color: context.cashier.border)),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.end,
-        children: [
-          Text(
-            '\u5171 ' + _total.toString() + ' \u4f4d\u4f1a\u5458 \u00b7 \u7b2c ' + _page.toString() + '/' + _totalPages.toString() + ' \u9875',
-            style: TextStyle(
-              fontSize: 16,
-              color: context.cashier.inkMuted,
-            ),
-          ),
-          const SizedBox(width: 20),
-          OutlinedButton(
-            key: const Key('member-prev-page'),
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 18),
-              minimumSize: const Size(92, 48),
-              side: BorderSide(color: context.cashier.border),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-            ),
-            onPressed: _page > 1 && !_listLoading
-                ? () => _goToPage(_page - 1)
-                : null,
-            child: const Text('上一页', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-          ),
-          const SizedBox(width: 12),
-          OutlinedButton(
-            key: const Key('member-next-page'),
-            style: OutlinedButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 18),
-              minimumSize: const Size(92, 48),
-              side: BorderSide(color: context.cashier.border),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-            ),
-            onPressed: _page < _totalPages && !_listLoading
-                ? () => _goToPage(_page + 1)
-                : null,
-            child: const Text('下一页', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildMemberPersonaPane() {
-    if (_selectedMember == null) {
-      return Container(
-        decoration: BoxDecoration(
-          color: context.cashier.surface,
-          border: Border.all(color: context.cashier.border),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        padding: const EdgeInsets.all(28),
-        child: Center(
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(Icons.person_outline, size: 64, color: context.cashier.inkMuted),
+              if (widget.isSuperAdmin) ...[
+                _buildDuplicateWarningBanner(),
+                const SizedBox(height: 16),
+              ],
+              Container(
+                width: 64,
+                height: 64,
+                decoration: BoxDecoration(
+                  color: theme.selectedBackground,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: Icon(Icons.person_search, size: 32, color: theme.selected),
+              ),
               const SizedBox(height: 16),
               Text(
-                '请从左侧选择会员查看画像与操作',
-                style: TextStyle(fontSize: 18, color: context.cashier.inkMuted),
+                '查询会员后开始操作',
+                style: TextStyle(
+                  fontSize: 22,
+                  fontWeight: FontWeight.w700,
+                  color: theme.ink,
+                ),
               ),
+              const SizedBox(height: 8),
+              Text(
+                '为保护门店会员数据隐私，收银端不展示全量用户列表与经营统计。\n请输入会员手机号、姓名或会员号查询，查到后即可办理充值、赠券、查看流水等业务。',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 13,
+                  height: 1.6,
+                  color: theme.inkMuted,
+                ),
+              ),
+              const SizedBox(height: 24),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      key: const Key('member-lookup-input'),
+                      controller: _queryController,
+                      focusNode: _queryFocusNode,
+                      textInputAction: TextInputAction.search,
+                      onSubmitted: (_) => _searchMember(),
+                      decoration: InputDecoration(
+                        hintText: '请输入会员手机号、姓名或会员号',
+                        prefixIcon: const Icon(Icons.search),
+                        suffixIcon: _queryController.text.isNotEmpty
+                            ? IconButton(
+                                icon: const Icon(Icons.clear),
+                                onPressed: () {
+                                  _queryController.clear();
+                                  setState(() {
+                                    _searchError = null;
+                                    _searchMatches = const [];
+                                    _hasSearched = false;
+                                  });
+                                },
+                              )
+                            : null,
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 14,
+                        ),
+                      ),
+                      onChanged: (_) => setState(() {}),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  SizedBox(
+                    height: 48,
+                    child: ElevatedButton.icon(
+                      key: const Key('member-lookup-submit-btn'),
+                      onPressed: _searching ? null : _searchMember,
+                      icon: _searching
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.search),
+                      label: Text(_searching ? '查询中...' : '查询会员'),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: theme.selected,
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(horizontal: 24),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (_searchError != null) ...[
+                const SizedBox(height: 14),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: theme.warningBackground,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                      color: theme.warning.withValues(alpha: 0.3),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.info_outline, size: 18, color: theme.warning),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _searchError!,
+                          style: TextStyle(fontSize: 13, color: theme.warning),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              if (_searchMatches.isNotEmpty) ...[
+                const SizedBox(height: 18),
+                Container(
+                  decoration: BoxDecoration(
+                    border: Border.all(color: theme.border),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 10,
+                        ),
+                        decoration: BoxDecoration(
+                          color: theme.canvas,
+                          borderRadius: const BorderRadius.vertical(
+                            top: Radius.circular(10),
+                          ),
+                        ),
+                        child: Text(
+                          '共匹配到 ${_searchMatches.length} 位会员，请选择要操作的一位：',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                            color: theme.inkMuted,
+                          ),
+                        ),
+                      ),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 240),
+                        child: ListView.separated(
+                          shrinkWrap: true,
+                          itemCount: _searchMatches.length,
+                          separatorBuilder: (_, __) =>
+                              Divider(height: 1, color: theme.border),
+                          itemBuilder: (context, index) {
+                            final row = _searchMatches[index];
+                            return ListTile(
+                              onTap: () => _loadMemberWorkspace(row.phone),
+                              leading: _AvatarBadge(name: row.name, size: 36),
+                              title: Row(
+                                children: [
+                                  Text(
+                                    row.name,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  _LevelBadge(level: row.level),
+                                ],
+                              ),
+                              subtitle: Text(
+                                '手机号：${_maskPhone(row.phone)} · 积分 ${row.points}',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: theme.inkMuted,
+                                ),
+                              ),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    '余额 ${_money(row.balance)}',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      color: theme.selected,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Icon(Icons.chevron_right,
+                                      color: theme.inkMuted),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+              if (!_hasSearched || _searchMatches.isEmpty) ...[
+                const SizedBox(height: 24),
+                Divider(height: 1, color: theme.border),
+                const SizedBox(height: 20),
+                Row(
+                  children: [
+                    _LockedCapabilityTile(
+                      icon: Icons.badge_outlined,
+                      title: '用户信息',
+                      subtitle: '查后解锁资料与标签',
+                      theme: theme,
+                    ),
+                    const SizedBox(width: 10),
+                    _LockedCapabilityTile(
+                      icon: Icons.receipt_long_outlined,
+                      title: '消费与充值记录',
+                      subtitle: '查后解锁历史流水',
+                      theme: theme,
+                    ),
+                    const SizedBox(width: 10),
+                    _LockedCapabilityTile(
+                      icon: Icons.account_balance_wallet_outlined,
+                      title: '会员充值',
+                      subtitle: '查后解锁储值办理',
+                      theme: theme,
+                    ),
+                    const SizedBox(width: 10),
+                    _LockedCapabilityTile(
+                      icon: Icons.confirmation_number_outlined,
+                      title: '定向赠券',
+                      subtitle: '查后解锁单人发券',
+                      theme: theme,
+                    ),
+                  ],
+                ),
+              ],
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWorkspaceStage(CashierTokens theme) {
+    if (_detailLoading) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (_detailError != null) {
+      return Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.error_outline, size: 48, color: theme.danger),
+            const SizedBox(height: 12),
+            Text(_detailError!, style: TextStyle(color: theme.danger)),
+            const SizedBox(height: 16),
+            ElevatedButton(
+              onPressed: _resetToLookup,
+              child: const Text('返回重新查询'),
+            ),
+          ],
         ),
       );
     }
 
-    final m = _selectedMember!;
-    final cleanPhone = m.phone.trim();
-    final isUnmasked = _unmaskedMemberPhones.contains(cleanPhone);
+    final profile = _profile!;
+    final member = profile.member;
+    final unmasked = _isPhoneUnmasked(member.phone);
+    final displayPhone = unmasked ? member.phone : _maskPhone(member.phone);
+    final mergedTags = <String>{
+      ...profile.tags,
+      ..._personaTags.map((t) => t.label),
+    }.where((e) => e.trim().isNotEmpty).toList(growable: false);
 
-    return Container(
-      decoration: BoxDecoration(
-        color: context.cashier.surface,
-        border: Border.all(color: context.cashier.border),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      padding: const EdgeInsets.all(22),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          // 1. Header: Name + Badge
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+    final usableCouponCount = profile.availableCouponCount ??
+        _memberCoupons.where((c) => c.status == 0).length;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 顶部快捷切换栏
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: theme.surface,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: theme.border),
+          ),
+          child: Row(
             children: [
               Expanded(
-                child: Text(
-                  m.name,
-                  style: TextStyle(
-                    fontSize: 26,
-                    fontWeight: FontWeight.w900,
-                    color: context.cashier.ink,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              _LevelBadge(level: m.level),
-            ],
-          ),
-          const SizedBox(height: 8),
-
-          // 2. Phone row with unmask & copy
-          Row(
-            children: [
-              Text(
-                '手机: ' + (isUnmasked ? cleanPhone : maskedPhone(cleanPhone)),
-                style: TextStyle(
-                  fontSize: 16,
-                  fontFamily: 'monospace',
-                  color: context.cashier.inkMuted,
-                ),
-              ),
-              const Spacer(),
-              if (cleanPhone.isNotEmpty) ...[
-                InkWell(
-                  onTap: () => _togglePhoneMask(cleanPhone, m.name, m.id),
-                  borderRadius: BorderRadius.circular(4),
-                  child: Padding(
-                    padding: const EdgeInsets.all(10),
-                    child: Icon(
-                      isUnmasked
-                          ? Icons.visibility_outlined
-                          : Icons.visibility_off_outlined,
-                      size: 24,
-                      color: isUnmasked
-                          ? const Color(0xFF38BDF8)
-                          : context.cashier.inkMuted,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 4),
-                InkWell(
-                  onTap: () => _copyPhone(cleanPhone, m.name, m.id),
-                  borderRadius: BorderRadius.circular(4),
-                  child: Padding(
-                    padding: const EdgeInsets.all(10),
-                    child: Icon(
-                      Icons.copy_rounded,
-                      size: 24,
-                      color: context.cashier.inkMuted,
-                    ),
-                  ),
-                ),
-              ],
-            ],
-          ),
-          const SizedBox(height: 14),
-
-          // 3. Balance & Points summary box
-          Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: context.cashier.subtle,
-              border: Border.all(color: context.cashier.border),
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '储值可用余额',
-                      style: TextStyle(
-                        fontSize: 16,
-                        color: context.cashier.inkSecondary,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      _money(m.balance),
-                      style: TextStyle(
-                        fontSize: 34,
-                        fontWeight: FontWeight.w900,
-                        fontFamily: 'monospace',
-                        color: context.cashier.ink,
-                      ),
-                    ),
-                  ],
-                ),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(
-                      '当前积分',
-                      style: TextStyle(
-                        fontSize: 16,
-                        color: context.cashier.inkSecondary,
-                      ),
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      _count(m.points),
-                      style: TextStyle(
-                        fontSize: 34,
-                        fontWeight: FontWeight.w900,
-                        fontFamily: 'monospace',
-                        color: context.cashier.ink,
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 14),
-
-          // 4. Quick Action Buttons
-          Row(
-            children: [
-              Expanded(
-                child: SizedBox(
-                  height: 50,
-                  child: ElevatedButton(
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: context.cashier.btnPrimaryBg,
-                      foregroundColor: context.cashier.btnPrimaryInk,
-                      elevation: 0,
-                      padding: EdgeInsets.zero,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                    ),
-                    onPressed: () => _rechargeMemberRow(m),
-                    child: const Text(
-                      '充值赠金',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: SizedBox(
-                  height: 50,
-                  child: OutlinedButton(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: context.cashier.ink,
-                      side: BorderSide(color: context.cashier.border),
-                      padding: EdgeInsets.zero,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                    ),
-                    onPressed: _batchSendCoupon,
-                    child: const Text(
-                      '一键发券',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                ),
-              ),
-              const SizedBox(width: 8),
-              SizedBox(
-                height: 50,
-                child: OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: context.cashier.ink,
-                    side: BorderSide(color: context.cashier.border),
-                    padding: const EdgeInsets.symmetric(horizontal: 18),
-                    shape: RoundedRectangleBorder(
+                child: TextField(
+                  key: const Key('member-workspace-search-input'),
+                  controller: _queryController,
+                  onSubmitted: (_) => _searchMember(),
+                  decoration: InputDecoration(
+                    hintText: '输入新手机号或姓名切换会员',
+                    prefixIcon: const Icon(Icons.search, size: 20),
+                    isDense: true,
+                    border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(8),
                     ),
                   ),
-                  onPressed: () => _openDetail(m),
-                  child: const Text(
-                    '详情',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              ElevatedButton(
+                onPressed: _searching ? null : _searchMember,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: theme.selected,
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size(96, 40),
+                ),
+                child: const Text('重新查询'),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                key: const Key('member-reset-lookup-btn'),
+                onPressed: _resetToLookup,
+                icon: const Icon(Icons.close, size: 16),
+                label: const Text('清空返回查询入口'),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(140, 40),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 16),
+        ),
+        const SizedBox(height: 14),
 
-          // 5. Recent consumption history
-          Text(
-            '近期消费历史',
-            style: TextStyle(
-              fontSize: 16,
-              fontWeight: FontWeight.w800,
-              color: context.cashier.inkSecondary,
-            ),
+        // 会员核心信息卡片
+        Container(
+          padding: const EdgeInsets.all(20),
+          decoration: BoxDecoration(
+            color: theme.surface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: theme.border),
           ),
-          const SizedBox(height: 10),
-          Expanded(
-            child: _personaLoading
-                ? Center(
-                    child: CircularProgressIndicator(
-                      color: context.cashier.selected,
-                      strokeWidth: 2,
-                    ),
-                  )
-                : _personaConsumption.isEmpty
-                    ? Container(
-                        alignment: Alignment.center,
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: context.cashier.subtle,
-                          borderRadius: BorderRadius.circular(6),
-                          border: Border.all(color: context.cashier.border),
-                        ),
-                        child: Text(
-                          '暂无近期消费记录',
-                          style: TextStyle(
-                            fontSize: 14,
-                            color: context.cashier.inkMuted,
-                          ),
-                        ),
-                      )
-                    : ListView.separated(
-                        itemCount: _personaConsumption.length,
-                        separatorBuilder: (_, __) => const SizedBox(height: 8),
-                        itemBuilder: (context, index) {
-                          final record = _personaConsumption[index];
-                          final pts = (record.amount / 10).floor();
-                          return InkWell(
-                            onTap: () => _openConsumptionDetailDialog(record),
-                            borderRadius: BorderRadius.circular(6),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 14,
-                              ),
-                              decoration: BoxDecoration(
-                                color: context.cashier.subtle,
-                                borderRadius: BorderRadius.circular(6),
-                                border: Border.all(color: context.cashier.border),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                flex: 5,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        _AvatarBadge(name: member.name, size: 52),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
                                 children: [
                                   Text(
-                                    '\u2022 ' + (record.paidAt.length >= 10 ? record.paidAt.substring(0, 10) : record.paidAt) + ' \u00b7 \u6d88\u8d39 \u00a5' + record.amount.toStringAsFixed(2),
+                                    member.name,
                                     style: TextStyle(
-                                      fontSize: 15,
-                                      color: context.cashier.inkMuted,
-                                      fontFamily: 'monospace',
+                                      fontSize: 20,
+                                      fontWeight: FontWeight.w700,
+                                      color: theme.ink,
                                     ),
                                   ),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    '\u79ef\u5206 +' + pts.toString() + ' \u00b7 ' + (record.paymentMethod.isNotEmpty ? record.paymentMethod : '\u672a\u77e5'),
-                                    style: const TextStyle(
-                                      fontSize: 14,
-                                      color: Color(0xFF22C55E),
-                                      fontWeight: FontWeight.w600,
+                                  const SizedBox(width: 8),
+                                  _LevelBadge(level: member.level),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 2,
                                     ),
-                                  )
+                                    decoration: BoxDecoration(
+                                      color: member.hasOpenid
+                                          ? theme.successBackground
+                                          : theme.canvas,
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: Text(
+                                      member.hasOpenid ? '已绑定微信' : '未绑定微信',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        color: member.hasOpenid
+                                            ? theme.success
+                                            : theme.inkMuted,
+                                      ),
+                                    ),
+                                  ),
                                 ],
                               ),
+                              const SizedBox(height: 6),
+                              Row(
+                                children: [
+                                  Text(
+                                    displayPhone,
+                                    key: const Key('member-detail-phone-text'),
+                                    style: TextStyle(
+                                      fontSize: 14,
+                                      color: theme.inkMuted,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  IconButton(
+                                    key: const Key(
+                                      'member-detail-toggle-phone-mask-btn',
+                                    ),
+                                    tooltip: unmasked ? '隐藏手机号' : '查看完整手机号',
+                                    icon: Icon(
+                                      unmasked
+                                          ? Icons.visibility_outlined
+                                          : Icons.visibility_off_outlined,
+                                      size: 18,
+                                      color: theme.selected,
+                                    ),
+                                    constraints: const BoxConstraints(),
+                                    padding: const EdgeInsets.all(4),
+                                    onPressed: () =>
+                                        _togglePhoneMask(member.phone),
+                                  ),
+                                  IconButton(
+                                    key: const Key(
+                                      'member-detail-copy-phone-btn',
+                                    ),
+                                    tooltip: '复制手机号',
+                                    icon: Icon(
+                                      Icons.copy_outlined,
+                                      size: 16,
+                                      color: theme.inkMuted,
+                                    ),
+                                    constraints: const BoxConstraints(),
+                                    padding: const EdgeInsets.all(4),
+                                    onPressed: () => _copyPhone(member.phone),
+                                  ),
+                                  if (member.birthday?.isNotEmpty == true) ...[
+                                    const SizedBox(width: 10),
+                                    Text(
+                                      '生日 ${member.birthday}',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        color: theme.inkMuted,
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (mergedTags.isNotEmpty) ...[
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: [
+                          for (final tag in mergedTags.take(6))
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: theme.selectedBackground,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                tag,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: theme.selected,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                              ),
                             ),
-                          );
-                        },
+                        ],
                       ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  // ---------- 充值记录查询视图 ----------
-
-  Widget _rechargeLogsView() {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _logsHeader(),
-        const SizedBox(height: 12),
-        _logsFilter(),
-        const SizedBox(height: 12),
-        Expanded(child: _logsTable()),
-        const SizedBox(height: 8),
-        _logsPagination(),
-      ],
-    );
-  }
-
-  Widget _logsHeader() {
-    return Row(
-      children: [
-        OutlinedButton(
-          key: const Key('recharge-logs-back-button'),
-          onPressed: _backFromLogs,
-          child: const Text('← 返回'),
-        ),
-        const SizedBox(width: 16),
-        const Text(
-          '充值记录',
-          style: TextStyle(fontSize: 28, fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(width: 12),
-        Text(
-          '输入手机号单查某会员；留空并选择时间范围可查全部充值',
-          style: TextStyle(fontSize: 14, color: context.cashier.inkMuted),
-        ),
-      ],
-    );
-  }
-
-  Widget _logsFilter() {
-    Widget dateChip(String label, DateTime? value, VoidCallback onTap) {
-      final text = value == null ? '未选择' : _date('${value.year.toString().padLeft(4, '0')}-${value.month.toString().padLeft(2, '0')}-${value.day.toString().padLeft(2, '0')}');
-      return OutlinedButton.icon(
-        onPressed: _logLoading ? null : onTap,
-        icon: const Icon(Icons.calendar_today, size: 16),
-        label: Text('$label：$text'),
-      );
-    }
-
-    return CashierCard(
-      padding: const EdgeInsets.all(16),
-      child: Wrap(
-        spacing: 12,
-        runSpacing: 12,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          SizedBox(
-            width: 220,
-            height: 48,
-            child: TextField(
-              key: const Key('recharge-logs-phone-input'),
-              controller: _logPhoneController,
-              enabled: !_logLoading,
-              keyboardType: TextInputType.phone,
-              maxLength: 11,
-              onSubmitted: (_) => _searchRechargeLogs(),
-              decoration: const InputDecoration(
-                hintText: '会员手机号（可空）',
-                counterText: '',
-                border: OutlineInputBorder(),
-                isDense: true,
-                contentPadding: EdgeInsets.symmetric(vertical: 12, horizontal: 12),
-              ),
-            ),
-          ),
-          dateChip('开始', _logStart, () => _pickLogDate(isStart: true)),
-          dateChip('结束', _logEnd, () => _pickLogDate(isStart: false)),
-          CashierActionButton(
-            key: const Key('recharge-logs-search-button'),
-            label: '查询',
-            onPressed: _searchRechargeLogs,
-            busy: _logLoading && !_logLoaded,
-            minimumWidth: 120,
-            height: 48,
-          ),
-          TextButton(
-            onPressed: _logLoading
-                ? null
-                : () {
-                    setState(() {
-                      _logPhoneController.clear();
-                      _logStart = null;
-                      _logEnd = null;
-                      _logPage = 1;
-                    });
-                    _loadRechargeLogs();
-                  },
-            child: const Text('重置'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  static const _logHeaderLabels = [
-    '时间',
-    '会员',
-    '手机号',
-    '充值本金',
-    '赠送金额',
-    '到账合计',
-    '渠道',
-  ];
-  static const _logHeaderFlex = [13, 10, 11, 9, 9, 9, 8];
-
-  Widget _logsTable() {
-    if (_logLoading && !_logLoaded) {
-      return const CashierCard(
-        child: CashierStateView(
-          state: CashierViewState.loading,
-          title: '正在加载充值记录',
-          message: '请稍候',
-        ),
-      );
-    }
-    if (_logError != null && !_logLoaded) {
-      return CashierCard(
-        child: CashierStateView(
-          state: CashierViewState.error,
-          title: _logError!,
-          message: '请重试',
-          actionLabel: '重试',
-          onAction: _loadRechargeLogs,
-        ),
-      );
-    }
-    if (!_logLoaded || _logRows.isEmpty) {
-      return const CashierCard(
-        child: CashierStateView(
-          state: CashierViewState.empty,
-          title: '暂无充值记录',
-          message: '输入手机号或选择时间范围后点击「查询」',
-        ),
-      );
-    }
-    return CashierCard(
-      padding: EdgeInsets.zero,
-      child: Column(
-        children: [
-          _logTableHeader(),
-          const Divider(height: 1),
-          Expanded(
-            child: ListView.separated(
-              itemCount: _logRows.length,
-              separatorBuilder: (_, __) => const Divider(height: 1),
-              itemBuilder: (context, index) => _logRow(_logRows[index], index),
-            ),
-          ),
-          if (_logLoading) const LinearProgressIndicator(minHeight: 2),
-        ],
-      ),
-    );
-  }
-
-  Widget _logTableHeader() {
-    return Container(
-      height: 48,
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      color: context.cashier.row,
-      child: Row(
-        children: [
-          for (var i = 0; i < _logHeaderLabels.length; i++)
-            Expanded(
-              flex: _logHeaderFlex[i],
-              child: Text(
-                _logHeaderLabels[i],
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: context.cashier.inkMuted,
+                    ],
+                  ],
                 ),
               ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _logRow(RechargeLogRow row, int index) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-      color: index.isEven ? context.cashier.row : Colors.transparent,
-      child: Row(
-        children: [
-          Expanded(
-            flex: _logHeaderFlex[0],
-            child: Text(
-              row.payTime,
-              style: const TextStyle(fontSize: 14),
-            ),
-          ),
-          Expanded(
-            flex: _logHeaderFlex[1],
-            child: Text(
-              row.name.isEmpty ? '—' : row.name,
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          Expanded(
-            flex: _logHeaderFlex[2],
-            child: Text(
-              row.phone.isEmpty ? '—' : maskedPhone(row.phone),
-              style: const TextStyle(fontSize: 14),
-            ),
-          ),
-          Expanded(
-            flex: _logHeaderFlex[3],
-            child: Text(_money(row.rechargeAmount), style: const TextStyle(fontSize: 14)),
-          ),
-          Expanded(
-            flex: _logHeaderFlex[4],
-            child: Text(_money(row.giftAmount), style: const TextStyle(fontSize: 14)),
-          ),
-          Expanded(
-            flex: _logHeaderFlex[5],
-            child: Text(
-              _money(row.totalAmount),
-              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
-            ),
-          ),
-          Expanded(
-            flex: _logHeaderFlex[6],
-            child: Text(_channelLabel(row.channel), style: const TextStyle(fontSize: 14)),
-          ),
-        ],
-      ),
-    );
-  }
-
-  String _channelLabel(String channel) {
-    switch (channel) {
-      case 'wechat':
-        return '微信支付';
-      case 'admin':
-        return '后台充值';
-      default:
-        return channel.isEmpty ? '—' : channel;
-    }
-  }
-
-  int get _logTotalPages =>
-      _logTotal == 0 ? 1 : ((_logTotal + _logPageSize - 1) ~/ _logPageSize);
-
-  Widget _logsPagination() {
-    if (!_logLoaded) return const SizedBox.shrink();
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.end,
-      children: [
-        Text(
-          '共 $_logTotal 条充值记录 · 第 $_logPage/$_logTotalPages 页',
-          style: TextStyle(fontSize: 14, color: context.cashier.inkMuted),
-        ),
-        const SizedBox(width: 12),
-        OutlinedButton(
-          key: const Key('recharge-logs-prev'),
-          onPressed: _logPage > 1 && !_logLoading
-              ? () => _goLogPage(_logPage - 1)
-              : null,
-          child: const Text('上一页'),
-        ),
-        const SizedBox(width: 8),
-        OutlinedButton(
-          key: const Key('recharge-logs-next'),
-          onPressed: _logPage < _logTotalPages && !_logLoading
-              ? () => _goLogPage(_logPage + 1)
-              : null,
-          child: const Text('下一页'),
-        ),
-      ],
-    );
-  }
-
-  // ---------- 图2 会员详情页 ----------
-
-  Widget _detailView() {
-    final Widget body;
-    if (_detailLoading && _profile == null) {
-      body = const CashierCard(
-        child: CashierStateView(
-          state: CashierViewState.loading,
-          title: '正在加载会员详情',
-          message: '请稍候',
-        ),
-      );
-    } else if (_detailError != null && _profile == null) {
-      body = CashierCard(
-        child: CashierStateView(
-          state: CashierViewState.error,
-          title: _detailError!,
-          message: '请重试',
-          actionLabel: '重试',
-          onAction: () => _loadDetail(_detailPhone ?? ''),
-        ),
-      );
-    } else {
-      final profile = _profile;
-      body = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const SizedBox(height: 4),
-          Expanded(
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (profile != null) ...[
-                    _profileBanner(profile),
-                    const SizedBox(height: 12),
-                    _metricRow(profile),
-                    const SizedBox(height: 16),
-                    _memberStatsCard(profile),
-                  ],
-                  const SizedBox(height: 16),
-                  _consumptionCard(),
-                  const SizedBox(height: 16),
-                  _rechargeCard(),
-                ],
-              ),
-            ),
-          ),
-        ],
-      );
-    }
-    // 顶部栏（含返回按钮）在加载/失败/正常三种状态始终渲染，避免服务器
-    // 处理失败或长时间无响应时页面卡住且无法返回列表。
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _detailHeader(_profile),
-        const SizedBox(height: 12),
-        Expanded(child: body),
-      ],
-    );
-  }
-
-  Widget _detailHeader(CashierMemberProfile? profile) {
-    final member = profile?.member;
-    return Row(
-      children: [
-        OutlinedButton(
-          key: const Key('member-back-button'),
-          onPressed: _backToList,
-          child: const Text('← 返回'),
-        ),
-        const SizedBox(width: 16),
-        const Text(
-          '会员详情',
-          style: TextStyle(fontSize: 28, fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(width: 16),
-        if (member != null)
-          Text(
-            '会员编号 VIP-${member.id}',
-            key: const Key('member-detail-code'),
-            style: TextStyle(
-              fontSize: 15,
-              color: context.cashier.inkMuted,
-            ),
-          ),
-        const Spacer(),
-        if (widget.canBindOrder &&
-            _hasUnsettledOrder &&
-            member != null &&
-            member.hasOpenid) ...[
-          CashierActionButton(
-            label: '绑定当前订单',
-            onPressed: _bind,
-            minimumWidth: 180,
-            height: 48,
-          ),
-          const SizedBox(width: 12),
-        ],
-        if (widget.canRecharge && member != null && member.hasOpenid) ...[
-          CashierActionButton(
-            label: '储值',
-            onPressed: _recharge,
-            minimumWidth: 120,
-            height: 48,
-          ),
-        ],
-      ],
-    );
-  }
-
-  /// 档案横幅：头像 + 姓名/等级徽章 + 手机号 + 绑定状态（详情页主身份区）
-  Widget _profileBanner(CashierMemberProfile profile) {
-    final member = profile.member;
-    return CashierCard(
-      key: const Key('member-info-card'),
-      padding: const EdgeInsets.all(24),
-      child: Row(
-        children: [
-          _AvatarBadge(name: member.name, size: 72, fontSize: 28),
-          const SizedBox(width: 20),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+              const SizedBox(width: 20),
+              Expanded(
+                flex: 7,
+                child: Row(
                   children: [
-                    Flexible(
-                      child: Text(
-                        member.name,
-                        overflow: TextOverflow.ellipsis,
-                        style: const TextStyle(
-                          fontSize: 26,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
+                    _KpiCard(
+                      label: '储值余额',
+                      value: _money(member.balance),
+                      sub: '账户可用储值',
+                      highlight: true,
+                      theme: theme,
                     ),
                     const SizedBox(width: 10),
-                    _LevelBadge(level: member.level),
+                    _KpiCard(
+                      label: '可用积分',
+                      value: '${member.points}',
+                      sub: 'ID #${member.id}',
+                      theme: theme,
+                    ),
+                    const SizedBox(width: 10),
+                    _KpiCard(
+                      label: '可用优惠券',
+                      value: '$usableCouponCount 张',
+                      sub: member.hasOpenid ? '可查看明细' : '未绑微信',
+                      theme: theme,
+                    ),
+                    const SizedBox(width: 10),
+                    _KpiCard(
+                      label: '累计消费',
+                      value: _money(profile.consumeAmount ?? profile.totalAmount),
+                      sub:
+                          '${profile.orderCount} 笔 · 均价 ${_money(profile.avgOrderValue)}',
+                      theme: theme,
+                    ),
                   ],
                 ),
-                const SizedBox(height: 6),
-                Builder(
-                  builder: (context) {
-                    final cleanPhone = member.phone.trim();
-                    final isUnmasked =
-                        _unmaskedMemberPhones.contains(cleanPhone);
-                    return Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          isUnmasked ? cleanPhone : maskedPhone(cleanPhone),
-                          key: const Key('member-detail-phone-text'),
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight:
-                                isUnmasked ? FontWeight.w700 : FontWeight.w500,
-                            letterSpacing: 0.5,
-                            color: isUnmasked
-                                ? const Color(0xFF38BDF8)
-                                : context.cashier.inkMuted,
-                          ),
-                        ),
-                        if (cleanPhone.isNotEmpty) ...[
-                          const SizedBox(width: 6),
-                          Tooltip(
-                            message: isUnmasked
-                                ? '隐藏完整手机号'
-                                : '查看完整手机号 (需权限)',
-                            child: InkWell(
-                              key: const Key(
-                                'member-detail-toggle-phone-mask-btn',
-                              ),
-                              borderRadius: BorderRadius.circular(6),
-                              onTap: () => _togglePhoneMask(
-                                cleanPhone,
-                                member.name,
-                                member.id,
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.all(8),
-                                child: Icon(
-                                  isUnmasked
-                                      ? Icons.visibility_outlined
-                                      : Icons.visibility_off_outlined,
-                                  size: 18,
-                                  color: isUnmasked
-                                      ? const Color(0xFF38BDF8)
-                                      : context.cashier.inkMuted,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Tooltip(
-                            message: '复制手机号',
-                            child: InkWell(
-                              key: const Key('member-detail-copy-phone-btn'),
-                              borderRadius: BorderRadius.circular(6),
-                              onTap: () => _copyPhone(
-                                cleanPhone,
-                                member.name,
-                                member.id,
-                              ),
-                              child: Padding(
-                                padding: const EdgeInsets.all(8),
-                                child: Icon(
-                                  Icons.copy_rounded,
-                                  size: 18,
-                                  color: isUnmasked
-                                      ? const Color(0xFF38BDF8)
-                                      : context.cashier.inkMuted,
-                                ),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    );
-                  },
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // 下一步操作区
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+          decoration: BoxDecoration(
+            color: theme.surface,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: theme.border),
+          ),
+          child: Row(
+            children: [
+              Text(
+                '当前会员可执行操作：',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: theme.inkMuted,
                 ),
-                if (!member.hasOpenid) ...[
-                  const SizedBox(height: 12),
-                  const CashierStatusBadge(
-                    label: '该会员尚未完成账户绑定',
-                    variant: CashierStatusBadgeVariant.warning,
+              ),
+              const Spacer(),
+              ElevatedButton.icon(
+                key: const Key('member-action-recharge-btn'),
+                onPressed: _openRecharge,
+                icon: const Icon(Icons.account_balance_wallet, size: 18),
+                label: const Text('会员充值'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: theme.selected,
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size(116, 40),
+                ),
+              ),
+              const SizedBox(width: 10),
+              ElevatedButton.icon(
+                key: const Key('member-action-grant-coupon-btn'),
+                onPressed: _openTargetedCouponGrant,
+                icon: const Icon(Icons.confirmation_number, size: 18),
+                label: const Text('定向赠券'),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: theme.success,
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size(116, 40),
+                ),
+              ),
+              if (widget.canBindOrder && widget.currentOrderId != null) ...[
+                const SizedBox(width: 10),
+                OutlinedButton.icon(
+                  key: const Key('member-action-bind-order-btn'),
+                  onPressed: _openBindOrder,
+                  icon: const Icon(Icons.link, size: 18),
+                  label: Text(
+                    '绑定订单 (${widget.currentTableNumber?.isNotEmpty == true ? widget.currentTableNumber : widget.currentOrderNo ?? '#${widget.currentOrderId}'})',
                   ),
-                ],
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: const Size(130, 40),
+                  ),
+                ),
+              ],
+              const SizedBox(width: 10),
+              OutlinedButton.icon(
+                onPressed: () => _loadMemberWorkspace(member.phone),
+                icon: const Icon(Icons.refresh, size: 18),
+                label: const Text('刷新数据'),
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(100, 40),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+
+        // 明细选项卡
+        Expanded(
+          child: Container(
+            decoration: BoxDecoration(
+              color: theme.surface,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: theme.border),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  decoration: BoxDecoration(
+                    color: theme.canvas,
+                    borderRadius: const BorderRadius.vertical(
+                      top: Radius.circular(12),
+                    ),
+                    border: Border(bottom: BorderSide(color: theme.border)),
+                  ),
+                  child: Row(
+                    children: [
+                      _TabButton(
+                        key: const Key('member-tab-consumption'),
+                        label: '消费记录 (${_consumption.length})',
+                        active: _activeTab == _DetailTab.consumption,
+                        theme: theme,
+                        onTap: () =>
+                            setState(() => _activeTab = _DetailTab.consumption),
+                      ),
+                      _TabButton(
+                        key: const Key('member-tab-recharge'),
+                        label: '充值记录 (${_recharges.length})',
+                        active: _activeTab == _DetailTab.recharge,
+                        theme: theme,
+                        onTap: () =>
+                            setState(() => _activeTab = _DetailTab.recharge),
+                      ),
+                      _TabButton(
+                        key: const Key('member-tab-coupons'),
+                        label: '持有优惠券 (${_memberCoupons.length})',
+                        active: _activeTab == _DetailTab.coupons,
+                        theme: theme,
+                        onTap: () =>
+                            setState(() => _activeTab = _DetailTab.coupons),
+                      ),
+                    ],
+                  ),
+                ),
+                Expanded(child: _buildActiveTabBody(theme, member)),
               ],
             ),
           ),
-          if (member.hasOpenid)
-            const CashierStatusBadge(
-              label: '已绑定账户',
-              variant: CashierStatusBadgeVariant.success,
-            ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
-  /// 详情指标行：储值余额 / 可用积分 / 等级权益（≥1100 并排，窄屏纵向）
-  Widget _metricRow(CashierMemberProfile profile) {
-    final member = profile.member;
-    final cards = [
-      _metricCard(
-        key: const Key('member-level-card'),
-        label: '储值余额',
-        value: _money(member.balance),
-        note: '可用余额',
-      ),
-      _metricCard(
-        key: const Key('member-points-card'),
-        label: '可用积分',
-        value: '${_count(member.points)}分',
-        note: '本月新增 —',
-      ),
-      _metricCard(
-        label: '等级权益',
-        value: memberLevelLabel(member.level),
-        note: '折扣 —',
-      ),
-    ];
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        if (constraints.maxWidth >= 1100) {
-          return Row(
-            children: [
-              for (var i = 0; i < cards.length; i++) ...[
-                if (i > 0) const SizedBox(width: 12),
-                Expanded(child: cards[i]),
-              ],
-            ],
-          );
+  Widget _buildActiveTabBody(CashierTokens theme, CashierMember member) {
+    switch (_activeTab) {
+      case _DetailTab.consumption:
+        if (_consumption.isEmpty) {
+          return _EmptyRecords(message: '该会员暂无消费记录', theme: theme);
         }
         return Column(
           children: [
-            for (var i = 0; i < cards.length; i++) ...[
-              if (i > 0) const SizedBox(height: 12),
-              cards[i],
-            ],
-          ],
-        );
-      },
-    );
-  }
-
-  Widget _metricCard({
-    Key? key,
-    required String label,
-    required String value,
-    required String note,
-  }) {
-    return CashierCard(
-      key: key,
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            label,
-            style: TextStyle(
-              fontSize: 14,
-              color: context.cashier.inkMuted,
-            ),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            value,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            note,
-            style: TextStyle(
-              fontSize: 13,
-              color: context.cashier.inkMuted,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _memberStatsCard(CashierMemberProfile profile) {
-    // D023 统计字段：后端画像接口后期补齐，null 时展示占位 '—'
-    final consume = profile.consumeAmount;
-    final lastTime = profile.lastConsumeTime;
-    final invites = profile.inviteRegisteredCount;
-    final coupons = profile.availableCouponCount;
-    return CashierCard(
-      key: const Key('member-stats-card'),
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            '消费统计',
-            style: TextStyle(fontSize: 16, color: context.cashier.inkMuted),
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: _statItem(
-                  '累计消费',
-                  consume == null ? '—' : _money(consume),
-                  icon: Icons.account_balance_wallet_outlined,
-                ),
-              ),
-              Expanded(
-                child: _statItem(
-                  '最近消费',
-                  lastTime == null ? '—' : _date(lastTime),
-                  icon: Icons.schedule_rounded,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Expanded(
-                child: _statItem(
-                  '邀请注册',
-                  invites == null ? '—' : _count(invites),
-                  icon: Icons.group_add_outlined,
-                ),
-              ),
-              Expanded(
-                child: _statItem(
-                  '可用券',
-                  coupons == null ? '—' : _count(coupons),
-                  icon: Icons.confirmation_number_outlined,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _statItem(
-    String label,
-    String value, {
-    required IconData icon,
-  }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      decoration: BoxDecoration(
-        color: context.cashier.canvas,
-        borderRadius: BorderRadius.circular(10),
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 34,
-            height: 34,
-            decoration: BoxDecoration(
-              color: context.cashier.selectedBackground,
-              borderRadius: BorderRadius.circular(8),
-            ),
-            child: Icon(icon, size: 18, color: context.cashier.selected),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: context.cashier.inkMuted,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  value,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontSize: 17,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
+            _RecordHeaderRow(
+              theme: theme,
+              columns: const [
+                ('订单号', 3),
+                ('消费时间', 3),
+                ('桌台 / 类型', 2),
+                ('支付方式', 2),
+                ('实付金额', 2),
+                ('操作', 2),
               ],
             ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _consumptionCard() {
-    return CashierCard(
-      key: const Key('member-consumption-card'),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            '消费记录',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '积分变动按实付金额 1:1 反积分（四舍五入）；余额变动仅在储值/余额支付时扣减，其余显示 —',
-            style: TextStyle(fontSize: 13, color: context.cashier.inkMuted),
-          ),
-          const SizedBox(height: 12),
-          const _RecordTableHeader(
-            columns: ['时间', '金额', '支付方式', '积分变动', '余额变动'],
-            flexes: [11, 8, 8, 7, 9],
-          ),
-          const Divider(height: 1),
-          if (_consumption.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(24),
-              child: Center(child: Text('暂无消费记录')),
-            )
-          else
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 340),
+            Expanded(
               child: ListView.separated(
-                shrinkWrap: true,
                 itemCount: _consumption.length,
-                separatorBuilder: (_, __) => const Divider(height: 1),
+                separatorBuilder: (_, __) =>
+                    Divider(height: 1, color: theme.border),
                 itemBuilder: (context, index) {
-                  final item = _consumption[index];
-                  return _RecordRow(
-                    cells: [
-                      _date(item.paidAt),
-                      _money(item.amount),
-                      item.paymentMethod.isEmpty ? '—' : item.paymentMethod,
-                      item.amount > 0 ? '+${item.amount.round()}' : '—',
-                      _isBalancePayment(item.paymentMethod)
-                          ? '-${_money(item.amount)}'
-                          : '—',
-                    ],
+                  final rec = _consumption[index];
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          flex: 3,
+                          child: Text(
+                            rec.orderNo,
+                            style: const TextStyle(fontWeight: FontWeight.w500),
+                          ),
+                        ),
+                        Expanded(
+                          flex: 3,
+                          child: Text(
+                            rec.paidAt,
+                            style: TextStyle(color: theme.inkMuted),
+                          ),
+                        ),
+                        Expanded(
+                          flex: 2,
+                          child: Text(
+                            rec.tableNumber.isNotEmpty
+                                ? '${rec.tableNumber}${rec.orderType.isNotEmpty ? '（${rec.orderType}）' : ''}'
+                                : (rec.orderType.isNotEmpty
+                                    ? rec.orderType
+                                    : '-'),
+                          ),
+                        ),
+                        Expanded(
+                          flex: 2,
+                          child: Text(rec.paymentMethod),
+                        ),
+                        Expanded(
+                          flex: 2,
+                          child: Text(
+                            _money(rec.amount),
+                            style: const TextStyle(fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        Expanded(
+                          flex: 2,
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton(
+                              onPressed: () => _openConsumptionDetail(rec),
+                              child: const Text('查看菜品明细'),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   );
                 },
               ),
             ),
-        ],
-      ),
-    );
-  }
+          ],
+        );
 
-  Widget _rechargeCard() {
-    final member = _profile?.member;
-    return CashierCard(
-      key: const Key('member-recharge-card'),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            '充值记录',
-            style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 4),
-          Text(
-            '当前余额为会员最新余额，仅首行展示',
-            style: TextStyle(fontSize: 13, color: context.cashier.inkMuted),
-          ),
-          const SizedBox(height: 12),
-          const _RecordTableHeader(
-            columns: ['时间', '充值金额', '到账金额', '当前余额'],
-            flexes: [11, 8, 8, 8],
-          ),
-          const Divider(height: 1),
-          if (_recharges.isEmpty)
-            const Padding(
-              padding: EdgeInsets.all(24),
-              child: Center(child: Text('暂无充值记录')),
-            )
-          else
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 340),
+      case _DetailTab.recharge:
+        if (_recharges.isEmpty) {
+          return _EmptyRecords(message: '该会员暂无充值记录', theme: theme);
+        }
+        return Column(
+          children: [
+            _RecordHeaderRow(
+              theme: theme,
+              columns: const [
+                ('充值时间', 3),
+                ('充值单号', 3),
+                ('充值渠道', 2),
+                ('充值本金', 2),
+                ('赠送金额', 2),
+                ('合计到账', 2),
+                ('状态', 2),
+              ],
+            ),
+            Expanded(
               child: ListView.separated(
-                shrinkWrap: true,
                 itemCount: _recharges.length,
-                separatorBuilder: (_, __) => const Divider(height: 1),
+                separatorBuilder: (_, __) =>
+                    Divider(height: 1, color: theme.border),
                 itemBuilder: (context, index) {
-                  final item = _recharges[index];
-                  return _RecordRow(
-                    cells: [
-                      _date(item.createdAt),
-                      _money(item.principalAmount),
-                      _money(item.totalAmount),
-                      index == 0 && member != null
-                          ? _money(member.balance)
-                          : '—',
-                    ],
+                  final rec = _recharges[index];
+                  final isDeduct = rec.isDeduct;
+                  final statusInfo = _localizedRechargeStatus(rec.status, theme);
+                  final channelText = isDeduct
+                      ? '余额扣减'
+                      : _rechargeChannelWithMethod(
+                          rec.channel,
+                          rec.paymentMethod,
+                        );
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(flex: 3, child: Text(rec.createdAt)),
+                        Expanded(
+                          flex: 3,
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                rec.orderNo.isEmpty ? '-' : rec.orderNo,
+                                style: TextStyle(color: theme.inkMuted),
+                              ),
+                              if (rec.remark.isNotEmpty)
+                                Text(
+                                  rec.remark,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: isDeduct
+                                        ? theme.danger
+                                        : theme.inkMuted,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                            ],
+                          ),
+                        ),
+                        Expanded(
+                          flex: 2,
+                          child: Text(
+                            channelText,
+                            style: isDeduct
+                                ? TextStyle(
+                                    color: theme.danger,
+                                    fontWeight: FontWeight.w700,
+                                  )
+                                : null,
+                          ),
+                        ),
+                        Expanded(
+                          flex: 2,
+                          child: Text(
+                            isDeduct
+                                ? '-${_money(rec.principalAmount.abs())}'
+                                : _money(rec.principalAmount),
+                            style: isDeduct
+                                ? TextStyle(color: theme.danger)
+                                : null,
+                          ),
+                        ),
+                        Expanded(
+                          flex: 2,
+                          child: Text(_money(rec.giftAmount)),
+                        ),
+                        Expanded(
+                          flex: 2,
+                          child: Text(
+                            isDeduct
+                                ? '-${_money(rec.totalAmount.abs())}'
+                                : _money(rec.totalAmount),
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              color: isDeduct ? theme.danger : null,
+                            ),
+                          ),
+                        ),
+                        Expanded(
+                          flex: 2,
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: statusInfo.$2,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                statusInfo.$1,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: statusInfo.$3,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
                   );
                 },
               ),
             ),
-        ],
-      ),
-    );
-  }
+          ],
+        );
 
-  bool _isBalancePayment(String method) {
-    final text = method.toLowerCase();
-    return method.contains('余额') ||
-        method.contains('储值') ||
-        text.contains('balance') ||
-        method.contains('会员卡');
+      case _DetailTab.coupons:
+        if (!member.hasOpenid) {
+          return _EmptyRecords(
+            message: '该会员未绑定微信 OpenID，暂无法查询微信卡券明细',
+            theme: theme,
+          );
+        }
+        if (_memberCoupons.isEmpty) {
+          return _EmptyRecords(message: '该会员暂无优惠券记录', theme: theme);
+        }
+        return Column(
+          children: [
+            _RecordHeaderRow(
+              theme: theme,
+              columns: const [
+                ('优惠券名称', 3),
+                ('优惠/门槛', 3),
+                ('领取时间', 2),
+                ('有效期至', 2),
+                ('状态', 2),
+              ],
+            ),
+            Expanded(
+              child: ListView.separated(
+                itemCount: _memberCoupons.length,
+                separatorBuilder: (_, __) =>
+                    Divider(height: 1, color: theme.border),
+                itemBuilder: (context, index) {
+                  final c = _memberCoupons[index];
+                  final isUnused = c.status == 0;
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          flex: 3,
+                          child: Text(
+                            c.couponName,
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        Expanded(
+                          flex: 3,
+                          child: Text(
+                            c.minAmount > 0
+                                ? '满${c.minAmount.toStringAsFixed(0)}可用 / 面值${c.discountValue}'
+                                : '面值 ${c.discountValue}',
+                          ),
+                        ),
+                        Expanded(
+                          flex: 2,
+                          child: Text(
+                            c.getTime.isEmpty ? '-' : c.getTime,
+                            style: TextStyle(color: theme.inkMuted),
+                          ),
+                        ),
+                        Expanded(
+                          flex: 2,
+                          child: Text(
+                            c.expireTime.isEmpty ? '-' : c.expireTime,
+                            style: TextStyle(color: theme.inkMuted),
+                          ),
+                        ),
+                        Expanded(
+                          flex: 2,
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isUnused
+                                    ? theme.successBackground
+                                    : theme.canvas,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              child: Text(
+                                c.statusLabel,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: isUnused
+                                      ? theme.success
+                                      : theme.inkMuted,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        );
+    }
   }
 }
 
-/// 头像圆标：取姓名首字符，深蓝底白字。
-class _AvatarBadge extends StatelessWidget {
-  const _AvatarBadge({required this.name, this.size = 34, this.fontSize = 14});
+class _LockedCapabilityTile extends StatelessWidget {
+  const _LockedCapabilityTile({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.theme,
+  });
 
-  final String name;
-  final double size;
-  final double fontSize;
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final CashierTokens theme;
 
   @override
   Widget build(BuildContext context) {
-    final initial = name.trim().isEmpty ? '?' : name.trim().characters.first;
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
+        decoration: BoxDecoration(
+          color: theme.canvas,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Column(
+          children: [
+            Icon(icon, size: 22, color: theme.inkMuted),
+            const SizedBox(height: 6),
+            Text(
+              title,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: theme.ink,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              subtitle,
+              style: TextStyle(fontSize: 11, color: theme.inkMuted),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _KpiCard extends StatelessWidget {
+  const _KpiCard({
+    required this.label,
+    required this.value,
+    required this.sub,
+    required this.theme,
+    this.highlight = false,
+  });
+
+  final String label;
+  final String value;
+  final String sub;
+  final CashierTokens theme;
+  final bool highlight;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: highlight ? theme.selectedBackground : theme.canvas,
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: highlight ? theme.selected.withValues(alpha: 0.3) : theme.border,
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(label, style: TextStyle(fontSize: 12, color: theme.inkMuted)),
+            const SizedBox(height: 6),
+            Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 20,
+                fontWeight: FontWeight.w700,
+                color: highlight ? theme.selected : theme.ink,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              sub,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11, color: theme.inkMuted),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TabButton extends StatelessWidget {
+  const _TabButton({
+    super.key,
+    required this.label,
+    required this.active,
+    required this.theme,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool active;
+  final CashierTokens theme;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+        decoration: BoxDecoration(
+          color: active ? theme.surface : Colors.transparent,
+          border: Border(
+            bottom: BorderSide(
+              color: active ? theme.selected : Colors.transparent,
+              width: 2.5,
+            ),
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 14,
+            fontWeight: FontWeight.w600,
+            color: active ? theme.selected : theme.inkMuted,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RecordHeaderRow extends StatelessWidget {
+  const _RecordHeaderRow({required this.theme, required this.columns});
+
+  final CashierTokens theme;
+  final List<(String, int)> columns;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        color: theme.canvas,
+        border: Border(bottom: BorderSide(color: theme.border)),
+      ),
+      child: Row(
+        children: [
+          for (final (title, flex) in columns)
+            Expanded(
+              flex: flex,
+              child: Text(
+                title,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: theme.inkMuted,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _EmptyRecords extends StatelessWidget {
+  const _EmptyRecords({required this.message, required this.theme});
+
+  final String message;
+  final CashierTokens theme;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.inbox_outlined, size: 42, color: theme.inkMuted),
+          const SizedBox(height: 10),
+          Text(message, style: TextStyle(color: theme.inkMuted, fontSize: 14)),
+        ],
+      ),
+    );
+  }
+}
+
+class _AvatarBadge extends StatelessWidget {
+  const _AvatarBadge({required this.name, this.size = 44});
+
+  final String name;
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final ch = name.trim().isNotEmpty ? name.trim().substring(0, 1) : '会';
     return Container(
       width: size,
       height: size,
-      alignment: Alignment.center,
       decoration: BoxDecoration(
         color: context.cashier.selected,
-        shape: BoxShape.circle,
+        borderRadius: BorderRadius.circular(12),
       ),
+      alignment: Alignment.center,
       child: Text(
-        initial,
+        ch,
         style: TextStyle(
           color: Colors.white,
-          fontSize: fontSize,
+          fontSize: size * 0.42,
           fontWeight: FontWeight.w700,
         ),
       ),
@@ -2478,130 +1818,41 @@ class _AvatarBadge extends StatelessWidget {
   }
 }
 
-/// 等级徽章：0=普通(灰) 1=白银(蓝) 2=黄金(金) 3=铂金(绿)，未知为「—」。
 class _LevelBadge extends StatelessWidget {
   const _LevelBadge({required this.level});
 
   final int? level;
 
+  String get _label {
+    switch (level) {
+      case 1:
+        return '白银会员';
+      case 2:
+        return '黄金会员';
+      case 3:
+        return '铂金会员';
+      default:
+        return '普通会员';
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
-    final (Color bg, Color border, Color fg, String label) = switch (level) {
-      0 => (
-          context.cashier.subtle,
-          context.cashier.border,
-          context.cashier.inkMuted,
-          '普通会员'
-        ),
-      1 => (
-          const Color(0x1a3b82f6),
-          const Color(0x4d3b82f6),
-          const Color(0xff60a5fa),
-          '白银会员'
-        ),
-      2 => (
-          const Color(0x1af59e0b),
-          const Color(0x4df59e0b),
-          const Color(0xfffbbf24),
-          '黄金会员'
-        ),
-      3 => (
-          const Color(0x1a10b981),
-          const Color(0x4d10b981),
-          const Color(0xff34d399),
-          '铂金会员'
-        ),
-      _ => (
-          context.cashier.subtle,
-          context.cashier.border,
-          context.cashier.inkMuted,
-          '—'
-        ),
-    };
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: border, width: 1),
+        color: const Color(0xFFFEF3C7),
+        borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
-        label,
-        style: TextStyle(
-          fontSize: 15,
-          fontWeight: FontWeight.w700,
-          color: fg,
-          height: 1.1,
+        _label,
+        style: const TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: Color(0xFFB45309),
         ),
       ),
     );
-  }
-}
-
-class _RecordTableHeader extends StatelessWidget {
-  const _RecordTableHeader({required this.columns, required this.flexes});
-
-  final List<String> columns;
-  final List<int> flexes;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 48,
-      color: context.cashier.row,
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: Row(
-        children: [
-          for (var i = 0; i < columns.length; i++)
-            Expanded(
-              flex: flexes[i],
-              child: Text(
-                columns[i],
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w700,
-                  color: context.cashier.inkMuted,
-                ),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
-class _RecordRow extends StatelessWidget {
-  const _RecordRow({required this.cells});
-
-  final List<String> cells;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
-      child: Row(
-        children: [
-          for (var i = 0; i < cells.length; i++)
-            Expanded(
-              flex: _recordFlex(i, cells.length),
-              child: Text(
-                cells[i],
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 14),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
-  int _recordFlex(int index, int length) {
-    const tableFlex = [
-      [11, 8, 8, 7, 9],
-      [11, 8, 8, 8],
-    ];
-    if (length >= tableFlex[0].length) return tableFlex[0][index];
-    return tableFlex[1][index];
   }
 }
 
@@ -2613,6 +1864,7 @@ class _BindOrderDialog extends StatefulWidget {
     required this.orderNo,
     required this.tableNumber,
   });
+
   final CashierMemberRepository repository;
   final CashierMember member;
   final int orderId;
@@ -2628,7 +1880,6 @@ class _BindOrderDialogState extends State<_BindOrderDialog> {
   String? _error;
 
   Future<void> _submit() async {
-    if (_busy) return;
     setState(() {
       _busy = true;
       _error = null;
@@ -2640,61 +1891,61 @@ class _BindOrderDialogState extends State<_BindOrderDialog> {
       );
       if (mounted) Navigator.pop(context, true);
     } catch (error) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           _busy = false;
           _error = _message(error);
         });
+      }
     }
   }
 
   @override
-  Widget build(BuildContext context) => CashierDialogFrame(
-    title: '确认绑定当前订单',
-    height: 480,
-    busy: _busy,
-    onClose: () => Navigator.pop(context, false),
-    body: Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _DetailRow('会员姓名', widget.member.name),
-        _DetailRow('手机号', widget.member.phone),
-        _DetailRow('订单号', widget.orderNo),
-        _DetailRow('桌号', widget.tableNumber),
-        const _DetailRow('订单状态', '未结账'),
-        if (_error != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: Text(
-              _error!,
-              style: TextStyle(color: context.cashier.danger),
-            ),
-          ),
+  Widget build(BuildContext context) {
+    return CashierDialogFrame(
+      title: '绑定当前订单',
+      width: 520,
+      height: 360,
+      busy: _busy,
+      onClose: () => Navigator.pop(context, false),
+      body: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _DetailRow('会员姓名', widget.member.name),
+          _DetailRow('会员手机', widget.member.phone),
+          _DetailRow('当前订单', widget.orderNo),
+          if (widget.tableNumber.isNotEmpty)
+            _DetailRow('桌台号', widget.tableNumber),
+          if (_error != null) ...[
+            const SizedBox(height: 12),
+            Text(_error!, style: TextStyle(color: context.cashier.danger)),
+          ],
+        ],
+      ),
+      actions: [
+        CashierActionButton(
+          label: '取消',
+          variant: CashierActionButtonVariant.secondary,
+          onPressed: _busy ? null : () => Navigator.pop(context, false),
+        ),
+        CashierActionButton(
+          label: _busy ? '绑定中...' : '确认绑定',
+          onPressed: _busy ? null : _submit,
+        ),
       ],
-    ),
-    actions: [
-      CashierActionButton(
-        label: '取消',
-        onPressed: _busy ? null : () => Navigator.pop(context, false),
-        variant: CashierActionButtonVariant.secondary,
-        minimumWidth: 120,
-        height: 56,
-      ),
-      CashierActionButton(
-        label: '确认绑定',
-        onPressed: _submit,
-        busy: _busy,
-        minimumWidth: 150,
-        height: 56,
-      ),
-    ],
-  );
+    );
+  }
 }
 
 class _RechargeDialog extends StatefulWidget {
-  const _RechargeDialog({required this.repository, required this.member});
+  const _RechargeDialog({
+    required this.repository,
+    required this.member,
+    this.approvalToken,
+  });
   final CashierMemberRepository repository;
   final CashierMember member;
+  final String? approvalToken;
 
   @override
   State<_RechargeDialog> createState() => _RechargeDialogState();
@@ -2703,19 +1954,32 @@ class _RechargeDialog extends StatefulWidget {
 class _RechargeDialogState extends State<_RechargeDialog> {
   final _amount = TextEditingController();
   final _gift = TextEditingController(text: '0');
+  final _remark = TextEditingController();
+  late final String _idempotencyKey =
+      'pos-rch-${DateTime.now().microsecondsSinceEpoch}';
+  String _paymentMethod = 'CASH';
   bool _busy = false;
   bool _success = false;
   String? _error;
   double? _newBalance;
+  double? _principalBalance;
+  double? _giftBalance;
 
   double get _principal => double.tryParse(_amount.text) ?? 0;
   double get _giftAmount => double.tryParse(_gift.text) ?? 0;
-  bool get _valid => _principal >= 50 && _giftAmount >= 0;
+  bool get _valid =>
+      _principal.isFinite &&
+      _principal >= 50 &&
+      _principal <= 50000 &&
+      _giftAmount.isFinite &&
+      _giftAmount >= 0 &&
+      _giftAmount <= 50000;
 
   @override
   void dispose() {
     _amount.dispose();
     _gift.dispose();
+    _remark.dispose();
     super.dispose();
   }
 
@@ -2730,19 +1994,26 @@ class _RechargeDialogState extends State<_RechargeDialog> {
         phone: widget.member.phone,
         amount: _principal,
         giftAmount: _giftAmount,
+        paymentMethod: _paymentMethod,
+        idempotencyKey: _idempotencyKey,
+        remark: _remark.text.trim().isEmpty ? null : _remark.text.trim(),
+        approvalToken: widget.approvalToken,
       );
       if (!mounted) return;
       setState(() {
         _busy = false;
         _success = true;
         _newBalance = result.newBalance;
+        _principalBalance = result.principalBalance;
+        _giftBalance = result.giftBalance;
       });
     } catch (error) {
-      if (mounted)
+      if (mounted) {
         setState(() {
           _busy = false;
           _error = _message(error);
         });
+      }
     }
   }
 
@@ -2751,22 +2022,24 @@ class _RechargeDialogState extends State<_RechargeDialog> {
     if (_success) {
       return CashierDialogFrame(
         title: '充值成功',
-        width: 820,
-        height: 650,
-      body: Column(
-  
-
+        width: 580,
+        height: 480,
+        body: Column(
           children: [
             Icon(
               Icons.check_circle,
-              size: 88,
+              size: 72,
               color: context.cashier.success,
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
             _DetailRow('充值本金', _money(_principal)),
             _DetailRow('赠送金额', _money(_giftAmount)),
             _DetailRow('到账合计', _money(_principal + _giftAmount)),
             if (_newBalance != null) _DetailRow('最新余额', _money(_newBalance!)),
+            if (_principalBalance != null)
+              _DetailRow('本金余额', _money(_principalBalance!)),
+            if (_giftBalance != null)
+              _DetailRow('赠金余额', _money(_giftBalance!)),
           ],
         ),
         actions: [
@@ -2777,403 +2050,153 @@ class _RechargeDialogState extends State<_RechargeDialog> {
         ],
       );
     }
+
     return CashierDialogFrame(
       title: '会员充值',
-      width: 820,
-      height: 650,
+      width: 620,
+      height: 600,
       busy: _busy,
       onClose: () => Navigator.pop(context, false),
-      body: Column(
-
-
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            '${widget.member.name}  ${widget.member.phone}',
-            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
-          ),
-          Text(
-            '当前余额 ${_money(widget.member.balance)}',
-            style: TextStyle(
-              fontSize: 18,
-              color: context.cashier.inkMuted,
-            ),
-          ),
-          const SizedBox(height: 20),
-          TextField(
-            key: const Key('member-recharge-amount'),
-            controller: _amount,
-            enabled: !_busy,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            onChanged: (_) => setState(() {}),
-            decoration: InputDecoration(
-              labelText: '充值本金',
-              errorText: _amount.text.isNotEmpty && _principal < 50
-                  ? '充值本金不得低于 ¥50.00'
-                  : null,
-              border: const OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 12,
-            children: [
-              for (final value in const [50, 100, 200, 500])
-                ActionChip(
-                  label: Text('¥$value'),
-                  onPressed: _busy
-                      ? null
-                      : () {
-                          _amount.text = '$value';
-                          setState(() {});
-                        },
-                ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            key: const Key('member-recharge-gift'),
-            controller: _gift,
-            enabled: !_busy,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            onChanged: (_) => setState(() {}),
-            decoration: InputDecoration(
-              labelText: '赠送金额',
-              errorText: _giftAmount < 0 ? '赠送金额不得小于 0' : null,
-              border: const OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 20),
-          _DetailRow('本金', _money(_principal)),
-          _DetailRow('赠送', _money(_giftAmount)),
-          _DetailRow('到账合计', _money(_principal + _giftAmount)),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(
-                _error!,
-                style: TextStyle(color: context.cashier.danger),
-              ),
-            ),
-        ],
-      ),
-      actions: [
-        CashierActionButton(
-          label: '取消',
-          onPressed: _busy ? null : () => Navigator.pop(context, false),
-          variant: CashierActionButtonVariant.secondary,
-          minimumWidth: 120,
-          height: 56,
-        ),
-        CashierActionButton(
-          label: '确认充值',
-          onPressed: _valid ? _submit : null,
-          busy: _busy,
-          minimumWidth: 150,
-          height: 56,
-        ),
-      ],
-    );
-  }
-}
-
-/// 工具栏「储值」弹窗：先按手机号解析会员（真实画像），再充值。
-class _RechargeByPhoneDialog extends StatefulWidget {
-  const _RechargeByPhoneDialog({required this.repository, this.initialPhone});
-
-  final CashierMemberRepository repository;
-  final String? initialPhone;
-
-  @override
-  State<_RechargeByPhoneDialog> createState() => _RechargeByPhoneDialogState();
-}
-
-class _RechargeByPhoneDialogState extends State<_RechargeByPhoneDialog> {
-  final _phone = TextEditingController();
-  final _amount = TextEditingController();
-  final _gift = TextEditingController(text: '0');
-  bool _busy = false;
-  bool _loadingMember = false;
-  String? _phoneError;
-  String? _error;
-  bool _success = false;
-  double? _newBalance;
-  CashierMemberProfile? _profile;
-
-  @override
-  void initState() {
-    super.initState();
-    if (widget.initialPhone != null && widget.initialPhone!.isNotEmpty) {
-      _phone.text = widget.initialPhone!;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _resolveMember();
-      });
-    }
-  }
-
-  double get _principal => double.tryParse(_amount.text) ?? 0;
-  double get _giftAmount => double.tryParse(_gift.text) ?? 0;
-  bool get _valid => _profile != null && _principal >= 50 && _giftAmount >= 0;
-
-  @override
-  void dispose() {
-    _phone.dispose();
-    _amount.dispose();
-    _gift.dispose();
-    super.dispose();
-  }
-
-  Future<void> _resolveMember() async {
-    final phone = _phone.text.trim();
-    if (!RegExp(r'^1\d{10}$').hasMatch(phone)) {
-      setState(() => _phoneError = '请输入 11 位有效手机号');
-      return;
-    }
-    setState(() {
-      _loadingMember = true;
-      _phoneError = null;
-      _error = null;
-    });
-    try {
-      final profile = await widget.repository.loadProfile(phone);
-      if (!mounted) return;
-      setState(() {
-        _profile = profile;
-        _loadingMember = false;
-      });
-    } on MemberNotFoundException {
-      if (!mounted) return;
-      setState(() {
-        _profile = null;
-        _loadingMember = false;
-        _phoneError = '未找到该手机号对应的会员';
-      });
-    } catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _profile = null;
-        _loadingMember = false;
-        _error = _message(error);
-      });
-    }
-  }
-
-  Future<void> _submit() async {
-    final profile = _profile;
-    if (_busy || !_valid || profile == null) return;
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      final result = await widget.repository.recharge(
-        phone: profile.member.phone,
-        amount: _principal,
-        giftAmount: _giftAmount,
-      );
-      if (!mounted) return;
-      setState(() {
-        _busy = false;
-        _success = true;
-        _newBalance = result.newBalance;
-      });
-    } catch (error) {
-      if (mounted)
-        setState(() {
-          _busy = false;
-          _error = _message(error);
-        });
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (_success) {
-      final member = _profile!.member;
-      return CashierDialogFrame(
-        title: '充值成功',
-        width: 820,
-        height: 650,
-      body: Column(
-  
-
+      body: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Icon(
-              Icons.check_circle,
-              size: 88,
-              color: context.cashier.success,
+            Text(
+              '${widget.member.name}  （当前余额 ${_money(widget.member.balance)}）',
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
             ),
-            const SizedBox(height: 20),
-            _DetailRow('会员', '${member.name}  ${member.phone}'),
-            _DetailRow('充值本金', _money(_principal)),
-            _DetailRow('赠送金额', _money(_giftAmount)),
-            _DetailRow('到账合计', _money(_principal + _giftAmount)),
-            if (_newBalance != null) _DetailRow('最新余额', _money(_newBalance!)),
+            if (widget.member.principalBalance != null ||
+                widget.member.giftBalance != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  '本金 ${_money(widget.member.principalBalance ?? 0)} · 赠金 ${_money(widget.member.giftBalance ?? 0)}',
+                  style: TextStyle(fontSize: 13, color: context.cashier.inkMuted),
+                ),
+              ),
+            const SizedBox(height: 14),
+            TextField(
+              key: const Key('member-recharge-amount'),
+              controller: _amount,
+              enabled: !_busy,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                labelText: '充值本金（50～50000 元）',
+                errorText: _amount.text.isNotEmpty &&
+                        (_principal < 50 || _principal > 50000)
+                    ? '充值本金须在 ¥50.00～¥50000.00 之间'
+                    : null,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 10),
+            Wrap(
+              spacing: 10,
+              children: [
+                for (final value in const [50, 100, 200, 500, 1000])
+                  ActionChip(
+                    label: Text('¥$value'),
+                    onPressed: _busy
+                        ? null
+                        : () {
+                            _amount.text = '$value';
+                            setState(() {});
+                          },
+                  ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('member-recharge-gift'),
+              controller: _gift,
+              enabled: !_busy,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              onChanged: (_) => setState(() {}),
+              decoration: InputDecoration(
+                labelText: '赠送金额',
+                errorText: (_giftAmount < 0 || _giftAmount > 50000)
+                    ? '赠送金额须在 0～50000 元之间'
+                    : null,
+                border: const OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String>(
+              key: const Key('member-recharge-payment-method'),
+              isExpanded: true,
+              initialValue: _paymentMethod,
+              decoration: const InputDecoration(
+                labelText: '收款方式',
+                border: OutlineInputBorder(),
+              ),
+              items: const [
+                DropdownMenuItem(value: 'CASH', child: Text('现金')),
+                DropdownMenuItem(value: 'WECHAT', child: Text('微信')),
+                DropdownMenuItem(value: 'ALIPAY', child: Text('支付宝')),
+                DropdownMenuItem(value: 'CARD', child: Text('刷卡')),
+                DropdownMenuItem(value: 'OTHER', child: Text('其他')),
+              ],
+              onChanged: _busy
+                  ? null
+                  : (v) {
+                      if (v != null) setState(() => _paymentMethod = v);
+                    },
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('member-recharge-remark'),
+              controller: _remark,
+              enabled: !_busy,
+              decoration: const InputDecoration(
+                labelText: '备注（选填）',
+                border: OutlineInputBorder(),
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Text(_error!, style: TextStyle(color: context.cashier.danger)),
+            ],
           ],
         ),
-        actions: [
-          CashierActionButton(
-            label: '完成',
-            onPressed: () => Navigator.pop(context, true),
-          ),
-        ],
-      );
-    }
-    return CashierDialogFrame(
-      title: '会员储值',
-      width: 820,
-      height: 680,
-      busy: _busy,
-      onClose: () => Navigator.pop(context, false),
-      body: Column(
-
-
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          TextField(
-            key: const Key('recharge-phone-input'),
-            controller: _phone,
-            enabled: !_busy && !_loadingMember,
-            keyboardType: TextInputType.phone,
-            maxLength: 11,
-            onSubmitted: (_) => _resolveMember(),
-            decoration: InputDecoration(
-              labelText: '会员手机号',
-              hintText: '输入手机号查询会员',
-              counterText: '',
-              errorText: _phoneError,
-              suffixIcon: _loadingMember
-                  ? const Padding(
-                      padding: EdgeInsets.all(12),
-                      child: SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    )
-
-
-                  : IconButton(
-                      icon: const Icon(Icons.search),
-                      onPressed: _resolveMember,
-                      key: const Key('recharge-phone-resolve'),
-                    ),
-              border: const OutlineInputBorder(),
-            ),
-          ),
-          if (_profile != null) ...[
-            const SizedBox(height: 12),
-            Text(
-              '${_profile!.member.name}  ${maskedPhone(_profile!.member.phone)}',
-              style: const TextStyle(
-                fontSize: 22,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            Text(
-              '当前余额 ${_money(_profile!.member.balance)}',
-              style: TextStyle(
-                fontSize: 18,
-                color: context.cashier.inkMuted,
-              ),
-            ),
-          ],
-          const SizedBox(height: 20),
-          TextField(
-            key: const Key('recharge-amount-input'),
-            controller: _amount,
-            enabled: !_busy && _profile != null,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            onChanged: (_) => setState(() {}),
-            decoration: InputDecoration(
-              labelText: '充值本金',
-              errorText: _amount.text.isNotEmpty && _principal < 50
-                  ? '充值本金不得低于 ¥50.00'
-                  : null,
-              border: const OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 12,
-            children: [
-              for (final value in const [50, 100, 200, 500])
-                ActionChip(
-                  label: Text('¥$value'),
-                  onPressed: _busy || _profile == null
-                      ? null
-                      : () {
-                          _amount.text = '$value';
-                          setState(() {});
-                        },
-                ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          TextField(
-            key: const Key('recharge-gift-input'),
-            controller: _gift,
-            enabled: !_busy && _profile != null,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            onChanged: (_) => setState(() {}),
-            decoration: InputDecoration(
-              labelText: '赠送金额',
-              errorText: _giftAmount < 0 ? '赠送金额不得小于 0' : null,
-              border: const OutlineInputBorder(),
-            ),
-          ),
-          const SizedBox(height: 20),
-          _DetailRow('本金', _money(_principal)),
-          _DetailRow('赠送', _money(_giftAmount)),
-          _DetailRow('到账合计', _money(_principal + _giftAmount)),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(
-                _error!,
-                style: TextStyle(color: context.cashier.danger),
-              ),
-            ),
-        ],
       ),
       actions: [
         CashierActionButton(
           label: '取消',
-          onPressed: _busy ? null : () => Navigator.pop(context, false),
           variant: CashierActionButtonVariant.secondary,
-          minimumWidth: 120,
-          height: 56,
+          onPressed: _busy ? null : () => Navigator.pop(context, false),
         ),
         CashierActionButton(
-          label: '确认充值',
-          onPressed: _valid ? _submit : null,
-          busy: _busy,
-          minimumWidth: 150,
-          height: 56,
+          label: _busy ? '提交中...' : '确认充值',
+          onPressed: (_busy || !_valid) ? null : _submit,
         ),
       ],
     );
   }
 }
 
-/// 一键发券弹窗：选券（真实券模板）→ 批量发放。
-class _CouponSendDialog extends StatefulWidget {
-  const _CouponSendDialog({required this.repository});
+class _TargetedCouponGrantDialog extends StatefulWidget {
+  const _TargetedCouponGrantDialog({
+    required this.repository,
+    required this.member,
+  });
 
   final CashierMemberRepository repository;
+  final CashierMember member;
 
   @override
-  State<_CouponSendDialog> createState() => _CouponSendDialogState();
+  State<_TargetedCouponGrantDialog> createState() =>
+      _TargetedCouponGrantDialogState();
 }
 
-class _CouponSendDialogState extends State<_CouponSendDialog> {
+class _TargetedCouponGrantDialogState
+    extends State<_TargetedCouponGrantDialog> {
   List<CashierCoupon> _coupons = const [];
   bool _loading = true;
   bool _busy = false;
   bool _done = false;
   String? _loadError;
   String? _error;
-  int _granted = 0;
   int? _selectedId;
 
   @override
@@ -3207,7 +2230,7 @@ class _CouponSendDialogState extends State<_CouponSendDialog> {
     }
   }
 
-  Future<void> _send() async {
+  Future<void> _grant() async {
     final id = _selectedId;
     if (id == null || _busy) return;
     setState(() {
@@ -3215,12 +2238,15 @@ class _CouponSendDialogState extends State<_CouponSendDialog> {
       _error = null;
     });
     try {
-      final granted = await widget.repository.batchSendCoupon(couponId: id);
+      await widget.repository.grantCouponToMember(
+        couponId: id,
+        phone: widget.member.phone,
+        openid: widget.member.openid,
+      );
       if (!mounted) return;
       setState(() {
         _busy = false;
         _done = true;
-        _granted = granted;
       });
     } catch (error) {
       if (!mounted) return;
@@ -3235,196 +2261,149 @@ class _CouponSendDialogState extends State<_CouponSendDialog> {
   Widget build(BuildContext context) {
     if (_done) {
       return CashierDialogFrame(
-        title: '发券完成',
-        width: 640,
-        height: 460,
+        title: '定向赠券成功',
+        width: 520,
+        height: 360,
         body: Column(
-  
-
           children: [
             Icon(
               Icons.check_circle,
-              size: 88,
+              size: 72,
               color: context.cashier.success,
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
             Text(
-              '成功发放 $_granted 张',
-              style: const TextStyle(
-                fontSize: 28,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              '已发放至符合条件的会员账户',
-              style: TextStyle(
-                fontSize: 18,
-                color: context.cashier.inkMuted,
-              ),
+              '已成功发放至 ${widget.member.name} 的会员账户',
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
             ),
           ],
         ),
         actions: [
           CashierActionButton(
             label: '完成',
-            onPressed: () => Navigator.pop(context),
+            onPressed: () => Navigator.pop(context, true),
           ),
         ],
       );
     }
+
     return CashierDialogFrame(
-      title: '一键发券',
-      width: 720,
-      height: 620,
+      title: '定向赠券 · ${widget.member.name}',
+      width: 620,
+      height: 520,
       busy: _busy,
-      onClose: () => Navigator.pop(context),
-      body: _body(),
-      actions: [
-        CashierActionButton(
-          label: '取消',
-          onPressed: _busy ? null : () => Navigator.pop(context),
-          variant: CashierActionButtonVariant.secondary,
-          minimumWidth: 120,
-          height: 56,
-        ),
-        CashierActionButton(
-          label: '确认发放',
-          onPressed: _selectedId != null && !_busy ? _send : null,
-          busy: _busy,
-          minimumWidth: 150,
-          height: 56,
-        ),
-      ],
-    );
-  }
-
-  Widget _body() {
-    if (_loading) {
-      return const CashierStateView(
-        state: CashierViewState.loading,
-        title: '正在加载优惠券',
-        message: '请稍候',
-      );
-    }
-    if (_loadError != null) {
-      return CashierStateView(
-        state: CashierViewState.error,
-        title: _loadError!,
-        message: '请重试',
-        actionLabel: '重试',
-        onAction: _load,
-      );
-    }
-    if (_coupons.isEmpty) {
-      return const CashierStateView(
-        state: CashierViewState.empty,
-        title: '暂无可发放的优惠券',
-        message: '请先在运营后台创建并启用优惠券',
-      );
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          '选择要发放的优惠券（发给已绑定手机号的会员）',
-          style: TextStyle(fontSize: 18, color: context.cashier.inkMuted),
-        ),
-        const SizedBox(height: 12),
-        SizedBox(
-          height: 320,
-          child: ListView.builder(
-            key: const Key('coupon-send-list'),
-            itemCount: _coupons.length,
-            itemBuilder: (context, index) {
-              final coupon = _coupons[index];
-              return InkWell(
-                key: Key('coupon-send-select-${coupon.id}'),
-                onTap: _busy
-                    ? null
-                    : () => setState(() => _selectedId = coupon.id),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
-                  child: Row(
-                    children: [
-                      Icon(
-                        _selectedId == coupon.id
-                            ? Icons.radio_button_checked
-                            : Icons.radio_button_unchecked,
-                        color: _selectedId == coupon.id
-                            ? context.cashier.focus
-                            : context.cashier.inkMuted,
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              coupon.name,
-                              style: const TextStyle(fontWeight: FontWeight.w700),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              '${coupon.summary} · 有效至 ${coupon.endTime == null || coupon.endTime!.isEmpty ? '长期' : _date(coupon.endTime)}',
-                              style: TextStyle(fontSize: 14, color: context.cashier.inkMuted),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              );
-
-            },
-          ),
-        ),
-        if (_error != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 12),
-            child: Text(
-              _error!,
-              style: TextStyle(color: context.cashier.danger),
-            ),
-          ),
-      ],
-    );
-  }
-}
-
-/// 新增会员：后端（openapi.yaml）暂无新增会员接口，仅提示，不使用假数据。
-class _CreateMemberDialog extends StatelessWidget {
-  const _CreateMemberDialog();
-
-  @override
-  Widget build(BuildContext context) {
-    return CashierDialogFrame(
-      title: '新增会员',
-      width: 640,
-      height: 420,
+      onClose: () => Navigator.pop(context, false),
       body: Column(
-
-
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Icon(Icons.info_outline, size: 48, color: context.cashier.warning),
-          const SizedBox(height: 16),
-          const Text(
-            '当前后端接口（openapi.yaml）暂未提供「新增会员」能力。',
-            style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+          Text(
+            '仅发放给当前查询到的会员（不会群发其他客户）',
+            style: TextStyle(fontSize: 13, color: context.cashier.inkMuted),
           ),
           const SizedBox(height: 12),
-          Text(
-            '会员由小程序注册生成。如需后台开通该功能，请先在服务端补充新增会员接口后接入。',
-            style: TextStyle(fontSize: 18, color: context.cashier.inkMuted),
-          ),
+          if (_loading)
+            const SizedBox(
+              height: 240,
+              child: Center(child: CircularProgressIndicator()),
+            )
+          else if (_loadError != null)
+            SizedBox(
+              height: 240,
+              child: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(_loadError!,
+                        style: TextStyle(color: context.cashier.danger)),
+                    const SizedBox(height: 10),
+                    ElevatedButton(onPressed: _load, child: const Text('重试')),
+                  ],
+                ),
+              ),
+            )
+          else if (_coupons.isEmpty)
+            const SizedBox(
+              height: 240,
+              child: Center(child: Text('暂无可用优惠券模板')),
+            )
+          else
+            SizedBox(
+              height: 260,
+              child: ListView.separated(
+                itemCount: _coupons.length,
+                separatorBuilder: (_, __) => const SizedBox(height: 8),
+                itemBuilder: (context, index) {
+                  final c = _coupons[index];
+                  final selected = c.id == _selectedId;
+                  return InkWell(
+                    onTap: () => setState(() => _selectedId = c.id),
+                    child: Container(
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: selected
+                            ? context.cashier.selectedBackground
+                            : context.cashier.canvas,
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: selected
+                              ? context.cashier.selected
+                              : context.cashier.border,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            selected
+                                ? Icons.radio_button_checked
+                                : Icons.radio_button_off,
+                            color: selected
+                                ? context.cashier.selected
+                                : context.cashier.inkMuted,
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  c.name,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                if (c.summary.isNotEmpty)
+                                  Text(
+                                    c.summary,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: context.cashier.inkMuted,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          if (_error != null) ...[
+            const SizedBox(height: 8),
+            Text(_error!, style: TextStyle(color: context.cashier.danger)),
+          ],
         ],
       ),
       actions: [
         CashierActionButton(
-          label: '知道了',
-          onPressed: () => Navigator.pop(context),
+          label: '取消',
+          variant: CashierActionButtonVariant.secondary,
+          onPressed: _busy ? null : () => Navigator.pop(context, false),
+        ),
+        CashierActionButton(
+          label: _busy ? '发放中...' : '确认发放给该会员',
+          onPressed: (_busy || _selectedId == null) ? null : _grant,
         ),
       ],
     );
@@ -3433,59 +2412,104 @@ class _CreateMemberDialog extends StatelessWidget {
 
 class _DetailRow extends StatelessWidget {
   const _DetailRow(this.label, this.value);
+
   final String label;
   final String value;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 8),
-    child: Row(
-      children: [
-        SizedBox(
-          width: 140,
-          child: Text(
-            label,
-            style: TextStyle(
-              color: context.cashier.inkMuted,
-              fontSize: 18,
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 100,
+            child: Text(
+              label,
+              style: TextStyle(color: context.cashier.inkMuted),
             ),
           ),
-        ),
-        Expanded(
-          child: Text(
-            value,
-            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
           ),
-        ),
-      ],
-    ),
-  );
+        ],
+      ),
+    );
+  }
+}
+
+String _money(double value) => '¥${value.toStringAsFixed(2)}';
+
+String _rechargeChannelLabel(String channel) {
+  final raw = channel.trim();
+  if (raw.isEmpty) return '-';
+  switch (raw.toLowerCase()) {
+    case 'admin':
+      return '门店人工';
+    case 'cashier':
+    case 'pos':
+      return '收银台';
+    case 'wechat':
+    case 'wx':
+    case 'miniprogram':
+      return '微信';
+    case 'alipay':
+      return '支付宝';
+    case 'cash':
+      return '现金';
+    default:
+      return raw;
+  }
+}
+
+String _paymentMethodLabel(String paymentMethod) {
+  switch (paymentMethod.trim().toUpperCase()) {
+    case 'CASH':
+      return '现金';
+    case 'WECHAT':
+      return '微信';
+    case 'ALIPAY':
+      return '支付宝';
+    case 'CARD':
+      return '刷卡';
+    case 'OTHER':
+      return '其他';
+    default:
+      return '';
+  }
+}
+
+String _rechargeChannelWithMethod(String channel, String paymentMethod) {
+  final base = _rechargeChannelLabel(channel);
+  final pm = _paymentMethodLabel(paymentMethod);
+  if (pm.isEmpty || base.contains(pm)) return base;
+  return '$base · $pm';
+}
+
+(String, Color, Color) _localizedRechargeStatus(
+  String rawStatus,
+  CashierTokens theme,
+) {
+  switch (rawStatus.trim().toLowerCase()) {
+    case 'success':
+    case 'paid':
+    case '':
+      return ('已到账', theme.successBackground, theme.success);
+    case 'pending':
+      return ('待支付', theme.warningBackground, theme.warning);
+    case 'cancelled':
+    case 'canceled':
+      return ('已取消', theme.row, theme.inkMuted);
+    default:
+      return (rawStatus, theme.row, theme.inkMuted);
+  }
 }
 
 String _message(Object error) {
   if (error is ApiException) return error.message;
   if (error is MemberNotFoundException) return error.message;
-  return error.toString().replaceFirst(RegExp(r'^Exception: '), '');
-}
-
-String _money(num value) {
-  final parts = value.toStringAsFixed(2).split('.');
-  final grouped = parts.first.replaceAllMapped(
-    RegExp(r'\B(?=(\d{3})+(?!\d))'),
-    (_) => ',',
-  );
-  return '¥$grouped.${parts.last}';
-}
-
-String _count(num value) {
-  final text = value.toStringAsFixed(0);
-  return text.replaceAllMapped(
-    RegExp(r'\B(?=(\d{3})+(?!\d))'),
-    (_) => ',',
-  );
-}
-
-String _date(String? value) {
-  if (value == null || value.isEmpty) return '—';
-  return value.length >= 10 ? value.substring(0, 10) : value;
+  return error.toString();
 }

@@ -1,23 +1,31 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/features/auth/data/access_approval_repository.dart';
-import 'package:admin_panel_flutter/src/features/auth/domain/access_approval_models.dart';
-import 'package:admin_panel_flutter/src/features/cashier_member/data/cashier_member_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_member/domain/cashier_member.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/domain/cashier_settings.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/domain/receipt_preview_models.dart';
-import 'package:admin_panel_flutter/src/features/cashier_shell/presentation/cashier_tokens.dart';
-import 'package:admin_panel_flutter/src/features/pos/data/pending_external_checkout_store.dart';
-import 'package:admin_panel_flutter/src/features/pos/data/pos_repository.dart';
-import 'package:admin_panel_flutter/src/features/pos/domain/pos_models.dart';
-import 'package:admin_panel_flutter/src/features/pos/presentation/occupied_table_view.dart';
-import 'package:admin_panel_flutter/src/features/pos/presentation/pos_raw_print_result_dialog.dart';
-import 'package:admin_panel_flutter/src/features/pos/presentation/refund_dish_dialog.dart';
-import 'package:admin_panel_flutter/src/features/pos/presentation/table_order_page.dart';
-import 'package:admin_panel_flutter/src/features/tables/data/table_repository.dart';
-import 'package:admin_panel_flutter/src/features/tables/domain/dining_table.dart';
-import 'package:admin_panel_flutter/src/features/tables/presentation/table_overview_page.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/core/responsive_design_viewport.dart';
+import 'package:pos_app/src/features/auth/data/access_approval_repository.dart';
+import 'package:pos_app/src/features/auth/domain/access_approval_models.dart';
+import 'package:pos_app/src/features/cashier_member/data/cashier_member_repository.dart';
+import 'package:pos_app/src/features/cashier_member/domain/cashier_member.dart';
+import 'package:pos_app/src/features/cashier_settings/domain/cashier_settings.dart';
+import 'package:pos_app/src/features/cashier_settings/domain/receipt_preview_models.dart';
+import 'package:pos_app/src/features/cashier_shell/presentation/cashier_tokens.dart';
+import 'package:pos_app/src/features/pos/data/pending_external_checkout_store.dart';
+import 'package:pos_app/src/features/pos/data/pos_repository.dart';
+import 'package:pos_app/src/features/pos/domain/pos_models.dart';
+import 'package:pos_app/src/features/pos/presentation/occupied_table_view.dart';
+import 'package:pos_app/src/features/pos/presentation/pos_raw_print_result_dialog.dart';
+import 'package:pos_app/src/features/pos/presentation/refund_dish_dialog.dart';
+import 'package:pos_app/src/features/pos/presentation/table_order_page.dart';
+import 'package:pos_app/src/features/tables/data/table_repository.dart';
+import 'package:pos_app/src/features/tables/domain/reservation_order.dart';
+import 'package:pos_app/src/features/tables/domain/dining_table.dart';
+import 'package:pos_app/src/features/tables/presentation/table_overview_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -265,22 +273,36 @@ void main() {
 
     expect(find.text('招牌菜品'), findsOneWidget);
     expect(find.text('油边王'), findsOneWidget);
-    expect(
-      tester.getRect(find.byKey(const Key('pos-left-column'))),
-      const Rect.fromLTWH(10, 10, 140, 1060),
-    );
-    expect(
-      tester.getRect(find.byKey(const Key('pos-category-rail'))),
-      const Rect.fromLTWH(10, 10, 140, 1060),
-    );
+    // 新布局：无左侧分类栏，分类置顶横向展示且与拼音键盘互斥
+    expect(find.byKey(const Key('pos-left-column')), findsNothing);
+    expect(find.byKey(const Key('pos-category-rail')), findsOneWidget);
+    expect(find.byKey(const Key('pos-pinyin-keyboard')), findsNothing);
+    final catRailRect = tester.getRect(find.byKey(const Key('pos-category-rail')));
+    final dishGridRect = tester.getRect(find.byKey(const Key('pos-dish-grid')));
+    expect(catRailRect.top, lessThan(dishGridRect.top));
+    expect(catRailRect.height, greaterThanOrEqualTo(90));
+    final allChipRect = tester.getRect(find.byKey(const Key('pos-category-all')));
+    expect(allChipRect.height, greaterThanOrEqualTo(74));
+    expect(allChipRect.width, greaterThanOrEqualTo(148));
     expect(
       tester.getRect(find.byKey(const Key('pos-cart-panel'))),
-      const Rect.fromLTWH(1530, 10, 380, 1060),
+      const Rect.fromLTWH(1470, 10, 440, 1060),
     );
-    expect(
-      tester.getRect(find.byKey(const Key('pos-category-all'))),
-      const Rect.fromLTWH(11, 11, 138, 48),
-    );
+    expect(find.byKey(const Key('pos-category-all')), findsOneWidget);
+
+    // 点击切换键盘：显示键盘时隐藏横向分类；再点切换分类：显示分类时隐藏键盘
+    await tester.ensureVisible(find.byKey(const Key('pos-keyboard-toggle')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('pos-keyboard-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('pos-pinyin-keyboard')), findsOneWidget);
+    expect(find.byKey(const Key('pos-category-rail')), findsNothing);
+    await tester.ensureVisible(find.byKey(const Key('pos-keyboard-toggle')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('pos-keyboard-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('pos-category-rail')), findsOneWidget);
+    expect(find.byKey(const Key('pos-pinyin-keyboard')), findsNothing);
     expect(find.byKey(const Key('pos-submit-empty')), findsNothing);
     expect(find.text('请从左侧点选菜品'), findsOneWidget);
     await tester.tap(find.text('油边王'));
@@ -292,8 +314,8 @@ void main() {
 
     final optRect = tester.getRect(find.byKey(const Key('spec-option-辣度-微辣')));
     expect(optRect.left, 624);
-    expect(optRect.width, 170);
-    expect(optRect.height, 60);
+    expect(optRect.width, closeTo(170, 0.1));
+    expect(optRect.height, closeTo(60, 0.1));
 
     expect(
       tester.getSize(find.byKey(const Key('spec-quantity-decrease'))).width,
@@ -330,24 +352,20 @@ void main() {
     expect(backBtnFinder, findsOneWidget);
     final backBtn = tester.widget<FilledButton>(backBtnFinder);
     expect(backBtn.style!.backgroundColor!.resolve({}), const Color(0xff2563eb));
-    expect(tester.getSize(backBtnFinder).height, greaterThanOrEqualTo(36));
+    expect(tester.getSize(backBtnFinder).height, greaterThanOrEqualTo(49));
 
-    final priceTextFinder = find.descendant(
-      of: find.byKey(const Key('cart-row-1')),
-      matching: find.text('¥15.00'),
-    );
+    final priceTextFinder = find.byKey(const Key('cart-row-subtotal-1'));
     expect(priceTextFinder, findsOneWidget);
     final priceText = tester.widget<Text>(priceTextFinder);
+    expect(priceText.data, '¥30.00');
     expect(priceText.style!.color, const Color(0xffdc2626));
     final submitRect = tester.getRect(find.byKey(const Key('pos-submit-populated')));
-    expect(submitRect.top, 1005);
-    expect(submitRect.height, 52);
+    expect(submitRect.height, greaterThanOrEqualTo(51.9));
     expect(submitRect.right, 1895);
     final rowRect = tester.getRect(find.byKey(const Key('cart-row-1')));
-    expect(rowRect.left, 1541);
-    expect(rowRect.top, 73);
-    expect(rowRect.width, 358);
-    expect(rowRect.height, closeTo(78.5, 0.5));
+    expect(rowRect.left, 1481);
+    expect(rowRect.width, 418);
+    expect(rowRect.height, inInclusiveRange(59, 85));
     await tester.tap(find.text('确认下单'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
@@ -363,6 +381,1311 @@ void main() {
     expect(find.byKey(const Key('occupied-left-column')), findsOneWidget);
     expect(find.byKey(const Key('occupied-print-button')), findsOneWidget);
     expect(find.byKey(const Key('pos-submit-populated')), findsNothing);
+  });
+
+  testWidgets('CashierResponsiveViewport 多分辨率与DPR缩放下分类多行换行及全页按钮2/3基准触控回归', (tester) async {
+    Future<void> verifyViewport({
+      required Size physicalScreen,
+      required double dpr,
+      required double textScale,
+    }) async {
+      tester.view.physicalSize = physicalScreen;
+      tester.view.devicePixelRatio = dpr;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final hostLogicalWidth = physicalScreen.width / dpr;
+      final hostLogicalHeight = physicalScreen.height / dpr;
+      final isCompact = hostLogicalWidth < 600 || hostLogicalHeight < 480;
+      final viewportScale = isCompact
+          ? 1.0
+          : math.min(hostLogicalWidth / 1920.0, hostLogicalHeight / 1080.0)
+                .clamp(0.0, 1.0);
+      final expectedCatDesignW = isCompact
+          ? 96.0
+          : math.max(148.0, 72.0 / viewportScale).clamp(148.0, 180.0);
+      final expectedCatDesignH = isCompact
+          ? 48.0
+          : math.max(74.0, 50.0 / viewportScale).clamp(74.0, 128.0);
+      final floorLogicalW = expectedCatDesignW * 2 / 3 * viewportScale;
+      final floorLogicalH = expectedCatDesignH * 2 / 3 * viewportScale;
+
+      final table = DiningTable.fromJson({'number': '41', 'status': 1});
+      final categories = [
+        for (var i = 1; i <= 14; i++)
+          PosCategory(
+            id: i,
+            name: i == 1
+                ? '热销'
+                : (i == 2
+                      ? '超级无敌超长招牌烤肉分类名称测试'
+                      : (i == 14 ? '末尾分类' : '分类$i')),
+            code: 'cat_$i',
+            sorting: i,
+          ),
+      ];
+      final dishes = const <PosDish>[
+        PosDish(
+          id: 7,
+          name: '油边王',
+          categoryId: 1,
+          price: 15,
+          unit: '份',
+          stock: 12,
+          onSale: true,
+          soldOut: false,
+          specGroups: [],
+        ),
+        PosDish(
+          id: 8,
+          name: '烤茄子',
+          categoryId: 14,
+          price: 12,
+          unit: '份',
+          stock: 8,
+          onSale: true,
+          soldOut: false,
+          specGroups: [],
+        ),
+      ];
+      final repository = _FakePosRepository(
+        PosWorkspace(
+          table: table,
+          categories: categories,
+          dishes: dishes,
+          paymentMethods: const [],
+          currentOrder: null,
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          key: UniqueKey(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: TextScaler.linear(textScale),
+            ),
+            child: isCompact
+                ? (child ?? const SizedBox.shrink())
+                : CashierResponsiveViewport(
+                    child: RepaintBoundary(
+                      key: Key(
+                        'viewport-capture-${physicalScreen.width.toInt()}x${physicalScreen.height.toInt()}',
+                      ),
+                      child: child ?? const SizedBox.shrink(),
+                    ),
+                  ),
+          ),
+          home: TableOrderPage(
+            table: table,
+            repository: repository,
+            approvalRepository: _FakeAccessApprovalRepository(),
+            onCompleted: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      void assertMeetsTwoThirds(String name, Finder finder) {
+        expect(finder, findsOneWidget, reason: '$name missing');
+        final rect = tester.getRect(finder);
+        expect(
+          rect.left,
+          greaterThanOrEqualTo(0),
+          reason: '$name offscreen left: $rect',
+        );
+        expect(
+          rect.width,
+          greaterThanOrEqualTo(floorLogicalW - 0.1),
+          reason:
+              '$name width ${rect.width.toStringAsFixed(2)} < floor ${floorLogicalW.toStringAsFixed(2)}',
+        );
+        expect(
+          rect.height,
+          greaterThanOrEqualTo(floorLogicalH - 0.1),
+          reason:
+              '$name height ${rect.height.toStringAsFixed(2)} < floor ${floorLogicalH.toStringAsFixed(2)}',
+        );
+      }
+
+      // 1. 标准最小分类按钮基准 & 长标签自适应宽度 & 多行换行（非横向滚动）
+      final cat1Rect = tester.getRect(find.byKey(const Key('pos-category-1')));
+      final catLongRect = tester.getRect(
+        find.byKey(const Key('pos-category-2')),
+      );
+      final railRect = tester.getRect(
+        find.byKey(const Key('pos-category-rail')),
+      );
+      final dishGridRect = tester.getRect(find.byKey(const Key('pos-dish-grid')));
+      expect(
+        cat1Rect.width,
+        greaterThanOrEqualTo(expectedCatDesignW * viewportScale - 0.1),
+      );
+      expect(
+        cat1Rect.height,
+        greaterThanOrEqualTo(expectedCatDesignH * viewportScale - 0.1),
+      );
+      expect(catLongRect.width, greaterThan(cat1Rect.width));
+      expect(dishGridRect.height, greaterThanOrEqualTo(hostLogicalHeight * 0.35));
+
+      final scrollWidget = tester.widget<SingleChildScrollView>(
+        find.byKey(const Key('pos-category-scroll')),
+      );
+      expect(scrollWidget.scrollDirection, Axis.vertical);
+
+      // 2. 工具栏按钮 2/3 下限检查
+      assertMeetsTwoThirds(
+        'pos-dish-search-clear',
+        find.byKey(const Key('pos-dish-search-clear')),
+      );
+      assertMeetsTwoThirds(
+        'pos-keyboard-toggle',
+        find.byKey(const Key('pos-keyboard-toggle')),
+      );
+      assertMeetsTwoThirds(
+        'pos-quick-filter-all',
+        find.byKey(const Key('pos-quick-filter-all')),
+      );
+      assertMeetsTwoThirds(
+        'pos-quick-filter-sign',
+        find.byKey(const Key('pos-quick-filter-sign')),
+      );
+      assertMeetsTwoThirds(
+        'pos-quick-filter-instock',
+        find.byKey(const Key('pos-quick-filter-instock')),
+      );
+
+      // 3. 纵向滚动到达末尾分类并边缘点击过滤菜品
+      final railScrollable = find.descendant(
+        of: find.byKey(const Key('pos-category-rail')),
+        matching: find.byType(Scrollable),
+      );
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('pos-category-14')),
+        200,
+        scrollable: railScrollable,
+      );
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byKey(const Key('pos-category-14')));
+      await tester.pumpAndSettle();
+      assertMeetsTwoThirds(
+        'pos-category-14',
+        find.byKey(const Key('pos-category-14')),
+      );
+      final cat14Rect = tester.getRect(find.byKey(const Key('pos-category-14')));
+      await tester.tapAt(cat14Rect.topLeft + const Offset(3, 3));
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('pos-dish-grid')),
+          matching: find.text('烤茄子'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('pos-dish-grid')),
+          matching: find.text('油边王'),
+        ),
+        findsNothing,
+      );
+
+      // 4. 键盘与分类互斥 & 键盘按键 2/3 下限检查
+      await tester.ensureVisible(find.byKey(const Key('pos-keyboard-toggle')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('pos-keyboard-toggle')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('pos-pinyin-keyboard')), findsOneWidget);
+      expect(find.byKey(const Key('pos-category-rail')), findsNothing);
+      assertMeetsTwoThirds(
+        'kb-Q',
+        find.ancestor(
+          of: find.descendant(
+            of: find.byKey(const Key('pos-pinyin-keyboard-drawer')),
+            matching: find.text('Q'),
+          ),
+          matching: find.byType(InkWell),
+        ),
+      );
+      assertMeetsTwoThirds(
+        'kb-backspace',
+        find.ancestor(
+          of: find.descendant(
+            of: find.byKey(const Key('pos-pinyin-keyboard-drawer')),
+            matching: find.text('⌫ 退格'),
+          ),
+          matching: find.byType(InkWell),
+        ),
+      );
+      expect(tester.takeException(), isNull);
+
+      await tester.ensureVisible(find.byKey(const Key('pos-keyboard-toggle')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('pos-keyboard-toggle')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('pos-category-rail')), findsOneWidget);
+      expect(find.byKey(const Key('pos-pinyin-keyboard')), findsNothing);
+
+      // 5. 切回全部分类并加购，验证购物车全部按钮 2/3 下限与业务交互
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('pos-category-all')),
+        -200,
+        scrollable: find.descendant(
+          of: find.byKey(const Key('pos-category-rail')),
+          matching: find.byType(Scrollable),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('pos-category-all')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('油边王'));
+      await tester.pumpAndSettle();
+
+      if (!isCompact) {
+        assertMeetsTwoThirds(
+          'pos-cart-diners-button',
+          find.byKey(const Key('pos-cart-diners-button')),
+        );
+        assertMeetsTwoThirds('clear-cart', find.byKey(const Key('clear-cart')));
+        assertMeetsTwoThirds(
+          'pos-cart-back-button',
+          find.byKey(const Key('pos-cart-back-button')),
+        );
+        final incFinder = find.byKey(const Key('cart-quantity-increase-1'));
+        expect(incFinder, findsOneWidget);
+        final incCheckRect = tester.getRect(incFinder);
+        final row1CheckRect = tester.getRect(find.byKey(const Key('cart-row-1')));
+        final cartCtrlCheckRect = tester.getRect(find.byKey(const Key('cart-quantity-1')));
+        expect(cartCtrlCheckRect.width, greaterThan(80));
+        expect(incCheckRect.height, greaterThanOrEqualTo(15.0));
+        expect(cartCtrlCheckRect.top, greaterThanOrEqualTo(row1CheckRect.bottom - 1.0));
+        assertMeetsTwoThirds(
+          'pos-remark-button',
+          find.byKey(const Key('pos-remark-button')),
+        );
+        assertMeetsTwoThirds(
+          'pos-submit-populated',
+          find.byKey(const Key('pos-submit-populated')),
+        );
+
+        // 危险动作清空与返回桌台水平分离
+        final clearRect = tester.getRect(find.byKey(const Key('clear-cart')));
+        final backRect = tester.getRect(
+          find.byKey(const Key('pos-cart-back-button')),
+        );
+        expect(clearRect.right, lessThan(backRect.left));
+
+        // 数量加、修改人数、整单备注交互回归
+        await tester.tap(find.byKey(const Key('cart-quantity-increase-1')));
+        await tester.pumpAndSettle();
+        expect(tester.widget<Text>(find.byKey(const Key('cart-row-subtotal-1'))).data, '¥30.00');
+
+        await tester.tap(find.byKey(const Key('pos-cart-diners-button')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('diners-option-5')), findsOneWidget);
+        await tester.tap(find.byKey(const Key('diners-cancel')));
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const Key('pos-remark-button')));
+        await tester.pumpAndSettle();
+        expect(find.text('整单备注'), findsWidgets);
+        await tester.tap(find.text('取消'));
+        await tester.pumpAndSettle();
+
+        final backPosRect = backRect;
+        final clearPosRect = clearRect;
+        final dinersPosRect = tester.getRect(
+          find.byKey(const Key('pos-cart-diners-button')),
+        );
+        final remRect = tester.getRect(
+          find.byKey(const Key('pos-remark-button')),
+        );
+        final incRect = tester.getRect(
+          find.byKey(const Key('cart-quantity-increase-1')),
+        );
+        final plainRow1Rect = tester.getRect(
+          find.byKey(const Key('cart-row-1')),
+        );
+        final cartCtrlRect = tester.getRect(
+          find.byKey(const Key('cart-quantity-1')),
+        );
+        debugPrint(
+          '[MEASURED physical=${physicalScreen.width.toInt()}x${physicalScreen.height.toInt()} '
+          'dpr=$dpr hostLogical=${hostLogicalWidth.toStringAsFixed(2)}x${hostLogicalHeight.toStringAsFixed(2)} '
+          'textScale=$textScale scale=${viewportScale.toStringAsFixed(4)}] '
+          'catStd=${cat1Rect.width.toStringAsFixed(2)}x${cat1Rect.height.toStringAsFixed(2)} '
+          'catLong=${catLongRect.width.toStringAsFixed(2)}x${catLongRect.height.toStringAsFixed(2)} '
+          '2/3floor=${floorLogicalW.toStringAsFixed(2)}x${floorLogicalH.toStringAsFixed(2)} '
+          'railH=${railRect.height.toStringAsFixed(2)} dishH=${dishGridRect.height.toStringAsFixed(2)} '
+          'plainRow1H=${plainRow1Rect.height.toStringAsFixed(2)} '
+          'stepperW=${cartCtrlRect.width.toStringAsFixed(2)} '
+          'back=${backPosRect.width.toStringAsFixed(2)}x${backPosRect.height.toStringAsFixed(2)} '
+          'clear=${clearPosRect.width.toStringAsFixed(2)}x${clearPosRect.height.toStringAsFixed(2)} '
+          'diners=${dinersPosRect.width.toStringAsFixed(2)}x${dinersPosRect.height.toStringAsFixed(2)} '
+          'rem=${remRect.width.toStringAsFixed(2)}x${remRect.height.toStringAsFixed(2)} '
+          'qtyInc=${incRect.width.toStringAsFixed(2)}x${incRect.height.toStringAsFixed(2)}',
+        );
+      } else {
+        assertMeetsTwoThirds(
+          'pos-mobile-submit-button',
+          find.byKey(const Key('pos-mobile-submit-button')),
+        );
+        final mobSubRect = tester.getRect(
+          find.byKey(const Key('pos-mobile-submit-button')),
+        );
+        debugPrint(
+          '[MEASURED physical=${physicalScreen.width.toInt()}x${physicalScreen.height.toInt()} '
+          'dpr=$dpr hostLogical=${hostLogicalWidth.toStringAsFixed(2)}x${hostLogicalHeight.toStringAsFixed(2)} '
+          'textScale=$textScale COMPACT] '
+          'catStd=${cat1Rect.width.toStringAsFixed(2)}x${cat1Rect.height.toStringAsFixed(2)} '
+          '2/3floor=${floorLogicalW.toStringAsFixed(2)}x${floorLogicalH.toStringAsFixed(2)} '
+          'railH=${railRect.height.toStringAsFixed(2)} dishH=${dishGridRect.height.toStringAsFixed(2)} '
+          'mobSubmit=${mobSubRect.width.toStringAsFixed(2)}x${mobSubRect.height.toStringAsFixed(2)}',
+        );
+      }
+
+      expect(tester.takeException(), isNull);
+    }
+
+    await verifyViewport(
+      physicalScreen: const Size(1920, 1080),
+      dpr: 1.0,
+      textScale: 1.0,
+    );
+    await verifyViewport(
+      physicalScreen: const Size(1366, 768),
+      dpr: 1.0,
+      textScale: 1.0,
+    );
+    await verifyViewport(
+      physicalScreen: const Size(1280, 800),
+      dpr: 1.0,
+      textScale: 1.0,
+    );
+    await verifyViewport(
+      physicalScreen: const Size(1280, 800),
+      dpr: 1.5,
+      textScale: 1.0,
+    );
+    await verifyViewport(
+      physicalScreen: const Size(1280, 800),
+      dpr: 1.5,
+      textScale: 1.25,
+    );
+  });
+
+  testWidgets('紧凑小屏 390x844 textScale=1.25 分类换行与2/3基准触控回归', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final table = DiningTable.fromJson({'number': '41', 'status': 1});
+    final categories = [
+      for (var i = 1; i <= 14; i++)
+        PosCategory(
+          id: i,
+          name: i == 1
+              ? '热销'
+              : (i == 2
+                    ? '超级无敌超长招牌烤肉分类名称测试'
+                    : (i == 14 ? '末尾分类' : '分类$i')),
+          code: 'cat_$i',
+          sorting: i,
+        ),
+    ];
+    final dishes = const <PosDish>[
+      PosDish(
+        id: 7,
+        name: '油边王',
+        categoryId: 1,
+        price: 15,
+        unit: '份',
+        stock: 12,
+        onSale: true,
+        soldOut: false,
+        specGroups: [],
+      ),
+      PosDish(
+        id: 8,
+        name: '烤茄子',
+        categoryId: 14,
+        price: 12,
+        unit: '份',
+        stock: 8,
+        onSale: true,
+        soldOut: false,
+        specGroups: [],
+      ),
+    ];
+    final repository = _FakePosRepository(
+      PosWorkspace(
+        table: table,
+        categories: categories,
+        dishes: dishes,
+        paymentMethods: const [],
+        currentOrder: null,
+      ),
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: const TextScaler.linear(1.25),
+          ),
+          child: child ?? const SizedBox.shrink(),
+        ),
+        home: TableOrderPage(
+          table: table,
+          repository: repository,
+          approvalRepository: _FakeAccessApprovalRepository(),
+          onCompleted: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    const floorW = 96.0 * 2 / 3;
+    const floorH = 48.0 * 2 / 3;
+    void assertFloor(String name, Finder finder) {
+      expect(finder, findsOneWidget, reason: '$name missing');
+      final rect = tester.getRect(finder);
+      expect(rect.width, greaterThanOrEqualTo(floorW - 0.1));
+      expect(rect.height, greaterThanOrEqualTo(floorH - 0.1));
+    }
+
+    final cat1Rect = tester.getRect(find.byKey(const Key('pos-category-1')));
+    expect(cat1Rect.width, greaterThanOrEqualTo(96.0 - 0.1));
+    expect(cat1Rect.height, greaterThanOrEqualTo(48.0 - 0.1));
+    assertFloor('pos-keyboard-toggle', find.byKey(const Key('pos-keyboard-toggle')));
+    assertFloor('pos-dish-search-clear', find.byKey(const Key('pos-dish-search-clear')));
+    assertFloor('pos-quick-filter-all', find.byKey(const Key('pos-quick-filter-all')));
+
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('pos-category-14')),
+      200,
+      scrollable: find.descendant(
+        of: find.byKey(const Key('pos-category-rail')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('pos-category-14')));
+    await tester.pumpAndSettle();
+    expect(find.text('烤茄子'), findsOneWidget);
+
+    await tester.ensureVisible(find.byKey(const Key('pos-keyboard-toggle')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('pos-keyboard-toggle')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('pos-pinyin-keyboard')), findsOneWidget);
+    assertFloor(
+      'kb-Q',
+      find.ancestor(
+        of: find.descendant(
+          of: find.byKey(const Key('pos-pinyin-keyboard-drawer')),
+          matching: find.text('Q'),
+        ),
+        matching: find.byType(InkWell),
+      ),
+    );
+    await tester.ensureVisible(find.byKey(const Key('pos-keyboard-toggle')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('pos-keyboard-toggle')));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.byKey(const Key('pos-category-all')),
+      -200,
+      scrollable: find.descendant(
+        of: find.byKey(const Key('pos-category-rail')),
+        matching: find.byType(Scrollable),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('pos-category-all')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('油边王'));
+    await tester.pumpAndSettle();
+    assertFloor(
+      'pos-mobile-submit-button',
+      find.byKey(const Key('pos-mobile-submit-button')),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('点餐页全弹窗（人数/备注/套餐/规格/提示）真实缩放2/3触控尺寸、边界不重叠与边缘点击交互回归', (
+    tester,
+  ) async {
+    Future<void> verifyDialogsViewport({
+      required Size physicalScreen,
+      required double dpr,
+      required double textScale,
+    }) async {
+      tester.view.physicalSize = physicalScreen;
+      tester.view.devicePixelRatio = dpr;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final hostW = physicalScreen.width / dpr;
+      final hostH = physicalScreen.height / dpr;
+      final isCompact = hostW < 600 || hostH < 480;
+      final scale = isCompact
+          ? 1.0
+          : math.min(hostW / 1920.0, hostH / 1080.0).clamp(0.0, 1.0);
+      final catDesignW = isCompact
+          ? 96.0
+          : math.max(148.0, 72.0 / scale).clamp(148.0, 180.0);
+      final catDesignH = isCompact
+          ? 48.0
+          : math.max(74.0, 50.0 / scale).clamp(74.0, 128.0);
+      final floorW = catDesignW * 2 / 3 * scale;
+      final floorH = catDesignH * 2 / 3 * scale;
+
+      final table = DiningTable.fromJson({'number': '42', 'status': 1});
+      final categories = const [
+        PosCategory(id: 1, name: '热销', code: 'hot', sorting: 1),
+      ];
+      final dishes = const <PosDish>[
+        PosDish(
+          id: 10,
+          name: '烤油边',
+          categoryId: 1,
+          price: 18,
+          unit: '份',
+          stock: 10,
+          onSale: true,
+          soldOut: false,
+          specGroups: [
+            PosSpecGroup(label: '辣度', options: ['不辣', '微辣', '超长特辣口味选项测试']),
+          ],
+        ),
+        PosDish(
+          id: 101,
+          name: '肥牛卷',
+          categoryId: 1,
+          price: 26,
+          unit: '份',
+          stock: 10,
+          onSale: true,
+          soldOut: false,
+          specGroups: [],
+        ),
+        PosDish(
+          id: 102,
+          name: '五花肉',
+          categoryId: 1,
+          price: 24,
+          unit: '份',
+          stock: 10,
+          onSale: true,
+          soldOut: false,
+          specGroups: [],
+        ),
+        PosDish(
+          id: 20,
+          name: '双人烤肉套餐',
+          categoryId: 1,
+          price: 88,
+          unit: '套',
+          stock: 5,
+          onSale: true,
+          soldOut: false,
+          specGroups: [
+            PosSpecGroup(label: '辣度', options: ['微辣', '重辣']),
+          ],
+          comboDefinition: PosComboDefinition(
+            comboId: 20,
+            dishId: 20,
+            comboType: 'optional',
+            status: 1,
+            fixedItems: [PosComboFixedItem(dishId: 101, quantity: 1)],
+            groups: [
+              PosComboGroup(
+                key: 'meat',
+                title: '自选主肉',
+                minPick: 1,
+                maxPick: 1,
+                options: [
+                  PosComboOption(dishId: 101, extraPrice: 0),
+                  PosComboOption(dishId: 102, extraPrice: 4),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ];
+
+      final repository = _FakePosRepository(
+        PosWorkspace(
+          table: table,
+          categories: categories,
+          dishes: dishes,
+          paymentMethods: const [],
+          currentOrder: null,
+        ),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          key: UniqueKey(),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: TextScaler.linear(textScale),
+            ),
+            child: isCompact
+                ? (child ?? const SizedBox.shrink())
+                : CashierResponsiveViewport(
+                    child: RepaintBoundary(
+                      key: Key(
+                        'viewport-capture-${physicalScreen.width.toInt()}x${physicalScreen.height.toInt()}',
+                      ),
+                      child: child ?? const SizedBox.shrink(),
+                    ),
+                  ),
+          ),
+          home: TableOrderPage(
+            table: table,
+            repository: repository,
+            approvalRepository: _FakeAccessApprovalRepository(),
+            onCompleted: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      Rect checkControl(String name, Finder finder) {
+        expect(finder, findsOneWidget, reason: '$name missing');
+        final rect = tester.getRect(finder);
+        expect(
+          rect.width,
+          greaterThanOrEqualTo(floorW - 0.1),
+          reason: '$name width ${rect.width.toStringAsFixed(2)} < ${floorW.toStringAsFixed(2)}',
+        );
+        expect(
+          rect.height,
+          greaterThanOrEqualTo(floorH - 0.1),
+          reason: '$name height ${rect.height.toStringAsFixed(2)} < ${floorH.toStringAsFixed(2)}',
+        );
+        expect(rect.left, greaterThanOrEqualTo(-0.1), reason: '$name left clipped: $rect');
+        expect(rect.top, greaterThanOrEqualTo(-0.1), reason: '$name top clipped: $rect');
+        expect(rect.right, lessThanOrEqualTo(hostW + 0.1), reason: '$name right clipped: $rect');
+        expect(rect.bottom, lessThanOrEqualTo(hostH + 0.1), reason: '$name bottom clipped: $rect');
+        return rect;
+      }
+
+      void assertNoOverlap(String aName, Rect a, String bName, Rect b) {
+        final overlaps = a.overlaps(b);
+        expect(overlaps, isFalse, reason: '$aName ($a) overlaps $bName ($b)');
+      }
+
+      // 1. 规格弹窗：选项、数量增减、取消/确认
+      await tester.tap(find.text('烤油边'));
+      await tester.pumpAndSettle();
+      final specOpt1 = checkControl(
+        'spec-option-不辣',
+        find.descendant(
+          of: find.byKey(const Key('spec-option-辣度-不辣')),
+          matching: find.byType(InkWell),
+        ),
+      );
+      final specOpt2 = checkControl(
+        'spec-option-微辣',
+        find.descendant(
+          of: find.byKey(const Key('spec-option-辣度-微辣')),
+          matching: find.byType(InkWell),
+        ),
+      );
+      final specOptLong = checkControl(
+        'spec-option-超长',
+        find.descendant(
+          of: find.byKey(const Key('spec-option-辣度-超长特辣口味选项测试')),
+          matching: find.byType(InkWell),
+        ),
+      );
+      expect(specOptLong.width, greaterThan(specOpt1.width));
+      assertNoOverlap('specOpt1', specOpt1, 'specOpt2', specOpt2);
+
+      final specDec = checkControl(
+        'spec-quantity-decrease',
+        find.byKey(const Key('spec-quantity-decrease')),
+      );
+      final specInc = checkControl(
+        'spec-quantity-increase',
+        find.byKey(const Key('spec-quantity-increase')),
+      );
+      assertNoOverlap('specDec', specDec, 'specInc', specInc);
+      final specCancel = checkControl('spec-cancel', find.byKey(const Key('spec-cancel')));
+      final specConfirm = checkControl('spec-confirm', find.byKey(const Key('spec-confirm')));
+      assertNoOverlap('specCancel', specCancel, 'specConfirm', specConfirm);
+
+      await tester.tapAt(specOpt2.topLeft + const Offset(3, 3));
+      await tester.pumpAndSettle();
+      await tester.tapAt(specInc.bottomRight - const Offset(3, 3));
+      await tester.pumpAndSettle();
+      await tester.tapAt(specConfirm.topLeft + const Offset(3, 3));
+      await tester.pumpAndSettle();
+
+      // 2. 套餐弹窗：规格、可选菜品、数量增减（无父SizedBox冲突）、取消/确认加入
+      await tester.ensureVisible(find.text('双人烤肉套餐'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('双人烤肉套餐'));
+      await tester.pumpAndSettle();
+      final comboSpec = checkControl(
+        'combo-spec-重辣',
+        find.descendant(
+          of: find.byKey(const Key('combo-spec-辣度-重辣')),
+          matching: find.byType(InkWell),
+        ),
+      );
+      final comboOpt1 = checkControl(
+        'combo-option-101',
+        find.descendant(
+          of: find.byKey(const Key('combo-option-meat-101')),
+          matching: find.byType(InkWell),
+        ),
+      );
+      final comboOpt2 = checkControl(
+        'combo-option-102',
+        find.descendant(
+          of: find.byKey(const Key('combo-option-meat-102')),
+          matching: find.byType(InkWell),
+        ),
+      );
+      assertNoOverlap('comboOpt1', comboOpt1, 'comboOpt2', comboOpt2);
+      final comboDec = checkControl(
+        'combo-quantity-decrease',
+        find.descendant(
+          of: find.byKey(const Key('combo-quantity-control')),
+          matching: find.byType(InkWell),
+        ).first,
+      );
+      final comboInc = checkControl(
+        'combo-quantity-increase',
+        find.byKey(const Key('combo-quantity-increase')),
+      );
+      assertNoOverlap('comboDec', comboDec, 'comboInc', comboInc);
+      final comboCancel = checkControl('combo-cancel', find.byKey(const Key('combo-cancel')));
+      final comboConfirm = checkControl('combo-confirm', find.byKey(const Key('combo-confirm')));
+      assertNoOverlap('comboCancel', comboCancel, 'comboConfirm', comboConfirm);
+
+      await tester.tapAt(comboSpec.topLeft + const Offset(3, 3));
+      await tester.pumpAndSettle();
+      await tester.tapAt(comboOpt2.topLeft + const Offset(3, 3));
+      await tester.pumpAndSettle();
+      await tester.tapAt(comboInc.topLeft + const Offset(3, 3));
+      await tester.pumpAndSettle();
+      await tester.tapAt(comboConfirm.bottomRight - const Offset(3, 3));
+      await tester.pumpAndSettle();
+
+      if (isCompact) {
+        // 紧凑端通过底部购物车栏展开弹窗再测人数/备注/优惠提示
+        await tester.ensureVisible(find.text('点击展开明细'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('点击展开明细'));
+        await tester.pumpAndSettle();
+      }
+
+      // 3. 人数弹窗：人数选择、取消/确定
+      await tester.tap(find.byKey(const Key('pos-cart-diners-button')));
+      await tester.pumpAndSettle();
+      final d1 = checkControl('diners-option-1', find.byKey(const Key('diners-option-1')));
+      final d5 = checkControl('diners-option-5', find.byKey(const Key('diners-option-5')));
+      final d12 = checkControl('diners-option-12', find.byKey(const Key('diners-option-12')));
+      assertNoOverlap('d1', d1, 'd5', d5);
+      final dCancel = checkControl('diners-cancel', find.byKey(const Key('diners-cancel')));
+      final dConfirm = checkControl('diners-confirm', find.byKey(const Key('diners-confirm')));
+      assertNoOverlap('dCancel', dCancel, 'dConfirm', dConfirm);
+      assertNoOverlap('d12', d12, 'dConfirm', dConfirm);
+
+      await tester.ensureVisible(find.byKey(const Key('diners-option-5')));
+      await tester.pumpAndSettle();
+      final d5Visible = tester.getRect(find.byKey(const Key('diners-option-5')));
+      await tester.tapAt(d5Visible.topLeft + const Offset(3, 3));
+      await tester.pumpAndSettle();
+      await tester.tapAt(dConfirm.topLeft + const Offset(3, 3));
+      await tester.pumpAndSettle();
+      if (isCompact) {
+        await tester.tap(find.byKey(const Key('pos-cart-back-button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('点击展开明细'));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('5人就餐'), findsOneWidget);
+
+      // 4. 整单备注弹窗：快捷标签、取消/确定
+      await tester.tap(find.byKey(const Key('pos-remark-button')));
+      await tester.pumpAndSettle();
+      final tag1 = checkControl(
+        'remark-tag-少辣',
+        find.byKey(const Key('remark-quick-tag-少辣')),
+      );
+      final tagLong = checkControl(
+        'remark-tag-免葱姜蒜',
+        find.byKey(const Key('remark-quick-tag-免葱姜蒜')),
+      );
+      expect(tagLong.width, greaterThanOrEqualTo(tag1.width));
+      assertNoOverlap('tag1', tag1, 'tagLong', tagLong);
+      final rCancel = checkControl('remark-cancel', find.byKey(const Key('remark-cancel')));
+      final rConfirm = checkControl('remark-confirm', find.byKey(const Key('remark-confirm')));
+      assertNoOverlap('rCancel', rCancel, 'rConfirm', rConfirm);
+
+      await tester.tapAt(tag1.topLeft + const Offset(3, 3));
+      await tester.pumpAndSettle();
+      await tester.tapAt(rConfirm.topLeft + const Offset(3, 3));
+      await tester.pumpAndSettle();
+      if (isCompact) {
+        await tester.tap(find.byKey(const Key('pos-cart-back-button')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('点击展开明细'));
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('备注: 少辣'), findsOneWidget);
+
+      // 5. 提示弹窗：清空提示确认按钮
+      await tester.tap(find.byKey(const Key('clear-cart')));
+      await tester.pumpAndSettle();
+      final noticeFinder = find.byKey(const Key('pos-notice-primary'));
+      expect(noticeFinder, findsOneWidget);
+      final noticePrimary = isCompact
+          ? tester.getRect(noticeFinder)
+          : checkControl('pos-notice-primary', noticeFinder);
+      expect(noticePrimary.width, greaterThanOrEqualTo(floorW - 0.1));
+      expect(noticePrimary.height, greaterThanOrEqualTo(floorH - 0.1));
+      await tester.tapAt(noticePrimary.topLeft + const Offset(3, 3));
+      await tester.pumpAndSettle();
+
+      debugPrint(
+        '[DIALOGS_MEASURED physical=${physicalScreen.width.toInt()}x${physicalScreen.height.toInt()} '
+        'dpr=$dpr textScale=$textScale floor=${floorW.toStringAsFixed(2)}x${floorH.toStringAsFixed(2)}] '
+        'd5=${d5.width.toStringAsFixed(1)}x${d5.height.toStringAsFixed(1)} '
+        'dConfirm=${dConfirm.width.toStringAsFixed(1)}x${dConfirm.height.toStringAsFixed(1)} '
+        'tag1=${tag1.width.toStringAsFixed(1)}x${tag1.height.toStringAsFixed(1)} '
+        'rConfirm=${rConfirm.width.toStringAsFixed(1)}x${rConfirm.height.toStringAsFixed(1)} '
+        'comboInc=${comboInc.width.toStringAsFixed(1)}x${comboInc.height.toStringAsFixed(1)} '
+        'comboConfirm=${comboConfirm.width.toStringAsFixed(1)}x${comboConfirm.height.toStringAsFixed(1)} '
+        'specInc=${specInc.width.toStringAsFixed(1)}x${specInc.height.toStringAsFixed(1)} '
+        'specConfirm=${specConfirm.width.toStringAsFixed(1)}x${specConfirm.height.toStringAsFixed(1)}',
+      );
+      expect(tester.takeException(), isNull);
+    }
+
+    await verifyDialogsViewport(
+      physicalScreen: const Size(1920, 1080),
+      dpr: 1.0,
+      textScale: 1.0,
+    );
+    await verifyDialogsViewport(
+      physicalScreen: const Size(1366, 768),
+      dpr: 1.0,
+      textScale: 1.0,
+    );
+    await verifyDialogsViewport(
+      physicalScreen: const Size(1280, 800),
+      dpr: 1.5,
+      textScale: 1.0,
+    );
+    await verifyDialogsViewport(
+      physicalScreen: const Size(390, 844),
+      dpr: 1.0,
+      textScale: 1.25,
+    );
+  });
+
+  testWidgets('右侧点餐明细视觉整理：长菜名/多规格/套餐/单价小计/人数与清空确认多视口回归', (
+    tester,
+  ) async {
+    Future<void> verifyCartViewport({
+      required Size physicalScreen,
+      required double dpr,
+      required double textScale,
+    }) async {
+      tester.view.physicalSize = physicalScreen;
+      tester.view.devicePixelRatio = dpr;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final hostW = physicalScreen.width / dpr;
+      final hostH = physicalScreen.height / dpr;
+      final isCompact = hostW < 600 || hostH < 480;
+      final scale = isCompact
+          ? 1.0
+          : math.min(hostW / 1920.0, hostH / 1080.0).clamp(0.0, 1.0);
+      final catDesignW = isCompact
+          ? 96.0
+          : math.max(148.0, 72.0 / scale).clamp(148.0, 180.0);
+      final catDesignH = isCompact
+          ? 48.0
+          : math.max(74.0, 50.0 / scale).clamp(74.0, 128.0);
+      final floorW = catDesignW * 2 / 3 * scale;
+      final floorH = catDesignH * 2 / 3 * scale;
+
+      final table = DiningTable.fromJson({'number': '43', 'status': 1});
+      final categories = const [
+        PosCategory(id: 1, name: '热销', code: 'hot', sorting: 1),
+      ];
+      const longDishName = '东北特色超级无敌超长名称秘制五花肉拼盘配生菜蒜片蘸料大份';
+      final dishes = const <PosDish>[
+        PosDish(
+          id: 10,
+          name: longDishName,
+          categoryId: 1,
+          price: 38.5,
+          unit: '份',
+          stock: 10,
+          onSale: true,
+          soldOut: false,
+          specGroups: [
+            PosSpecGroup(label: '辣度', options: ['微辣', '特辣']),
+            PosSpecGroup(label: '调料', options: ['加孜然', '多撒芝麻']),
+          ],
+        ),
+        PosDish(
+          id: 101,
+          name: '肥牛卷',
+          categoryId: 1,
+          price: 26,
+          unit: '份',
+          stock: 10,
+          onSale: true,
+          soldOut: false,
+          specGroups: [],
+        ),
+        PosDish(
+          id: 102,
+          name: '梅花肉',
+          categoryId: 1,
+          price: 24,
+          unit: '份',
+          stock: 10,
+          onSale: true,
+          soldOut: false,
+          specGroups: [],
+        ),
+        PosDish(
+          id: 103,
+          name: '香菇',
+          categoryId: 1,
+          price: 8,
+          unit: '份',
+          stock: 10,
+          onSale: true,
+          soldOut: false,
+          specGroups: [],
+        ),
+        PosDish(
+          id: 20,
+          name: '双人碳烤欢聚套餐',
+          categoryId: 1,
+          price: 88,
+          unit: '套',
+          stock: 5,
+          onSale: true,
+          soldOut: false,
+          specGroups: [
+            PosSpecGroup(label: '辣度', options: ['微辣', '重辣']),
+          ],
+          comboDefinition: PosComboDefinition(
+            comboId: 20,
+            dishId: 20,
+            comboType: 'optional',
+            status: 1,
+            fixedItems: [PosComboFixedItem(dishId: 101, quantity: 1)],
+            groups: [
+              PosComboGroup(
+                key: 'meat',
+                title: '自选主肉',
+                minPick: 1,
+                maxPick: 1,
+                options: [
+                  PosComboOption(dishId: 101, extraPrice: 0),
+                  PosComboOption(dishId: 102, extraPrice: 4),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ];
+
+      final captureFont = Platform.environment['POS_CART_CAPTURE_FONT'];
+      if (captureFont != null) {
+        await tester.runAsync(() async {
+          final bytes = await File(captureFont).readAsBytes();
+          for (final family in ['PosCapture', 'monospace']) {
+            final loader = FontLoader(family)
+              ..addFont(Future.value(ByteData.sublistView(bytes)));
+            await loader.load();
+          }
+          final iconFont = Platform.environment['POS_CART_CAPTURE_ICON_FONT'];
+          if (iconFont != null) {
+            final icons = FontLoader('MaterialIcons')
+              ..addFont(File(iconFont).readAsBytes().then(ByteData.sublistView));
+            await icons.load();
+          }
+        });
+      }
+
+      final repository = _FakePosRepository(
+        PosWorkspace(
+          table: table,
+          categories: categories,
+          dishes: dishes,
+          paymentMethods: const [],
+          currentOrder: null,
+        ),
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          key: UniqueKey(),
+          theme: captureFont == null ? null : ThemeData(fontFamily: 'PosCapture'),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              textScaler: TextScaler.linear(textScale),
+            ),
+            child: RepaintBoundary(
+              key: Key(
+                'viewport-capture-${physicalScreen.width.toInt()}x${physicalScreen.height.toInt()}',
+              ),
+              child: isCompact
+                  ? (child ?? const SizedBox.shrink())
+                  : CashierResponsiveViewport(child: child ?? const SizedBox.shrink()),
+            ),
+          ),
+          home: TableOrderPage(
+            table: table,
+            repository: repository,
+            approvalRepository: _FakeAccessApprovalRepository(),
+            onCompleted: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+
+      // 1. 加入长菜名+多规格菜品（微辣、加孜然，数量2）
+      await tester.tap(find.text(longDishName));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('spec-quantity-increase')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('spec-confirm')));
+      await tester.pumpAndSettle();
+
+      // 2. 加入套餐（微辣 + 自选梅花肉 +4.00 => 单价92.00）
+      await tester.ensureVisible(find.text('双人碳烤欢聚套餐'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('双人碳烤欢聚套餐'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('combo-option-meat-102')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('combo-confirm')));
+      await tester.pumpAndSettle();
+
+      if (isCompact) {
+        await tester.ensureVisible(find.text('点击展开明细'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('点击展开明细'));
+        await tester.pumpAndSettle();
+      }
+
+      // 验证头部件数、人数、清空、返回桌台层级与触控区
+      expect(find.text('· 点单小票（3件）'), findsOneWidget);
+      final dinersRect = tester.getRect(find.byKey(const Key('pos-cart-diners-button')));
+      final clearRect = tester.getRect(find.byKey(const Key('clear-cart')));
+      final backRect = tester.getRect(find.byKey(const Key('pos-cart-back-button')));
+      for (final entry in {
+        'diners': dinersRect,
+        'clear': clearRect,
+        'back': backRect,
+      }.entries) {
+        expect(entry.value.width, greaterThanOrEqualTo(floorW - 0.1), reason: entry.key);
+        expect(entry.value.height, greaterThanOrEqualTo(floorH - 0.1), reason: entry.key);
+        expect(entry.value.left, greaterThanOrEqualTo(-0.1), reason: entry.key);
+        expect(entry.value.right, lessThanOrEqualTo(hostW + 0.1), reason: entry.key);
+      }
+      expect(clearRect.right, lessThan(backRect.left));
+      expect((clearRect.top - backRect.top).abs(), lessThan(4.0));
+      expect(backRect.bottom, lessThanOrEqualTo(dinersRect.top));
+
+      // 验证菜名主行（maxLines=2）+ 多规格次行 + 套餐组成次行 + 单价与小计区分
+      // 选中第1行，外部调节器识别并激活第1行
+      await tester.tap(find.byKey(const Key('cart-row-1')));
+      await tester.pumpAndSettle();
+
+      final row1Name = tester.widget<Text>(
+        find.descendant(
+          of: find.byKey(const Key('cart-row-1')),
+          matching: find.text(longDishName),
+        ),
+      );
+      expect(row1Name.maxLines, 2);
+      expect(find.text('规格: 微辣、加孜然'), findsOneWidget);
+      expect(find.byKey(const Key('cart-row-subtotal-1')), findsOneWidget);
+      final sub1Rect = tester.getRect(find.byKey(const Key('cart-row-subtotal-1')));
+      final cartTitleRect = tester.getRect(find.descendant(
+        of: find.byKey(const Key('cart-row-1')),
+        matching: find.text(longDishName),
+      ));
+      final stepperRect = tester.getRect(find.byKey(const Key('cart-quantity-1')));
+      final row1Rect = tester.getRect(find.byKey(const Key('cart-row-1')));
+      expect(
+        sub1Rect.left, greaterThanOrEqualTo(cartTitleRect.left),
+        reason: 'approved-subtotal-in-row',
+      );
+      expect(
+        stepperRect.top,
+        greaterThanOrEqualTo(row1Rect.bottom - 1.0),
+      );
+      expect(
+        tester.widget<Text>(find.byKey(const Key('cart-row-subtotal-1'))).data,
+        '¥77.00',
+      );
+
+      expect(find.textContaining('含: 肥牛卷×1'), findsOneWidget);
+      expect(find.textContaining('自选: 梅花肉(+¥4.00)'), findsOneWidget);
+      expect(
+        tester.widget<Text>(find.byKey(const Key('cart-row-subtotal-2'))).data,
+        '¥92.00',
+      );
+      expect(find.text('待下单总计 (3件)'), findsOneWidget);
+      expect(find.text('¥169.00'), findsAtLeastNWidgets(1));
+
+      // 导出紧凑化预览截图供证据留存
+      // 验证步进器实际点击区尺寸、边缘命中加减量（2->3->2）与总计联动、加减不重叠与紧凑尺寸
+      final dec1Finder = find.byKey(const Key('cart-quantity-decrease-1'));
+      final dec1Rect = tester.getRect(dec1Finder);
+      final inc1Finder = find.byKey(const Key('cart-quantity-increase-1'));
+      final inc1Rect = tester.getRect(inc1Finder);
+      final ctrl1Rect = tester.getRect(find.byKey(const Key('cart-quantity-1')));
+
+      expect(ctrl1Rect.width, greaterThan(50));
+      expect(dec1Rect.height, greaterThanOrEqualTo(15.0));
+      expect(inc1Rect.height, greaterThanOrEqualTo(15.0));
+      // 加减按钮区域完全独立，互不重叠
+      expect(dec1Rect.right, lessThanOrEqualTo(inc1Rect.left));
+
+      debugPrint(
+        '[COMPACT MEASURED physical=${physicalScreen.width.toInt()}x${physicalScreen.height.toInt()} dpr=$dpr] '
+        'row1Height=${row1Rect.height.toStringAsFixed(2)} '
+        'stepperWidth=${ctrl1Rect.width.toStringAsFixed(2)} '
+        'stepperHeight=${ctrl1Rect.height.toStringAsFixed(2)} '
+        'decRect=${dec1Rect.width.toStringAsFixed(2)}x${dec1Rect.height.toStringAsFixed(2)} '
+        'incRect=${inc1Rect.width.toStringAsFixed(2)}x${inc1Rect.height.toStringAsFixed(2)}',
+      );
+
+      // 边缘点击增加数量 2 -> 3
+      await tester.tapAt(inc1Rect.topLeft + const Offset(3, 3));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<Text>(find.byKey(const Key('cart-row-subtotal-1'))).data,
+        '¥115.50',
+      );
+      expect(find.text('待下单总计 (4件)'), findsOneWidget);
+      expect(find.text('¥207.50'), findsAtLeastNWidgets(1));
+
+      // 边缘点击减少数量 3 -> 2 回归
+      await tester.tapAt(dec1Rect.topLeft + const Offset(3, 3));
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<Text>(find.byKey(const Key('cart-row-subtotal-1'))).data,
+        '¥77.00',
+      );
+      expect(find.text('待下单总计 (3件)'), findsOneWidget);
+      expect(find.text('¥169.00'), findsAtLeastNWidgets(1));
+
+      if (!isCompact) {
+        final shortDishName = dishes.firstWhere((dish) => dish.id == 101).name;
+        await tester.tap(find.text(shortDishName));
+        await tester.pumpAndSettle();
+        final plain = find.byKey(const Key('cart-row-3'));
+        expect(plain, findsOneWidget);
+        final plainTitle = tester.getRect(
+          find.descendant(of: plain, matching: find.text(shortDishName)),
+        );
+        final plainRect = tester.getRect(plain);
+        final control = tester.getRect(find.byKey(const Key('cart-quantity-3')));
+        debugPrint(
+          '[PLAIN CART] host=$hostW row='
+          '${plainRect.width.toStringAsFixed(2)}x${plainRect.height.toStringAsFixed(2)} '
+          'title=${plainTitle.width.toStringAsFixed(2)}x${plainTitle.height.toStringAsFixed(2)} '
+          'stepperHitSpan=${control.width.toStringAsFixed(2)}',
+        );
+        expect(plainTitle.height, lessThanOrEqualTo(plainRect.height));
+        expect(control.top, greaterThanOrEqualTo(plainRect.bottom - 1.0));
+        for (final id in [102, 103]) {
+          final fixtureName = dishes.firstWhere((dish) => dish.id == id).name;
+          final fixture = find.text(fixtureName);
+          await tester.ensureVisible(fixture);
+          await tester.tap(fixture);
+          await tester.pumpAndSettle();
+        }
+        expect(find.byKey(const Key('cart-row-5')), findsOneWidget);
+        expect(find.text('¥227.00'), findsAtLeastNWidgets(1));
+      }
+
+      final captureFinder = find.byKey(
+        Key('viewport-capture-${physicalScreen.width.toInt()}x${physicalScreen.height.toInt()}'),
+      );
+      final captureDirectory = Platform.environment['POS_CART_CAPTURE_DIR'];
+      if (captureDirectory != null && captureFinder.evaluate().isNotEmpty) {
+        await tester.runAsync(() async {
+          final boundary = tester.renderObject<RenderRepaintBoundary>(captureFinder);
+          final image = await boundary.toImage(pixelRatio: 1.0);
+          final byteData = await image.toByteData(format: ui.ImageByteFormat.png);
+          if (byteData != null) {
+            final filename = 'pos-ordering-compact-${physicalScreen.width.toInt()}x${physicalScreen.height.toInt()}'
+                '${dpr != 1.0 ? '-dpr${(dpr * 10).toInt()}' : ''}.png';
+            final outPath = [captureDirectory, filename].join(Platform.pathSeparator);
+            File(outPath).writeAsBytesSync(byteData.buffer.asUint8List());
+          }
+        });
+      }
+
+      // 验证清空二次确认：先取消保留，再确认清空
+      await tester.tapAt(clearRect.topLeft + const Offset(3, 3));
+      await tester.pumpAndSettle();
+      expect(find.text('清空点餐明细'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('pos-notice-secondary')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('cart-row-1')), findsOneWidget);
+
+      await tester.tapAt(clearRect.topLeft + const Offset(3, 3));
+      await tester.pumpAndSettle();
+      final clearConfirmRect = tester.getRect(
+        find.byKey(const Key('pos-notice-primary')),
+      );
+      await tester.tapAt(clearConfirmRect.topLeft + const Offset(10, 10));
+      await tester.pumpAndSettle();
+      if (isCompact) {
+        expect(find.text('购物车是空的'), findsOneWidget);
+      } else {
+        expect(find.text('请从左侧点选菜品'), findsOneWidget);
+      }
+      expect(tester.takeException(), isNull);
+    }
+
+    await verifyCartViewport(
+      physicalScreen: const Size(1920, 1080),
+      dpr: 1.0,
+      textScale: 1.0,
+    );
+    await verifyCartViewport(
+      physicalScreen: const Size(1366, 768),
+      dpr: 1.0,
+      textScale: 1.0,
+    );
+    await verifyCartViewport(
+      physicalScreen: const Size(1280, 800),
+      dpr: 1.5,
+      textScale: 1.0,
+    );
+    await verifyCartViewport(
+      physicalScreen: const Size(390, 844),
+      dpr: 1.0,
+      textScale: 1.25,
+    );
   });
 
   testWidgets('加菜成功后强制重载云端真实订单并停留桌台明细', (tester) async {
@@ -457,7 +1780,7 @@ void main() {
 
     // 加菜成功后停留桌台明细，二次强制重载覆盖为云端真实订单（真实 detailId=501）
     expect(find.byKey(const Key('occupied-left-column')), findsOneWidget);
-    expect(find.byKey(const Key('order-refund-501')), findsOneWidget);
+    expect(find.byKey(const Key('order-row-501')), findsOneWidget);
     expect(repository.workspaceLoadCount, 2);
   });
 
@@ -902,10 +2225,10 @@ void main() {
       await tester.pumpAndSettle();
 
       final originalY = tester
-          .getTopLeft(find.byKey(const Key('order-refund-101')))
+          .getTopLeft(find.byKey(const Key('order-row-101')))
           .dy;
       final addedY = tester
-          .getTopLeft(find.byKey(const Key('order-refund-102')))
+          .getTopLeft(find.byKey(const Key('order-row-102')))
           .dy;
       expect(originalY, lessThan(addedY));
     },
@@ -1025,15 +2348,13 @@ void main() {
     expect(find.text('组合支付'), findsNothing);
     expect(find.text('整单免单'), findsNothing);
     expect(find.text('储值划扣'), findsNothing);
-    expect(find.byKey(const Key('order-gift-91')), findsOneWidget);
-    expect(
-      tester.getSize(find.byKey(const Key('occupied-left-column'))),
-      const Size(420, 1050),
-    );
-    expect(
-      tester.getTopLeft(find.byKey(const Key('occupied-order-lines'))).dy,
-      100,
-    );
+    expect(find.byKey(const Key('order-row-91')), findsOneWidget);
+    expect(find.byKey(const Key('occupied-gift-dish-button')), findsOneWidget);
+    final leftWidth = tester.getSize(find.byKey(const Key('occupied-left-column'))).width;
+    final midWidth = tester.getSize(find.byKey(const Key('occupied-mid-column'))).width;
+    final rightWidth = tester.getSize(find.byKey(const Key('occupied-right-column'))).width;
+    expect(leftWidth, equals(midWidth));
+    expect(midWidth, equals(rightWidth));
     final mergeRect = tester.getRect(
       find.byKey(const Key('occupied-merge-button')),
     );
@@ -1054,11 +2375,20 @@ void main() {
     expect(amountBarFinder, findsOneWidget);
     expect(paymentBarFinder, findsOneWidget);
     expect(wechatCardFinder, findsOneWidget);
-    expect(tester.getRect(amountBarFinder).left, equals(1541.0));
-    expect(tester.getRect(amountBarFinder).width, equals(360.0));
-    expect(tester.getRect(paymentBarFinder).left, equals(1541.0));
-    expect(tester.getRect(paymentBarFinder).width, equals(360.0));
-    expect(tester.getRect(wechatCardFinder).height, equals(64.0));
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('occupied-mid-column')),
+        matching: amountBarFinder,
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('occupied-right-column')),
+        matching: paymentBarFinder,
+      ),
+      findsOneWidget,
+    );
     for (final code in ['wechat', 'alipay', 'cash']) {
       expect(_decorationColor(tester, Key('pay-fill-$code')), Colors.white);
       final cardCenter = tester
@@ -1070,16 +2400,14 @@ void main() {
       final labelCenter = tester
           .getRect(find.byKey(Key('pay-label-$code')))
           .center;
-      expect(iconCenter.dy, closeTo(cardCenter.dy, .5));
-      expect(labelCenter.dy, closeTo(cardCenter.dy, .5));
-      expect(iconCenter.dx, lessThan(cardCenter.dx));
-      expect(labelCenter.dx, greaterThan(cardCenter.dx));
+      expect(iconCenter.dy, lessThan(cardCenter.dy));
+      expect(labelCenter.dy, greaterThan(cardCenter.dy));
     }
     await tester.tap(find.byKey(const Key('pay-card-alipay')));
     await tester.pump();
     expect(
       _decorationColor(tester, const Key('pay-fill-alipay')),
-      const Color(0x3858a6ff),
+      const Color(0xfff0f9ff),
     );
     await tester.tap(find.byKey(const Key('checkout-dialog-cancel')));
     await tester.pumpAndSettle();
@@ -1495,7 +2823,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.byKey(const Key('order-gift-91')));
+    await tester.tap(find.byKey(const Key('order-row-91')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('occupied-gift-dish-button')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('pos-notice-dialog')), findsOneWidget);
     expect(find.text('确认赠送'), findsNWidgets(2));
@@ -1596,7 +2926,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(repository.workspaceLoadCount, 1);
-    await tester.tap(find.byKey(const Key('order-refund-91')));
+    await tester.tap(find.byKey(const Key('order-row-91')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('occupied-refund-dish-button')));
     await tester.pumpAndSettle();
     final dishCenter = tester.getCenter(
       find.byKey(const Key('refund-dish-name')),
@@ -1678,7 +3010,7 @@ void main() {
     expect(find.text('￥15.00'), findsOneWidget);
     expect(
       tester
-          .widget<TextButton>(find.byKey(const Key('order-refund-91')))
+          .widget<OutlinedButton>(find.byKey(const Key('occupied-refund-dish-button')))
           .onPressed,
       isNotNull,
     );
@@ -3972,7 +5304,7 @@ void main() {
 
       // Title should show 待选桌台 · 点单小票
       expect(find.text('待选桌台'), findsOneWidget);
-      expect(find.text('· 点单小票'), findsOneWidget);
+      expect(find.textContaining('· 点单小票（'), findsOneWidget);
 
       // Add dish to cart
       await tester.tap(find.text('招牌红烧肉'));
@@ -4003,7 +5335,7 @@ void main() {
 
       // Should return to the initial ordering page (not tables overview)
       expect(find.text('待选桌台'), findsOneWidget);
-      expect(find.text('· 点单小票'), findsOneWidget);
+      expect(find.textContaining('· 点单小票（'), findsOneWidget);
       expect(find.text('招牌红烧肉'), findsOneWidget);
     },
   );
@@ -4413,7 +5745,7 @@ void main() {
       await tester.pumpAndSettle();
 
       // 退菜：大拌菜（子单2明细，ID 102）
-      await tester.tap(find.byKey(const Key('order-refund-102')));
+      await tester.tap(find.byKey(const Key('order-row-102')));
       await tester.pumpAndSettle();
 
       await tester.enterText(
@@ -4519,7 +5851,9 @@ void main() {
       await tester.pumpAndSettle();
 
       // 赠菜：大拌菜（子单2明细，ID 102）
-      await tester.tap(find.byKey(const Key('order-gift-102')));
+      await tester.tap(find.byKey(const Key('order-row-102')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('occupied-gift-dish-button')));
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('pos-notice-dialog')), findsOneWidget);
@@ -4974,7 +6308,9 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        await tester.tap(find.byKey(const Key('order-refund-201')));
+        await tester.tap(find.byKey(const Key('order-row-201')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const Key('occupied-refund-dish-button')));
         await tester.pumpAndSettle();
         await tester.enterText(
           find.byKey(const Key('refund-quantity-input')),
@@ -5163,6 +6499,22 @@ class _FakeTableRepository implements TableRepository {
     return FulfillmentOrderDetail(order: order, lines: const []);
   }
 
+  @override
+  Future<ReservationOverview> loadReservationOrders({
+    String status = 'all',
+    String day = 'all',
+  }) async => const ReservationOverview(
+    orders: [],
+    pendingCount: 0,
+    acceptedCount: 0,
+  );
+
+  @override
+  Future<ReservationOrder> acceptReservationOrder({
+    required int orderId,
+    String? tableNumber,
+  }) async => throw UnimplementedError();
+
   final List<String> createdTables = [];
   final List<int> deletedTableIds = [];
 
@@ -5316,6 +6668,9 @@ class _FakePosRepository
         ? refreshedWorkspace!
         : workspace;
   }
+
+  @override
+  Future<Map<String, dynamic>> syncWechatPayment(String orderNo) async => {};
 
   @override
   Future<PosSubmissionResult> submitOrder({
@@ -5834,6 +7189,10 @@ class _FakeMemberHistoryRepository implements CashierMemberRepository {
     required String phone,
     required double amount,
     required double giftAmount,
+    String paymentMethod = 'CASH',
+    String? idempotencyKey,
+    String? remark,
+    String? approvalToken,
   }) async {
     throw UnimplementedError();
   }
@@ -5875,10 +7234,36 @@ class _FakeMemberHistoryRepository implements CashierMemberRepository {
   }
 
   @override
+  Future<void> grantCouponToMember({
+    required int couponId,
+    required String phone,
+    String? openid,
+  }) async {}
+
+  @override
+  Future<List<CashierUserCoupon>> loadMemberCoupons({
+    required String openid,
+  }) async =>
+      const [];
+
+  @override
   Future<List<CashierPersonaTag>> loadPersonaTags({
     String? phone,
     int? memberId,
   }) async {
     return const [];
   }
+
+  @override
+  Future<List<DuplicateMemberGroup>> loadDuplicates() async => const [];
+
+  @override
+  Future<MemberMergeResult> mergeMembers({
+    required int primaryUserId,
+    required int secondaryUserId,
+    String reason = "管理员手动合并",
+  }) async => throw UnimplementedError();
+
+  @override
+  Future<int> mergeAllDuplicates() async => 0;
 }

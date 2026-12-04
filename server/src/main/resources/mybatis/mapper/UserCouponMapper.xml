@@ -57,17 +57,19 @@
         ON uc.coupon_id = c.id -- 关联条件：用户优惠券表的 coupon_id = 优惠券表主键 id
         <where>
             <if test="user_openid != null and user_openid != ''">
-                AND uc.user_openid = #{user_openid}
+                AND uc.user_openid = #{user_openid} AND BINARY uc.user_openid = BINARY #{user_openid}
             </if>
 
             <if test="status != null">
                 AND uc.status = #{status} <!-- 状态筛选：0-未使用 1-已使用 2-已失效 -->
             </if>
-            <!-- 仅「未使用」列表：排除用户券已过期、模板缺失、模板已结束；未到模板 start_time 仍返回（列表展示「未生效」券） -->
+            <!-- 仅「未使用」列表：优先以发券固化的 uc.expire_time 为准；仅当 uc.expire_time 为空时回退判断模板 c.end_time -->
             <if test="status != null and status.equals(0)">
-                AND (uc.expire_time IS NULL OR uc.expire_time &gt; #{now})
                 AND c.id IS NOT NULL
-                AND (c.end_time IS NULL OR c.end_time &gt;= #{now})
+                AND (
+                    (uc.expire_time IS NOT NULL AND uc.expire_time &gt; #{now})
+                    OR (uc.expire_time IS NULL AND (c.end_time IS NULL OR c.end_time &gt;= #{now}))
+                )
             </if>
 
         </where>
@@ -103,7 +105,7 @@
                 AND uc.id = #{couponId}
             </if>
             <if test="user_openid != null and user_openid != ''">
-                AND uc.user_openid = #{user_openid}
+                AND uc.user_openid = #{user_openid} AND BINARY uc.user_openid = BINARY #{user_openid}
             </if>
             AND uc.status = 0
         </where>
@@ -134,7 +136,7 @@
         FROM t_user_coupon uc
         LEFT JOIN t_coupon c ON uc.coupon_id = c.id
         WHERE uc.id = #{id}
-          AND uc.user_openid = #{user_openid}
+          AND uc.user_openid = #{user_openid} AND BINARY uc.user_openid = BINARY #{user_openid}
         LIMIT 1
     </select>
 
@@ -144,15 +146,17 @@
         LEFT JOIN t_coupon c ON uc.coupon_id = c.id
         <where>
             <if test="user_openid != null and user_openid != ''">
-                AND uc.user_openid = #{user_openid}
+                AND uc.user_openid = #{user_openid} AND BINARY uc.user_openid = BINARY #{user_openid}
             </if>
             <if test="status != null">
                 AND uc.status = #{status}
             </if>
             <if test="status != null and status.equals(0)">
-                AND (uc.expire_time IS NULL OR uc.expire_time &gt; #{now})
                 AND c.id IS NOT NULL
-                AND (c.end_time IS NULL OR c.end_time &gt;= #{now})
+                AND (
+                    (uc.expire_time IS NOT NULL AND uc.expire_time &gt; #{now})
+                    OR (uc.expire_time IS NULL AND (c.end_time IS NULL OR c.end_time &gt;= #{now}))
+                )
             </if>
         </where>
     </select>
@@ -181,15 +185,17 @@
         LEFT JOIN t_coupon c ON uc.coupon_id = c.id
         <where>
             <if test="user_openid != null and user_openid != ''">
-                AND uc.user_openid = #{user_openid}
+                AND uc.user_openid = #{user_openid} AND BINARY uc.user_openid = BINARY #{user_openid}
             </if>
             <if test="status != null">
                 AND uc.status = #{status}
             </if>
             <if test="status != null and status.equals(0)">
-                AND (uc.expire_time IS NULL OR uc.expire_time &gt; #{now})
                 AND c.id IS NOT NULL
-                AND (c.end_time IS NULL OR c.end_time &gt;= #{now})
+                AND (
+                    (uc.expire_time IS NOT NULL AND uc.expire_time &gt; #{now})
+                    OR (uc.expire_time IS NULL AND (c.end_time IS NULL OR c.end_time &gt;= #{now}))
+                )
             </if>
         </where>
         ORDER BY uc.get_time DESC

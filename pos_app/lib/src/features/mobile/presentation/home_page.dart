@@ -10,8 +10,7 @@ import '../design/mobile_components.dart';
 import '../design/mobile_metrics.dart';
 import '../design/mobile_typography.dart';
 
-/// 首页唯一数据源：`GET /admin/report/dashboard`（服务端聚合运营看板）。
-/// 默认读取最近已完成结算日；不再调用 analytics/ranking 等其它端点。
+/// 首页经营看板读取当前门店的活动营业班次简报。
 final todaySummaryProvider = FutureProvider<DashboardSummary>(
   (ref) => ref.watch(dashboardRepositoryProvider).loadDashboardSummary(),
 );
@@ -91,7 +90,7 @@ class HomePage extends ConsumerWidget {
 }
 
 /// 结算日经营概览：businessDay 全量六指标（营收/订单/客单价/退款/优惠/未收），
-/// 底部标注服务端返回的最近已完成结算窗口。
+/// 底部标注服务端返回的当前营业班次窗口。
 class _TodayCards extends ConsumerWidget {
   const _TodayCards();
 
@@ -113,7 +112,7 @@ class _TodayCards extends ConsumerWidget {
             physics: const NeverScrollableScrollPhysics(),
             mainAxisSpacing: MobileMetrics.cardGap,
             crossAxisSpacing: MobileMetrics.cardGap,
-            childAspectRatio: 1.6,
+            childAspectRatio: 1.35,
             children: [
               _Metric(
                 label: '结算日营业额',
@@ -549,7 +548,7 @@ class _RechargeCard extends ConsumerWidget {
   }
 }
 
-/// 复购与注册：dashboard 同响应顶层的复购率（周/月/新客）与注册人数。
+/// 单店缺少复购和注册统计时保留指标位置，并标明数据不可用。
 class _RepurchaseCard extends ConsumerWidget {
   const _RepurchaseCard();
 
@@ -559,61 +558,72 @@ class _RepurchaseCard extends ConsumerWidget {
     return summary.when(
       loading: () => const SizedBox.shrink(),
       error: (_, __) => const SizedBox.shrink(),
-      data: (data) => Card(
-        child: Padding(
-          padding: MobileMetrics.cardPadding,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('复购与注册', style: MobileTypography.sectionTitle),
-              const SizedBox(height: MobileMetrics.spaceMd),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _stat(
-                    context,
-                    '周复购率',
-                    _pct(data.weeklyRepurchase.repurchaseRate),
-                    sub:
-                        '${data.weeklyRepurchase.repurchasedBuyers}/${data.weeklyRepurchase.buyers} 人',
-                  ),
-                  _stat(
-                    context,
-                    '月复购率',
-                    _pct(data.monthlyRepurchase.repurchaseRate),
-                    sub:
-                        '${data.monthlyRepurchase.repurchasedBuyers}/${data.monthlyRepurchase.buyers} 人',
-                  ),
-                ],
-              ),
-              const SizedBox(height: MobileMetrics.spaceLg),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _stat(
-                    context,
-                    '新客复购率',
-                    _pct(data.newCustomerRepurchase.repurchaseRate),
-                    sub:
-                        '近${data.newCustomerRepurchase.windowDays}天 ${data.newCustomerRepurchase.repurchasedNewBuyers}/${data.newCustomerRepurchase.newBuyers} 人',
-                  ),
-                  _stat(
-                    context,
-                    '近7天注册',
-                    '${data.register.sevenDays} 人',
-                    sub:
-                        '本月 ${data.register.thisMonth} · 上月 ${data.register.lastMonth} 人',
-                  ),
-                ],
-              ),
-            ],
+      data: (data) {
+        final weekly = data.weeklyRepurchase;
+        final monthly = data.monthlyRepurchase;
+        final newCustomers = data.newCustomerRepurchase;
+        final register = data.register;
+        return Card(
+          child: Padding(
+            padding: MobileMetrics.cardPadding,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('复购与注册', style: MobileTypography.sectionTitle),
+                const SizedBox(height: MobileMetrics.spaceMd),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _stat(
+                      context,
+                      '周复购率',
+                      _pct(weekly?.repurchaseRate),
+                      sub: weekly == null
+                          ? '暂无门店统计'
+                          : '${weekly.repurchasedBuyers}/${weekly.buyers} 人',
+                    ),
+                    _stat(
+                      context,
+                      '月复购率',
+                      _pct(monthly?.repurchaseRate),
+                      sub: monthly == null
+                          ? '暂无门店统计'
+                          : '${monthly.repurchasedBuyers}/${monthly.buyers} 人',
+                    ),
+                  ],
+                ),
+                const SizedBox(height: MobileMetrics.spaceLg),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _stat(
+                      context,
+                      '新客复购率',
+                      _pct(newCustomers?.repurchaseRate),
+                      sub: newCustomers == null
+                          ? '暂无门店统计'
+                          : '近${newCustomers.windowDays}天 ${newCustomers.repurchasedNewBuyers}/${newCustomers.newBuyers} 人',
+                    ),
+                    _stat(
+                      context,
+                      '近7天注册',
+                      register == null ? '—' : '${register.sevenDays} 人',
+                      sub: register == null
+                          ? '暂无门店统计'
+                          : '本月 ${register.thisMonth} · 上月 ${register.lastMonth} 人',
+                    ),
+                  ],
+                ),
+              ],
+            ),
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
-  static String _pct(double rate) => '${(rate * 100).toStringAsFixed(1)}%';
+  static String _pct(double? rate) =>
+      rate == null ? '—' : '${(rate * 100).toStringAsFixed(1)}%';
 
   static Widget _stat(
     BuildContext context,

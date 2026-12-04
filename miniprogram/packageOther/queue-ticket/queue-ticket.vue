@@ -36,8 +36,7 @@
         <input class="input" maxlength="30" v-model="form.remark" placeholder="如：婴儿车、靠窗等" />
       </view>
 
-      <button class="primary-btn" :loading="loading" :disabled="!hasOpenid" @click="createQueueTicket">立即取号</button>
-      <view class="login-tip" v-if="!hasOpenid">请先在“我的”页面登录后再取号</view>
+      <button class="primary-btn" :loading="loading" @click="createQueueTicket">立即取号</button>
     </view>
 
     <view class="panel" v-else>
@@ -54,6 +53,11 @@
       </view>
     </view>
       <global-activity-popup />
+      <inline-auth-sheet
+        ref="authSheet"
+        @login-success="syncUserPhone"
+        @success="syncUserPhone"
+      />
   </view>
 </template>
 
@@ -136,11 +140,14 @@ export default {
         console.error("loadQueueConfig error:", e);
       }
     },
-    validForm() {
-      if (!this.hasOpenid) {
-        wx.showToast({ title: "请先登录后再取号", icon: "none" });
-        return false;
+    syncUserPhone() {
+      const u = (app && app.globalData && app.globalData.userInfo) || wx.getStorageSync("userInfo") || {};
+      const p = u && u.phone ? String(u.phone).trim() : "";
+      if (p && p !== "未绑定手机" && !this.form.mobile) {
+        this.form.mobile = p;
       }
+    },
+    validForm() {
       const mobile = (this.form.mobile || "").trim();
       if (!/^1\d{10}$/.test(mobile)) {
         wx.showToast({ title: "请输入正确手机号", icon: "none" });
@@ -148,8 +155,31 @@ export default {
       }
       return true;
     },
-    async createQueueTicket() {
+    createQueueTicket() {
+      if (this.loading) return;
+      if (this.$refs.authSheet && typeof this.$refs.authSheet.runSubmitAuth === "function") {
+        this.$refs.authSheet.runSubmitAuth(
+          (authRes) => {
+            if (authRes && authRes.phoneNumber && !this.form.mobile) {
+              this.form.mobile = String(authRes.phoneNumber).trim();
+            } else {
+              this.syncUserPhone();
+            }
+            this._doCreateQueueTicket();
+          },
+          {
+            loginTitle: "请先微信登录后排队取号",
+            phoneTitle: "绑定手机号接收叫号通知",
+            skipPhoneText: "暂不绑定，使用手填号码取号",
+          }
+        );
+        return;
+      }
+      this._doCreateQueueTicket();
+    },
+    async _doCreateQueueTicket() {
       if (!this.validForm()) return;
+      if (!this.hasOpenid) return;
       // 在用户点击手势内智能决策订阅排队到号通知并同步配额台账
       await requestSceneSubscribe("QUEUE_CALL", {
         openid: this.getOpenid(),
@@ -240,6 +270,7 @@ export default {
     try {
       wx.hideHomeButton();
     } catch (e) {}
+    this.syncUserPhone();
     this.loadQueueConfig();
     const ticketNo = (options && options.ticketNo) || this.loadLocalTicketNo();
     if (ticketNo) {

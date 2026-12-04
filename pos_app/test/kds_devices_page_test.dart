@@ -1,13 +1,13 @@
 import 'dart:convert';
 
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/core/app_state.dart';
-import 'package:admin_panel_flutter/src/core/http_transport.dart';
-import 'package:admin_panel_flutter/src/core/shop_summary.dart';
-import 'package:admin_panel_flutter/src/features/auth/domain/auth_models.dart';
-import 'package:admin_panel_flutter/src/features/kds_local/domain/cashier_kds_models.dart';
-import 'package:admin_panel_flutter/src/features/kds_local/presentation/kds_devices_page.dart';
-import 'package:admin_panel_flutter/src/features/kds_local/runtime/cashier_kds_runtime.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/core/app_state.dart';
+import 'package:pos_app/src/core/http_transport.dart';
+import 'package:pos_app/src/core/shop_summary.dart';
+import 'package:pos_app/src/features/auth/domain/auth_models.dart';
+import 'package:pos_app/src/features/kds_local/domain/cashier_kds_models.dart';
+import 'package:pos_app/src/features/kds_local/presentation/kds_devices_page.dart';
+import 'package:pos_app/src/features/kds_local/runtime/cashier_kds_runtime.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

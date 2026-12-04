@@ -1,0 +1,51 @@
+{
+  "actionId": "staff.scheduleShift",
+  "version": 1,
+  "description": "预览为已获本门店授权的员工排班",
+  "risk": "MEDIUM",
+  "permission": "operations:staff:schedule",
+  "entitlement": "ai.chat.use",
+  "roles": [
+    "OWNER",
+    "MANAGER"
+  ],
+  "preconditions": [
+    "USER_CONFIRMATION",
+    "REVALIDATE_DOMAIN"
+  ],
+  "executorKey": "v21StaffSchedule",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "memberId": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 9007199254740991
+      },
+      "startsAt": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 40,
+        "format": "date-time"
+      },
+      "endsAt": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 40,
+        "format": "date-time"
+      },
+      "job": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 80
+      }
+    },
+    "required": [
+      "memberId",
+      "startsAt",
+      "endsAt",
+      "job"
+    ]
+  }
+}

@@ -40,6 +40,7 @@ class _CashierRoutingRuleDialogState extends State<CashierRoutingRuleDialog> {
   late String _matchMode; // ALL or ANY
   late bool _enabled;
   late Set<String> _selectedDiningTypes;
+  late Set<String> _selectedPlatforms;
   late String _goodsMatchMode; // CONTAINS_ANY, CONTAINS_ALL, ONLY
 
   bool _busy = false;
@@ -87,6 +88,7 @@ class _CashierRoutingRuleDialogState extends State<CashierRoutingRuleDialog> {
     _matchMode = rule?.matchMode ?? 'ALL';
     _enabled = rule?.enabled ?? true;
     _selectedDiningTypes = (cond?.diningTypes ?? []).toSet();
+    _selectedPlatforms = (cond?.platforms ?? []).toSet();
     _goodsMatchMode = cond?.goodsMatch?.mode ?? 'CONTAINS_ANY';
   }
 
@@ -147,6 +149,7 @@ class _CashierRoutingRuleDialogState extends State<CashierRoutingRuleDialog> {
 
     final conditions = PaymentRoutingConditions(
       diningTypes: _selectedDiningTypes.toList(),
+      platforms: _selectedPlatforms.toList(),
       minPaidYuan: minPaid,
       maxPaidYuan: maxPaid,
       goodsMatch: goodsMatch,
@@ -370,6 +373,39 @@ class _CashierRoutingRuleDialogState extends State<CashierRoutingRuleDialog> {
               // 多维度条件设定
               _buildSectionTitle('多维度生效条件（选填，未设置则代表不限制该维度）'),
               const SizedBox(height: 12),
+
+              // 支付平台/终端
+              const Text(
+                '支付平台/终端 (Platforms)',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Color(0xFF334155)),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 12,
+                children: [
+                  {'code': 'cashier', 'label': '收银端'},
+                  {'code': 'mini_program', 'label': '小程序'},
+                ].map((item) {
+                  final code = item['code']!;
+                  final label = item['label']!;
+                  final checked = _selectedPlatforms.contains(code);
+                  return FilterChip(
+                    key: Key('cashier-routing-platform-$code'),
+                    label: Text(label),
+                    selected: checked,
+                    onSelected: (selected) {
+                      setState(() {
+                        if (selected) {
+                          _selectedPlatforms.add(code);
+                        } else {
+                          _selectedPlatforms.remove(code);
+                        }
+                      });
+                    },
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 16),
 
               // 1. 就餐方式
               const Text(

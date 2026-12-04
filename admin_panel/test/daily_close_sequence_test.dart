@@ -20,6 +20,7 @@ class _FakeDailySequenceRepository implements CashierShiftRepository {
     String? statDate,
     int? shopId,
     int? minutes,
+    String? merchantKey,
   }) => precheckDaily(statDate: statDate, shopId: shopId, minutes: minutes);
 
   @override

@@ -30,7 +30,6 @@ import java.util.*;
  * 覆盖 iOS、Android、Windows 等终端，支持智能版本比对、强制/建议升级、完整性哈希与差异化安装模式。
  */
 @RestController
-@RequestMapping("/admin/app")
 public class AdminAppVersionController {
 
     private static final Logger log = LoggerFactory.getLogger(AdminAppVersionController.class);
@@ -56,13 +55,16 @@ public class AdminAppVersionController {
     private IAdminPermissionService adminPermissionService;
 
     @Autowired(required = false)
+    private com.lanf.service.IAdminShopAccessService adminShopAccessService;
+
+    @Autowired(required = false)
     private HttpServletRequest httpServletRequest;
 
     public R version(String platform, String channel) {
         return version(platform, channel, null, null, null, null, null, null);
     }
 
-    @GetMapping("/version")
+    @GetMapping({"/admin/app/version", "/cashier/app/version"})
     public R version(
             @RequestParam String platform,
             @RequestParam(required = false) String channel,
@@ -243,7 +245,10 @@ public class AdminAppVersionController {
         data.put("fileSize", version.getFile_size());
         data.put("sha256", version.getSha256());
         data.put("releaseNotes", version.getRelease_notes());
-        data.put("downloadUrl", version.getDownload_url());
+        String rawDownloadUrl = version.getDownload_url();
+        String absoluteDownloadUrl = resolveToAbsoluteUrl(rawDownloadUrl);
+        data.put("downloadUrl", absoluteDownloadUrl);
+        data.put("relativePath", rawDownloadUrl);
 
         return R.ok().put("data", data);
     }
@@ -330,7 +335,7 @@ public class AdminAppVersionController {
     }
 
     /**
-     * 超级管理员权限严格校验 (admin:super)。
+     * 平台超级管理员权限严格校验（全局客户端发版仅限平台 super_admin，不向普通 SaaS 租户开放）。
      */
     private boolean hasSuperAdminPermission() {
         Object value = httpServletRequest != null ? httpServletRequest.getAttribute(SysInterceptor.ATTR_ADMIN_ID) : null;
@@ -338,6 +343,9 @@ public class AdminAppVersionController {
             return false;
         }
         try {
+            if (adminShopAccessService != null && !adminShopAccessService.isSuperAdmin((Integer) value)) {
+                return false;
+            }
             Set<String> permissions = adminPermissionService.getPermissionCodesByAdminId((Integer) value);
             return permissions != null && permissions.contains("admin:super");
         } catch (RuntimeException ignored) {
@@ -348,7 +356,7 @@ public class AdminAppVersionController {
     /**
      * 查询所有平台的应用版本策略列表 (限 admin:super)。
      */
-    @GetMapping("/versions")
+    @GetMapping("/admin/app/versions")
     public R listVersions() {
         if (!hasSuperAdminPermission()) {
             return R.error(403, "无权限：admin:super");
@@ -369,7 +377,7 @@ public class AdminAppVersionController {
     /**
      * 保存或更新客户端版本策略 (限 admin:super)。
      */
-    @PostMapping("/version/save")
+    @PostMapping("/admin/app/version/save")
     public R saveVersion(@RequestBody AdminAppVersion entity) {
         if (!hasSuperAdminPermission()) {
             return R.error(403, "无权限：admin:super");
@@ -436,7 +444,7 @@ public class AdminAppVersionController {
     /**
      * 启用/停用版本策略 (限 admin:super)。
      */
-    @PostMapping("/version/toggle-enabled")
+    @PostMapping("/admin/app/version/toggle-enabled")
     public R toggleEnabled(@RequestParam Long id, @RequestParam Integer enabled) {
         if (!hasSuperAdminPermission()) {
             return R.error(403, "无权限：admin:super");
@@ -456,7 +464,7 @@ public class AdminAppVersionController {
     /**
      * 删除版本策略 (限 admin:super)。
      */
-    @DeleteMapping("/version/{id}")
+    @DeleteMapping("/admin/app/version/{id}")
     public R deleteVersion(@PathVariable Long id) {
         if (!hasSuperAdminPermission()) {
             return R.error(403, "无权限：admin:super");
@@ -472,7 +480,7 @@ public class AdminAppVersionController {
      * 上传客户端安装更新包 (限 admin:super)。
      * 自动落盘存储、流式计算 SHA-256 哈希、提取文件字节大小、识别包类型并生成下载直链。
      */
-    @PostMapping("/version/upload")
+    @PostMapping("/admin/app/version/upload")
     @AuditLog(module = "admin", action = "admin_app_version_upload", target = "#p0.originalFilename")
     public R uploadPackage(
             @RequestParam("file") MultipartFile file,
@@ -543,12 +551,15 @@ public class AdminAppVersionController {
 
             String packageType = deducePackageType(suffix);
             String relativePath = subDir + "/" + storedFileName;
-            String downloadUrl = buildDownloadUrl(relativePath);
+            String relativeUrl = "/admin/app/packages/" + relativePath;
+            String absoluteUrl = buildDownloadUrl(relativePath);
 
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("fileName", originalFilename);
             data.put("storedFileName", storedFileName);
-            data.put("downloadUrl", downloadUrl);
+            data.put("downloadUrl", relativeUrl);
+            data.put("relativePath", relativeUrl);
+            data.put("absoluteDownloadUrl", absoluteUrl);
             data.put("fileSize", fileSize);
             data.put("sha256", sha256);
             data.put("packageType", packageType);
@@ -561,23 +572,37 @@ public class AdminAppVersionController {
         }
     }
 
-    private String buildDownloadUrl(String relativePath) {
+    private String resolveBaseUrl() {
         String base = StringUtils.hasText(publicBaseUrl) ? publicBaseUrl.trim() : null;
         if (base == null && httpServletRequest != null) {
             try {
-                String scheme = httpServletRequest.getScheme();
-                String serverName = httpServletRequest.getServerName();
-                int serverPort = httpServletRequest.getServerPort();
-                if ((scheme.equals("http") && serverPort == 80) || (scheme.equals("https") && serverPort == 443)) {
-                    base = scheme + "://" + serverName;
-                } else if (serverName != null) {
-                    base = scheme + "://" + serverName + ":" + serverPort;
+                String proto = httpServletRequest.getHeader("X-Forwarded-Proto");
+                String host = httpServletRequest.getHeader("X-Forwarded-Host");
+                if (StringUtils.hasText(host)) {
+                    String scheme = StringUtils.hasText(proto) ? proto.trim() : "https";
+                    base = scheme + "://" + host.trim();
+                } else {
+                    String scheme = httpServletRequest.getScheme();
+                    String serverName = httpServletRequest.getServerName();
+                    int serverPort = httpServletRequest.getServerPort();
+                    if (serverName != null && !serverName.isEmpty()) {
+                        if ((scheme.equals("http") && serverPort == 80) || (scheme.equals("https") && serverPort == 443)) {
+                            base = scheme + "://" + serverName;
+                        } else {
+                            base = scheme + "://" + serverName + ":" + serverPort;
+                        }
+                    }
                 }
             } catch (Exception ignored) {}
         }
         if (base != null && base.endsWith("/")) {
             base = base.substring(0, base.length() - 1);
         }
+        return base;
+    }
+
+    private String buildDownloadUrl(String relativePath) {
+        String base = resolveBaseUrl();
         return (base != null ? base : "") + "/admin/app/packages/" + relativePath;
     }
 
@@ -585,7 +610,7 @@ public class AdminAppVersionController {
      * 客户端更新安装包下载兜底接口（免签放行）。
      * 适配反代仅代理 /admin/ 前缀的场景，支持断点续传（HTTP 206 Partial Content）与精确 MIME 类型。
      */
-    @GetMapping("/packages/**")
+    @GetMapping({"/admin/app/packages/**", "/cashier/app/packages/**"})
     public void downloadPackage(HttpServletRequest request, HttpServletResponse response) throws IOException {
         String uri = request.getRequestURI();
         String prefix = "/admin/app/packages/";
@@ -699,10 +724,92 @@ public class AdminAppVersionController {
         return null;
     }
 
+    private String extractPackageRelativePath(String pathOrUrl) {
+        if (!StringUtils.hasText(pathOrUrl)) return null;
+        String s = pathOrUrl.trim();
+        int qIdx = s.indexOf('?');
+        if (qIdx != -1) {
+            s = s.substring(0, qIdx);
+        }
+        String prefix1 = "/admin/app/packages/";
+        if (s.contains(prefix1)) {
+            return s.substring(s.indexOf(prefix1) + prefix1.length());
+        }
+        String prefix2 = "/packages/";
+        if (s.contains(prefix2)) {
+            return s.substring(s.indexOf(prefix2) + prefix2.length());
+        }
+        if (!s.startsWith("http://") && !s.startsWith("https://")) {
+            if (s.startsWith("/")) {
+                return s.substring(1);
+            }
+            return s;
+        }
+        return null;
+    }
+
+    private String resolveToAbsoluteUrl(String pathOrUrl) {
+        if (!StringUtils.hasText(pathOrUrl)) return pathOrUrl;
+        String s = pathOrUrl.trim();
+        if (s.contains("://")) {
+            return s;
+        }
+        String base = resolveBaseUrl();
+        String path = s.startsWith("/") ? s : "/" + s;
+        return (base != null ? base : "") + path;
+    }
+
+    private R verifyLocalPackageFile(File targetFile, String expectedSha) {
+        try {
+            long length = targetFile.length();
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            try (InputStream in = new FileInputStream(targetFile)) {
+                byte[] buffer = new byte[8192];
+                int n;
+                while ((n = in.read(buffer)) != -1) {
+                    md.update(buffer, 0, n);
+                }
+            }
+            byte[] digest = md.digest();
+            StringBuilder sb = new StringBuilder();
+            for (byte b : digest) {
+                String hex = Integer.toHexString(0xff & b);
+                if (hex.length() == 1) sb.append('0');
+                sb.append(hex);
+            }
+            String actualSha256 = sb.toString();
+
+            boolean matched = true;
+            if (StringUtils.hasText(expectedSha)) {
+                String cleanExpected = expectedSha.replaceAll("(?i)^sha256:", "").replaceAll("[^a-fA-F0-9]", "").toLowerCase(Locale.ROOT);
+                matched = actualSha256.equalsIgnoreCase(cleanExpected);
+            }
+
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("statusCode", 200);
+            data.put("contentType", "application/octet-stream");
+            data.put("fileSize", length);
+            data.put("contentLengthHeader", length);
+            data.put("isHtmlFallback", false);
+            data.put("actualSha256", actualSha256);
+            data.put("hashMatched", matched);
+            data.put("isLocalFileVerified", true);
+
+            if (!matched) {
+                data.put("warning", "下载文件的 SHA-256 哈希值与预期不符！");
+            }
+            return R.ok().put("data", data);
+        } catch (Exception ex) {
+            log.error("[AppVersion] 本地校验安装包失败: {}", ex.getMessage());
+            return R.error(500, "本地校验安装包失败: " + ex.getMessage());
+        }
+    }
+
     /**
      * 校验安装包下载直链连通性与远端 SHA-256 (限 admin:super)。
+     * 同时支持以 / 开头的相对路径和以 http(s):// 开头的绝对路径。
      */
-    @PostMapping("/version/verify-url")
+    @PostMapping("/admin/app/version/verify-url")
     public R verifyUrl(@RequestBody Map<String, Object> params) {
         if (!hasSuperAdminPermission()) {
             return R.error(403, "无权限：admin:super");
@@ -716,8 +823,25 @@ public class AdminAppVersionController {
         }
         String expectedSha = params.get("expectedSha256") != null ? params.get("expectedSha256").toString().trim() : null;
 
+        String rawUrl = downloadUrl.trim();
+
+        // 1. 若为本地安装包相对路径或本服务直链，优先检查服务端本地落盘物理文件（秒级核验并避免环路 HTTP 网络问题）
+        String packageRelPath = extractPackageRelativePath(rawUrl);
+        if (StringUtils.hasText(packageRelPath)) {
+            File targetFile = resolvePhysicalPackageFile(packageRelPath);
+            if (targetFile != null && targetFile.exists() && targetFile.isFile()) {
+                return verifyLocalPackageFile(targetFile, expectedSha);
+            }
+        }
+
+        // 2. 否则按 HTTP/HTTPS 网络直链探测（若是相对路径则自动补全为完整绝对 URL）
+        String targetHttpUrl = resolveToAbsoluteUrl(rawUrl);
+        if (!targetHttpUrl.startsWith("http://") && !targetHttpUrl.startsWith("https://")) {
+            return R.error(400, "相对路径未能匹配本地已存安装包，且未配置 publicBaseUrl，无法发起网络探测: " + rawUrl);
+        }
+
         try {
-            java.net.URL url = new java.net.URL(downloadUrl);
+            java.net.URL url = new java.net.URL(targetHttpUrl);
             java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
             conn.setConnectTimeout(8000);
             conn.setReadTimeout(30000);

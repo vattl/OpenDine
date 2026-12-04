@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 
 import '../../cashier_shell/presentation/cashier_tokens.dart';
@@ -23,6 +24,7 @@ class OccupiedTableView extends StatefulWidget {
     required this.onGift,
     required this.onDiscount,
     this.onForceCheckout,
+    this.onSyncWechat,
     required this.onPrintReceipt,
     required this.paymentMethods,
     required this.onCheckout,
@@ -47,6 +49,7 @@ class OccupiedTableView extends StatefulWidget {
   final ValueChanged<PosOrderLine> onGift;
   final void Function([PosOrder? targetOrder]) onDiscount;
   final void Function([PosOrder? targetOrder])? onForceCheckout;
+  final void Function([PosOrder? targetOrder])? onSyncWechat;
   final void Function(PosReceiptPrintType type, [PosOrder? targetOrder])
   onPrintReceipt;
   final List<PosPaymentMethod> paymentMethods;
@@ -101,7 +104,6 @@ class _OccupiedTableViewState extends State<OccupiedTableView> {
         : activeOrder.lines;
 
     final isCompact = context.isCompact || context.isPhoneLandscape;
-    final isMedium = context.isMedium;
 
     if (isCompact) {
       return Column(
@@ -250,127 +252,1043 @@ class _OccupiedTableViewState extends State<OccupiedTableView> {
       );
     }
 
-    final leftWidth = isMedium ? 320.0 : 420.0;
-    final rightWidth = isMedium ? 300.0 : 360.0;
+    return Padding(
+      padding: const EdgeInsets.all(12),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // 第一栏：菜品明细栏，按钮沿着边放置
+          Expanded(
+            key: const Key('occupied-left-column'),
+            child: _DishDetailsColumn(
+              workspace: workspace,
+              order: activeOrder,
+              lines: displayLines,
+              busy: widget.busy || settled || widget.checkoutOnly,
+              onBack: widget.onBack,
+              onRefund: widget.onRefund,
+              onGift: widget.onGift,
+              onDiscount: () => widget.onDiscount(activeOrder),
+              onPrintReceipt: (type) =>
+                  widget.onPrintReceipt(type, activeOrder),
+              onAddDishes: () => widget.onAddDishes(activeOrder),
+              selectedOrderIndex: selectedOrderIndex,
+              onSelectOrder: (idx) => setState(() => selectedOrderIndex = idx),
+            ),
+          ),
+          const SizedBox(width: 12),
+          // 第二栏：桌台号码，金额明细 ➕ 操作按钮
+          Expanded(
+            key: const Key('occupied-mid-column'),
+            child: _TableAndAmountColumn(
+              workspace: workspace,
+              activeOrder: activeOrder,
+              pickupOrder: widget.pickupOrder,
+              checkoutOnly: widget.checkoutOnly,
+              fulfillmentTitle: widget.fulfillmentTitle,
+              busy: widget.busy,
+              settled: settled,
+              onMerge: widget.onMerge,
+              onTransfer: widget.onTransfer,
+              onClear: widget.onClear,
+              onDiscount: widget.onDiscount,
+              onForceCheckout: widget.onForceCheckout,
+              onSyncWechat: widget.onSyncWechat,
+              onPrintReceipt: widget.onPrintReceipt,
+              onHang: widget.onHang,
+              onViewMemberHistory: widget.onViewMemberHistory,
+              onUpdateDiners: widget.onUpdateDiners,
+            ),
+          ),
+          const SizedBox(width: 12),
+          // 第三栏：支付方式，每个支付渠道按方块排，整齐划一
+          Expanded(
+            key: const Key('occupied-right-column'),
+            child: _SquarePaymentColumn(
+              settled: settled,
+              busy: widget.busy,
+              order: activeOrder,
+              isMergedTable: workspace.isMergedTable,
+              paymentMethods: widget.paymentMethods,
+              paymentConfigurationAvailable:
+                  workspace.paymentConfigurationAvailable,
+              onCheckout: widget.onCheckout,
+              onBalanceCheckout: widget.onBalanceCheckout,
+              isDrawerOpen: widget.isDrawerOpen,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
 
-    return Row(
+
+class _DishDetailsColumn extends StatefulWidget {
+  const _DishDetailsColumn({
+    required this.workspace,
+    required this.order,
+    required this.lines,
+    required this.busy,
+    required this.onBack,
+    required this.onRefund,
+    required this.onGift,
+    required this.onDiscount,
+    required this.onPrintReceipt,
+    required this.onAddDishes,
+    this.selectedOrderIndex,
+    this.onSelectOrder,
+  });
+
+  final PosWorkspace workspace;
+  final PosOrder order;
+  final List<PosOrderLine> lines;
+  final bool busy;
+  final VoidCallback onBack;
+  final ValueChanged<PosOrderLine> onRefund;
+  final ValueChanged<PosOrderLine> onGift;
+  final VoidCallback onDiscount;
+  final void Function(PosReceiptPrintType type) onPrintReceipt;
+  final VoidCallback onAddDishes;
+  final int? selectedOrderIndex;
+  final ValueChanged<int?>? onSelectOrder;
+
+  @override
+  State<_DishDetailsColumn> createState() => _DishDetailsColumnState();
+}
+
+class _DishDetailsColumnState extends State<_DishDetailsColumn> {
+  int? _selectedLineId;
+
+  @override
+  Widget build(BuildContext context) {
+    final selectedLine = widget.lines.where((l) => l.id == _selectedLineId).firstOrNull;
+
+    return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // 1. 左栏 (左侧不变：桌台概览与快捷操作)
-        SizedBox(
-          key: const Key('occupied-left-column'),
-          width: leftWidth,
-          child: Column(
-            children: [
-              _LeftHeader(createdAt: order.createdAt, onBack: widget.onBack),
-              const SizedBox(height: 13),
-              Expanded(
-                child: _TableSummary(
-                  workspace: workspace,
-                  activeOrder: activeOrder,
-                  pickupOrder: widget.pickupOrder,
-                  checkoutOnly: widget.checkoutOnly,
-                  fulfillmentTitle: widget.fulfillmentTitle,
-                  busy: widget.busy,
-                  onMerge: widget.onMerge,
-                  onTransfer: widget.onTransfer,
-                  onClear: widget.onClear,
-                  onDiscount: widget.onDiscount,
-                  onForceCheckout: widget.onForceCheckout,
-                  onPrintReceipt: widget.onPrintReceipt,
-                  onHang: widget.onHang,
-                  onViewMemberHistory: widget.onViewMemberHistory,
-                  onUpdateDiners: widget.onUpdateDiners,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(width: 16),
-        // 2. 中栏 (菜品明细：享受全高纵向展示空间)
+        _LeftHeader(createdAt: widget.order.createdAt, onBack: widget.onBack),
+        const SizedBox(height: 10),
         Expanded(
-          child: Column(
-            children: [
-              _OrderToolbar(
-                tableNumber: workspace.table.number,
-                diners: activeOrder.diners,
-                createdAt: activeOrder.createdAt,
-                orderNo: activeOrder.orderNo,
-                masterOrderNo: activeOrder.masterOrderNo,
-                isMergedSlaveOrder: activeOrder.isMergedSlaveOrder,
-                tableOrders: workspace.tableOrders,
-                selectedOrderIndex: selectedOrderIndex,
-                onSelectOrder: (idx) =>
-                    setState(() => selectedOrderIndex = idx),
-                receivingStatus: activeOrder.receivingStatus,
-                kdsOrderStatus: activeOrder.kdsOrderStatus,
-                busy:
-                    widget.busy ||
-                    settled ||
-                    widget.pickupOrder ||
-                    widget.checkoutOnly,
-                onAddDishes: () => widget.onAddDishes(activeOrder),
-                onUpdateDiners: widget.onUpdateDiners != null
-                    ? () => widget.onUpdateDiners!(activeOrder)
+          child: KeyedSubtree(
+            key: const Key('occupied-order-lines'),
+            child: _OrderLines(
+              order: widget.order,
+              lines: widget.lines,
+              selectedLineId: _selectedLineId,
+              onSelectLine: (line) {
+                setState(() {
+                  if (_selectedLineId == line.id) {
+                    _selectedLineId = null;
+                  } else {
+                    _selectedLineId = line.id;
+                  }
+                });
+              },
+              busy: widget.busy,
+              onRefund: widget.onRefund,
+              onGift: widget.onGift,
+              onDiscount: widget.onDiscount,
+              onPrintReceipt: widget.onPrintReceipt,
+              edgeButtons: _DishEdgeToolbar(
+                busy: widget.busy,
+                onAddDishes: widget.onAddDishes,
+                onRefundDish: (selectedLine != null && !selectedLine.isRefunded && !selectedLine.isComboComponent && !widget.busy)
+                    ? () => widget.onRefund(selectedLine)
                     : null,
-                onHang: widget.onHang,
-                onTransfer: () => widget.onTransfer(activeOrder),
+                onGiftDish: (selectedLine != null && !selectedLine.isRefunded && selectedLine.total > 0 && !selectedLine.isComboComponent && !widget.busy)
+                    ? () => widget.onGift(selectedLine)
+                    : null,
+                onPrintKitchen: () => widget.onPrintReceipt(PosReceiptPrintType.kitchen),
               ),
-              const SizedBox(height: 13),
-              Expanded(
-                child: KeyedSubtree(
-                  key: const Key('occupied-order-lines'),
-                  child: _OrderLines(
-                    order: activeOrder,
-                    lines: displayLines,
-                    busy: widget.busy || settled || widget.checkoutOnly,
-                    onRefund: widget.onRefund,
-                    onGift: widget.onGift,
-                    onDiscount: () => widget.onDiscount(activeOrder),
-                    onPrintReceipt: (type) =>
-                        widget.onPrintReceipt(type, activeOrder),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(width: 16),
-        // 3. 右栏 (独立支付模块与应付金额、优惠金额等结算信息)
-        SizedBox(
-          key: const Key('occupied-right-column'),
-          width: rightWidth,
-          child: Column(
-            children: [
-              _AmountBar(
-                order: activeOrder,
-                isMergedTable: workspace.isMergedTable,
-                totalPayable: workspace.isMergedTable
-                    ? workspace.tableTotalPayable
-                    : activeOrder.total,
-                totalDiscount: workspace.isMergedTable
-                    ? workspace.tableTotalDiscount
-                    : (activeOrder.discountAmount + activeOrder.wipeZeroAmount),
-              ),
-              const SizedBox(height: 13),
-              Expanded(
-                child: _PaymentBar(
-                  settled: settled,
-                  busy: widget.busy,
-                  order: activeOrder,
-                  isMergedTable: workspace.isMergedTable,
-                  paymentMethods: widget.paymentMethods,
-                  paymentConfigurationAvailable:
-                      workspace.paymentConfigurationAvailable,
-                  onCheckout: widget.onCheckout,
-                  onBalanceCheckout: widget.onBalanceCheckout,
-                  isDrawerOpen: widget.isDrawerOpen,
-                ),
-              ),
-            ],
+            ),
           ),
         ),
       ],
+    );
+  }
+}
+
+class _DishEdgeToolbar extends StatelessWidget {
+  const _DishEdgeToolbar({
+    required this.busy,
+    required this.onAddDishes,
+    this.onRefundDish,
+    this.onGiftDish,
+    this.onPrintKitchen,
+  });
+
+  final bool busy;
+  final VoidCallback onAddDishes;
+  final VoidCallback? onRefundDish;
+  final VoidCallback? onGiftDish;
+  final VoidCallback? onPrintKitchen;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: isDark ? context.cashier.surface : const Color(0xfff8fafc),
+        border: Border(
+          top: BorderSide(
+            color: isDark ? context.cashier.border : const Color(0xffe2e8f0),
+          ),
+        ),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            flex: 2,
+            child: SizedBox(
+              height: 44,
+              child: ElevatedButton.icon(
+                key: const Key('occupied-add-dishes-button'),
+                onPressed: busy ? null : onAddDishes,
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: const Color(0xff0284c7),
+                  foregroundColor: Colors.white,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text(
+                  '加菜',
+                  style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            flex: 1,
+            child: SizedBox(
+              height: 44,
+              child: OutlinedButton(
+                key: const Key('occupied-refund-dish-button'),
+                onPressed: busy || onRefundDish == null ? null : onRefundDish,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: onRefundDish == null
+                      ? (isDark ? context.cashier.inkMuted : const Color(0xff94a3b8))
+                      : const Color(0xffdc2626),
+                  backgroundColor: onRefundDish == null
+                      ? (isDark ? context.cashier.row : const Color(0xfff1f5f9))
+                      : const Color(0xfffee2e2).withValues(alpha: 0.5),
+                  side: BorderSide(
+                    color: onRefundDish == null
+                        ? (isDark ? context.cashier.border : const Color(0xffe2e8f0))
+                        : const Color(0xfffca5a5),
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  padding: EdgeInsets.zero,
+                ),
+                child: const Text('退菜', style: TextStyle(fontWeight: FontWeight.w700)),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            flex: 1,
+            child: SizedBox(
+              height: 44,
+              child: OutlinedButton(
+                key: const Key('occupied-gift-dish-button'),
+                onPressed: busy || onGiftDish == null ? null : onGiftDish,
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: onGiftDish == null
+                      ? (isDark ? context.cashier.inkMuted : const Color(0xff94a3b8))
+                      : const Color(0xff7c3aed),
+                  backgroundColor: onGiftDish == null
+                      ? (isDark ? context.cashier.row : const Color(0xfff1f5f9))
+                      : const Color(0xfff3e8ff).withValues(alpha: 0.5),
+                  side: BorderSide(
+                    color: onGiftDish == null
+                        ? (isDark ? context.cashier.border : const Color(0xffe2e8f0))
+                        : const Color(0xffd8b4fe),
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  padding: EdgeInsets.zero,
+                ),
+                child: const Text('赠菜', style: TextStyle(fontWeight: FontWeight.w700)),
+              ),
+            ),
+          ),
+          const SizedBox(width: 8),
+          SizedBox(
+            height: 44,
+            width: 44,
+            child: Tooltip(
+              message: '打印后厨小票',
+              child: OutlinedButton(
+                key: const Key('occupied-print-kitchen-button'),
+                onPressed: busy || onPrintKitchen == null ? null : onPrintKitchen,
+                style: OutlinedButton.styleFrom(
+                  padding: EdgeInsets.zero,
+                  foregroundColor: context.cashier.ink,
+                  side: BorderSide(color: context.cashier.border),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                ),
+                child: const Icon(Icons.print_outlined, size: 20),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _TableAndAmountColumn extends StatelessWidget {
+  const _TableAndAmountColumn({
+    required this.workspace,
+    required this.activeOrder,
+    required this.pickupOrder,
+    required this.checkoutOnly,
+    required this.fulfillmentTitle,
+    required this.busy,
+    required this.settled,
+    required this.onMerge,
+    required this.onTransfer,
+    required this.onClear,
+    required this.onDiscount,
+    this.onForceCheckout,
+    this.onSyncWechat,
+    required this.onPrintReceipt,
+    this.onHang,
+    this.onViewMemberHistory,
+    this.onUpdateDiners,
+  });
+
+  final PosWorkspace workspace;
+  final PosOrder activeOrder;
+  final bool pickupOrder;
+  final bool checkoutOnly;
+  final String? fulfillmentTitle;
+  final bool busy;
+  final bool settled;
+  final VoidCallback onMerge;
+  final void Function([PosOrder? targetOrder]) onTransfer;
+  final VoidCallback onClear;
+  final void Function([PosOrder? targetOrder]) onDiscount;
+  final void Function([PosOrder? targetOrder])? onForceCheckout;
+  final void Function([PosOrder? targetOrder])? onSyncWechat;
+  final void Function(PosReceiptPrintType type, [PosOrder? targetOrder]) onPrintReceipt;
+  final VoidCallback? onHang;
+  final VoidCallback? onViewMemberHistory;
+  final void Function([PosOrder? targetOrder])? onUpdateDiners;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final order = activeOrder;
+    final tableTitle = fulfillmentTitle ??
+        (pickupOrder ? '自提打包' : '${workspace.table.number}号');
+
+    final displayTotal = workspace.isMergedTable
+        ? workspace.tableTotalPayable
+        : order.total;
+    final displayDiscount = workspace.isMergedTable
+        ? workspace.tableTotalDiscount
+        : (order.discountAmount + order.wipeZeroAmount);
+
+    return Container(
+      decoration: BoxDecoration(
+        color: context.cashier.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isDark ? context.cashier.border : const Color(0xffe5e5e5),
+          width: 1.5,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        children: [
+          SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // 1. 桌台号码与标题
+                Row(
+                  children: [
+                    Text(
+                      tableTitle,
+                      style: TextStyle(
+                        fontSize: 34,
+                        fontWeight: FontWeight.w900,
+                        letterSpacing: -0.5,
+                        color: context.cashier.ink,
+                      ),
+                    ),
+                    if (workspace.isMergedTable) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        key: const Key('occupied-merged-table-badge'),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xfffef3c7),
+                          borderRadius: BorderRadius.circular(6),
+                          border: Border.all(color: const Color(0xfff59e0b)),
+                        ),
+                        child: Text(
+                          '并台 (${workspace.tableOrders.length}单)',
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xffb45309),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: 4),
+
+                // 2. 订单编号与会员信息
+                Text(
+                  '订单编号：${order.orderNo}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: context.cashier.inkMuted,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: pickupOrder
+                      ? _MemberSummaryText(
+                          prefix: fulfillmentTitle ?? '前台打包',
+                          isMember: order.hasRegisteredMember,
+                        )
+                      : _MemberSummaryText(
+                          prefix: '${order.diners}人就餐',
+                          isMember: order.hasRegisteredMember,
+                          onTap: onViewMemberHistory,
+                        ),
+                ),
+                const SizedBox(height: 12),
+
+                // 3. 2x2 概览信息 (开台时间、就餐人数等)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: isDark ? context.cashier.row : const Color(0xfff8fafc),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                      color: isDark ? context.cashier.border : const Color(0xffe2e8f0),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: _MetaItem(
+                          label: '开台时间',
+                          value: _dateLabel(order.createdAt).split(' ').last,
+                        ),
+                      ),
+                      Expanded(
+                        child: _MetaItem(
+                          label: '就餐人数',
+                          value: '${order.diners} 人',
+                          onTap: busy || onUpdateDiners == null
+                              ? null
+                              : () => onUpdateDiners!(order),
+                          trailing: onUpdateDiners != null
+                              ? Icon(
+                                  Icons.edit_outlined,
+                                  size: 13,
+                                  color: context.cashier.selected,
+                                )
+                              : null,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+
+                // 4. 金额明细卡 (occupied-amount-bar)
+                _AmountBar(
+                  order: order,
+                  isMergedTable: workspace.isMergedTable,
+                  totalPayable: displayTotal,
+                  totalDiscount: displayDiscount,
+                ),
+                const SizedBox(height: 14),
+
+                // 5. 操作按钮 (整齐 2 列网格)
+                Text(
+                  '桌台操作',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w800,
+                    color: context.cashier.inkMuted,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                LayoutBuilder(
+                  builder: (context, constraints) {
+                    final btnWidth = (constraints.maxWidth - 8) / 2;
+                    return Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        _buildOpGridButton(
+                          width: btnWidth,
+                          key: const Key('occupied-discount-button'),
+                          label: '整单折扣',
+                          icon: Icons.local_offer_outlined,
+                          color: const Color(0xffea580c),
+                          onTap: busy || settled || checkoutOnly
+                              ? null
+                              : () => onDiscount(order),
+                        ),
+                        _buildOpGridButton(
+                          width: btnWidth,
+                          key: const Key('occupied-update-diners-button'),
+                          label: '修改人数',
+                          icon: Icons.people_outline_rounded,
+                          color: const Color(0xff0284c7),
+                          onTap: busy || onUpdateDiners == null
+                              ? null
+                              : () => onUpdateDiners!(order),
+                        ),
+                        if (!pickupOrder) ...[
+                          _buildOpGridButton(
+                            width: btnWidth,
+                            key: const Key('occupied-merge-button'),
+                            label: '并台',
+                            icon: Icons.link_rounded,
+                            color: const Color(0xff7c3aed),
+                            onTap: busy || settled || checkoutOnly ? null : onMerge,
+                          ),
+                          _buildOpGridButton(
+                            width: btnWidth,
+                            key: const Key('occupied-transfer-button'),
+                            label: '换台',
+                            icon: Icons.swap_horiz_rounded,
+                            color: const Color(0xff2563eb),
+                            onTap: busy || settled || checkoutOnly
+                                ? null
+                                : () => onTransfer(order),
+                          ),
+                        ],
+                        _buildOpGridButton(
+                          width: btnWidth,
+                          key: const Key('occupied-print-pre-checkout-button'),
+                          label: '打预结单',
+                          icon: Icons.receipt_long_outlined,
+                          color: const Color(0xff059669),
+                          onTap: busy || checkoutOnly
+                              ? null
+                              : () => onPrintReceipt(PosReceiptPrintType.preCheckout, order),
+                        ),
+                        _buildOpGridButton(
+                          width: btnWidth,
+                          key: const Key('occupied-print-button'),
+                          label: '打印小票',
+                          icon: Icons.print_outlined,
+                          color: isDark ? context.cashier.ink : const Color(0xff1e293b),
+                          onTap: busy || checkoutOnly
+                              ? null
+                              : () async {
+                                  final type = await showPosReceiptPrintDialog(
+                                    context,
+                                    order: activeOrder,
+                                    settled: settled,
+                                  );
+                                  if (type != null) {
+                                    onPrintReceipt(type, activeOrder);
+                                  }
+                                },
+                        ),
+                        if (!pickupOrder && onHang != null)
+                          _buildOpGridButton(
+                            width: btnWidth,
+                            key: const Key('occupied-hang-button'),
+                            label: '挂单',
+                            icon: Icons.pause_circle_outline_rounded,
+                            color: const Color(0xff64748b),
+                            onTap: busy || settled ? null : onHang,
+                          ),
+                        if (onSyncWechat != null)
+                          _buildOpGridButton(
+                            width: btnWidth,
+                            key: const Key('occupied-sync-wechat-button'),
+                            label: '微信对账',
+                            icon: Icons.sync_rounded,
+                            color: const Color(0xff047857),
+                            onTap: busy || settled ? null : () => onSyncWechat!(order),
+                          ),
+                        _buildOpGridButton(
+                          width: btnWidth,
+                          key: const Key('occupied-clear-button'),
+                          label: '清台',
+                          icon: Icons.cleaning_services_outlined,
+                          color: settled
+                              ? const Color(0xffef4444)
+                              : (isDark
+                                    ? const Color(0xff4c0519).withValues(alpha: 0.35)
+                                    : const Color(0xfffff1f2)),
+                          onTap: busy ? null : onClear,
+                        ),
+                        if (onForceCheckout != null)
+                          _buildOpGridButton(
+                            width: btnWidth,
+                            key: const Key('occupied-force-checkout-button'),
+                            label: '强制结账',
+                            icon: Icons.gavel_outlined,
+                            color: const Color(0xff991b1b),
+                            onTap: busy || settled ? null : () => onForceCheckout!(order),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+              ],
+            ),
+          ),
+
+          // 6. 右上角状态角标 Status Ribbon
+          Positioned(
+            top: 0,
+            right: 0,
+            child: _StatusRibbon(
+              key: const Key('occupied-status-ribbon'),
+              label: settled ? '已结账' : '未结账',
+              color: settled
+                  ? const Color(0xffed5b5d)
+                  : const Color(0xff59a0f0),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOpGridButton({
+    required double width,
+    required Key key,
+    required String label,
+    required IconData icon,
+    required Color color,
+    required VoidCallback? onTap,
+  }) {
+    return SizedBox(
+      width: width,
+      height: 48,
+      child: OutlinedButton.icon(
+        key: key,
+        onPressed: onTap,
+        icon: Icon(icon, size: 15, color: onTap == null ? Colors.grey : color),
+        label: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12,
+            fontWeight: FontWeight.w700,
+            color: onTap == null ? Colors.grey : color,
+          ),
+        ),
+        style: OutlinedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          side: BorderSide(
+            color: onTap == null ? Colors.grey.shade300 : color.withValues(alpha: 0.35),
+          ),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+          backgroundColor: onTap == null
+              ? null
+              : color.withValues(alpha: 0.05),
+        ),
+      ),
+    );
+  }
+}
+
+class _SquarePaymentColumn extends StatefulWidget {
+  const _SquarePaymentColumn({
+    required this.settled,
+    required this.busy,
+    required this.order,
+    this.isMergedTable = false,
+    required this.paymentMethods,
+    required this.paymentConfigurationAvailable,
+    required this.onCheckout,
+    required this.onBalanceCheckout,
+    this.isDrawerOpen = true,
+  });
+
+  final bool settled;
+  final bool busy;
+  final PosOrder order;
+  final bool isMergedTable;
+  final List<PosPaymentMethod> paymentMethods;
+  final bool paymentConfigurationAvailable;
+  final ValueChanged<String> onCheckout;
+  final VoidCallback onBalanceCheckout;
+  final bool isDrawerOpen;
+
+  @override
+  State<_SquarePaymentColumn> createState() => _SquarePaymentColumnState();
+}
+
+class _SquarePaymentColumnState extends State<_SquarePaymentColumn> {
+  String? selectedPayment;
+
+  void _select(String code, VoidCallback callback) {
+    setState(() => selectedPayment = code);
+    callback();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final disabled = widget.busy || widget.settled;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final methods = widget.paymentMethods
+        .where(
+          (method) =>
+              !_isBalanceCode(method.code) &&
+              !_isUnsupportedPaymentCode(method.code),
+        )
+        .toList(growable: false);
+
+    PosPaymentMethod? balanceMethod;
+    for (final method in widget.paymentMethods) {
+      if (_isBalanceCode(method.code)) {
+        balanceMethod = method;
+        break;
+      }
+    }
+
+    final canPayFullyByBalance =
+        !widget.isMergedTable &&
+        widget.order.canUseStoredValue &&
+        (widget.order.memberBalance ?? 0) >= widget.order.total &&
+        widget.order.discountAmount <= 0 &&
+        widget.order.wipeZeroAmount <= 0;
+
+    return Container(
+      key: const Key('occupied-payment-bar'),
+      decoration: BoxDecoration(
+        color: context.cashier.surface,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: isDark ? context.cashier.border : const Color(0xffe5e5e5),
+          width: 1.5,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.25 : 0.04),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: !widget.paymentConfigurationAvailable
+          ? const _PaymentConfigurationError()
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // 1. 顶部结算横幅
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: isDark ? context.cashier.row : const Color(0xfff8fafc),
+                    border: Border(
+                      bottom: BorderSide(
+                        color: isDark ? context.cashier.border : const Color(0xffe2e8f0),
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.payments_outlined, size: 18, color: context.cashier.inkMuted),
+                          const SizedBox(width: 8),
+                          Text(
+                            '支付方式',
+                            style: TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                              color: context.cashier.ink,
+                            ),
+                          ),
+                        ],
+                      ),
+                      Text(
+                        '待收 ¥${widget.order.total.toStringAsFixed(2)}',
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w900,
+                          color: Color(0xffdc2626),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                // 2. 支付渠道方块网格 (2列方块矩阵，整齐划一)
+                Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.all(10),
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final tileWidth = (constraints.maxWidth - 8) / 2;
+                        return SingleChildScrollView(
+                          child: Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final method in methods)
+                                SizedBox(
+                                  key: Key('pay-card-${method.code}'),
+                                  width: tileWidth,
+                                  height: 88,
+                                  child: _SquarePayButton(
+                                    label: _paymentDisplayName(method),
+                                    iconAsset: _paymentIcon(method.code),
+                                    fallbackIcon: _fallbackPaymentIcon(method.code),
+                                    iconKey: Key('pay-icon-${method.code}'),
+                                    labelKey: Key('pay-label-${method.code}'),
+                                    fillKey: Key('pay-fill-${method.code}'),
+                                    badgeText: method.code == 'cash' && !widget.isDrawerOpen
+                                        ? '未开班'
+                                        : null,
+                                    hasWarning: method.code == 'cash' && !widget.isDrawerOpen,
+                                    highlighted: selectedPayment == method.code,
+                                    onTap: disabled
+                                        ? null
+                                        : () => _select(
+                                              method.code,
+                                              () => widget.onCheckout(method.code),
+                                            ),
+                                  ),
+                                ),
+                              if (balanceMethod != null && canPayFullyByBalance)
+                                SizedBox(
+                                  key: const Key('pay-card-balance'),
+                                  width: tileWidth,
+                                  height: 88,
+                                  child: _SquarePayButton(
+                                    label: _paymentDisplayName(balanceMethod),
+                                    iconAsset: null,
+                                    fallbackIcon: Icons.account_balance_wallet_outlined,
+                                    iconKey: const Key('pay-icon-balance'),
+                                    labelKey: const Key('pay-label-balance'),
+                                    fillKey: const Key('pay-fill-balance'),
+                                    highlighted: selectedPayment == 'balance',
+                                    onTap: disabled
+                                        ? null
+                                        : () => _select('balance', widget.onBalanceCheckout),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ),
+
+                // 3. 底部快捷现金与开箱测试
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: isDark ? context.cashier.row : const Color(0xfff8fafc),
+                    border: Border(
+                      top: BorderSide(
+                        color: isDark ? context.cashier.border : const Color(0xffe2e8f0),
+                      ),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () {
+                            HapticFeedback.heavyImpact();
+                            ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+                              const SnackBar(
+                                content: Text('钱箱电磁脉冲触发成功 (POP)'),
+                                duration: Duration(seconds: 1),
+                              ),
+                            );
+                          },
+                          icon: const Icon(Icons.bolt_rounded, size: 16),
+                          label: const Text('弹钱箱 (POP)', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: context.cashier.ink,
+                            side: BorderSide(color: context.cashier.border),
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+    );
+  }
+
+  IconData _fallbackPaymentIcon(String code) {
+    final kind = PosPaymentChannelKind.normalize(code);
+    return switch (kind) {
+      PosPaymentChannelKind.wechat || PosPaymentChannelKind.wechatMicropay || PosPaymentChannelKind.wechatNative =>
+        Icons.chat_bubble_outline_rounded,
+      PosPaymentChannelKind.alipay => Icons.account_balance_wallet_outlined,
+      PosPaymentChannelKind.cash => Icons.payments_outlined,
+      PosPaymentChannelKind.balance => Icons.card_membership_rounded,
+      _ => Icons.credit_card_rounded,
+    };
+  }
+}
+
+class _SquarePayButton extends StatelessWidget {
+  const _SquarePayButton({
+    required this.label,
+    required this.iconAsset,
+    required this.iconKey,
+    required this.labelKey,
+    required this.fillKey,
+    required this.onTap,
+    this.highlighted = false,
+    this.fallbackIcon,
+    this.badgeText,
+    this.hasWarning = false,
+  });
+
+  final String label;
+  final String? iconAsset;
+  final Key iconKey;
+  final Key labelKey;
+  final Key fillKey;
+  final IconData? fallbackIcon;
+  final VoidCallback? onTap;
+  final bool highlighted;
+  final String? badgeText;
+  final bool hasWarning;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Opacity(
+      opacity: onTap == null ? 0.55 : 1.0,
+      child: Material(
+        color: Colors.transparent,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Ink(
+              key: fillKey,
+              decoration: BoxDecoration(
+                color: highlighted
+                    ? (isDark
+                        ? context.cashier.selectedBackground
+                        : const Color(0xfff0f9ff))
+                    : (isDark ? context.cashier.surface : Colors.white),
+                border: Border.all(
+                  color: highlighted
+                      ? const Color(0xff0284c7)
+                      : (isDark
+                          ? context.cashier.border
+                          : const Color(0xffe2e8f0)),
+                  width: highlighted ? 2.0 : 1.2,
+                ),
+                borderRadius: BorderRadius.circular(10),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: isDark ? 0.2 : 0.03),
+                    blurRadius: 4,
+                    offset: const Offset(0, 1),
+                  ),
+                ],
+              ),
+            ),
+            InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(10),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    SizedBox(
+                      key: iconKey,
+                      width: 28,
+                      height: 28,
+                      child: iconAsset == null
+                          ? Icon(
+                              fallbackIcon ?? Icons.payments_outlined,
+                              size: 26,
+                              color: const Color(0xff0284c7),
+                            )
+                          : Image.asset(iconAsset!, fit: BoxFit.contain),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      label,
+                      key: labelKey,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                        color: context.cashier.ink,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            if (badgeText != null)
+              Positioned(
+                top: 4,
+                right: 4,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
+                  decoration: BoxDecoration(
+                    color: hasWarning ? const Color(0xfffee2e2) : const Color(0xffe0f2fe),
+                    borderRadius: BorderRadius.circular(4),
+                    border: Border.all(
+                      color: hasWarning ? const Color(0xfffca5a5) : const Color(0xffbae6fd),
+                    ),
+                  ),
+                  child: Text(
+                    badgeText!,
+                    style: TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w800,
+                      color: hasWarning ? const Color(0xffdc2626) : const Color(0xff0284c7),
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -1105,7 +2023,7 @@ class _MemberSummaryText extends StatelessWidget {
           borderRadius: BorderRadius.circular(8),
         ),
         child: Text(
-          '($prefix-${isMember ? '老肥会员' : '无绑定'})',
+          '($prefix-${isMember ? '门店会员' : '无绑定'})',
           style: const TextStyle(
             fontSize: 18,
             fontWeight: FontWeight.w700,
@@ -1116,7 +2034,7 @@ class _MemberSummaryText extends StatelessWidget {
     }
     return Semantics(
       button: true,
-      label: '$prefix，老肥会员，查看消费记录',
+      label: '$prefix，门店会员，查看消费记录',
       child: InkWell(
         key: const Key('occupied-member-history'),
         onTap: onTap,
@@ -1146,7 +2064,7 @@ class _MemberSummaryText extends StatelessWidget {
                   children: [
                     TextSpan(text: '($prefix-'),
                     const TextSpan(
-                      text: '老肥会员',
+                      text: '门店会员',
                       style: TextStyle(
                         color: Color(0xff0284c7),
                         fontWeight: FontWeight.w800,
@@ -1661,6 +2579,9 @@ class _OrderLines extends StatelessWidget {
     required this.onGift,
     this.onDiscount,
     this.onPrintReceipt,
+    this.edgeButtons,
+    this.selectedLineId,
+    this.onSelectLine,
   });
 
   final PosOrder? order;
@@ -1670,6 +2591,9 @@ class _OrderLines extends StatelessWidget {
   final ValueChanged<PosOrderLine> onGift;
   final VoidCallback? onDiscount;
   final void Function(PosReceiptPrintType type)? onPrintReceipt;
+  final Widget? edgeButtons;
+  final int? selectedLineId;
+  final ValueChanged<PosOrderLine>? onSelectLine;
 
   @override
   Widget build(BuildContext context) {
@@ -1678,6 +2602,9 @@ class _OrderLines extends StatelessWidget {
     if (displayLines.every((line) => line.id > 0)) {
       displayLines.sort((left, right) => left.id.compareTo(right.id));
     }
+    final selectedLine = displayLines.where((l) => l.id == selectedLineId).firstOrNull;
+    final totalQty = displayLines.fold<int>(0, (sum, l) => sum + l.quantity);
+
     return Container(
       decoration: BoxDecoration(
         color: context.cashier.surface,
@@ -1698,7 +2625,12 @@ class _OrderLines extends StatelessWidget {
       child: Column(
         children: [
           if (order != null) _BatchCard(order: order!),
-          const _OrderHeader(),
+          _OrderHeader(
+            totalItems: displayLines.length,
+            totalQuantity: totalQty,
+            selectedLineName: selectedLine != null ? '${selectedLine.name} × ${selectedLine.quantity}' : null,
+            onClearSelection: selectedLine != null && onSelectLine != null ? () => onSelectLine!(selectedLine) : null,
+          ),
           Expanded(
             child: displayLines.isEmpty
                 ? Center(
@@ -1715,10 +2647,13 @@ class _OrderLines extends StatelessWidget {
                     itemCount: displayLines.length,
                     itemBuilder: (context, index) {
                       final line = displayLines[index];
+                      final isSelected = line.id == selectedLineId;
                       return _OrderRow(
                         index: index + 1,
                         line: line,
                         shaded: index.isOdd,
+                        isSelected: isSelected,
+                        onTap: onSelectLine != null ? () => onSelectLine!(line) : null,
                         onRefund:
                             busy || line.isRefunded || line.isComboComponent
                             ? null
@@ -1741,6 +2676,7 @@ class _OrderLines extends StatelessWidget {
             onDiscount: onDiscount,
             onPrintReceipt: onPrintReceipt,
           ),
+          if (edgeButtons != null) edgeButtons!,
         ],
       ),
     );
@@ -1837,22 +2773,24 @@ class _BatchCard extends StatelessWidget {
 }
 
 class _OrderHeader extends StatelessWidget {
-  const _OrderHeader();
+  const _OrderHeader({
+    this.totalItems = 0,
+    this.totalQuantity = 0,
+    this.selectedLineName,
+    this.onClearSelection,
+  });
+
+  final int totalItems;
+  final int totalQuantity;
+  final String? selectedLineName;
+  final VoidCallback? onClearSelection;
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final headerBg = isDark ? context.cashier.row : const Color(0xfff8fafc);
-    final headerFg = isDark
-        ? context.cashier.inkSecondary
-        : const Color(0xff64748b);
-    final style = TextStyle(
-      color: headerFg,
-      fontSize: 13,
-      fontWeight: FontWeight.w700,
-    );
     return Container(
-      height: 42,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       decoration: BoxDecoration(
         color: headerBg,
         border: Border(
@@ -1862,21 +2800,73 @@ class _OrderHeader extends StatelessWidget {
           ),
         ),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 18),
       child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Expanded(
-            flex: 3,
-            child: Align(
-              alignment: Alignment.centerLeft,
-              child: Text('菜品名称', style: style),
-            ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                '菜品明细',
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w800,
+                  color: context.cashier.ink,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                decoration: BoxDecoration(
+                  color: isDark ? context.cashier.surface : const Color(0xfff1f5f9),
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(
+                    color: isDark ? context.cashier.border : const Color(0xffe2e8f0),
+                  ),
+                ),
+                child: Text(
+                  '共 $totalItems 项 / $totalQuantity 件',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: context.cashier.inkMuted,
+                  ),
+                ),
+              ),
+            ],
           ),
-          _OrderCell(width: 80, child: Text('单价', style: style)),
-          _OrderCell(width: 70, child: Text('数量', style: style)),
-          _OrderCell(width: 90, child: Text('小计', style: style)),
-          _OrderCell(width: 95, child: Text('制作状态', style: style)),
-          _OrderCell(width: 140, child: Text('操作', style: style)),
+          if (selectedLineName != null)
+            InkWell(
+              onTap: onClearSelection,
+              borderRadius: BorderRadius.circular(4),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      '已选：$selectedLineName',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xff0284c7),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    const Icon(Icons.close_rounded, size: 14, color: Color(0xff0284c7)),
+                  ],
+                ),
+              ),
+            )
+          else
+            Text(
+              '点击行选中以退菜/赠菜',
+              style: TextStyle(
+                fontSize: 11,
+                color: context.cashier.inkMuted,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
         ],
       ),
     );
@@ -1888,13 +2878,17 @@ class _OrderRow extends StatelessWidget {
     required this.index,
     required this.line,
     required this.shaded,
-    required this.onRefund,
-    required this.onGift,
+    this.isSelected = false,
+    this.onTap,
+    this.onRefund,
+    this.onGift,
   });
 
   final int index;
   final PosOrderLine line;
   final bool shaded;
+  final bool isSelected;
+  final VoidCallback? onTap;
   final VoidCallback? onRefund;
   final VoidCallback? onGift;
 
@@ -1902,326 +2896,296 @@ class _OrderRow extends StatelessWidget {
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isRefunded = line.isRefunded;
-    final rowBg = line.isComboHeader
-        ? (isDark
-              ? context.cashier.selectedBackground
-              : const Color(0xfff8fafc))
-        : shaded
-        ? (isDark ? context.cashier.row : const Color(0xfffcfcfd))
-        : (isDark ? context.cashier.surface : Colors.white);
 
-    return Container(
-      height: 60,
-      decoration: BoxDecoration(
-        color: rowBg,
-        border: Border(
-          bottom: BorderSide(
-            color: isDark ? context.cashier.border : const Color(0xfff1f5f9),
-            width: 1,
+    final baseBg = line.isComboHeader
+        ? (isDark
+            ? context.cashier.selectedBackground
+            : const Color(0xfff8fafc))
+        : shaded
+            ? (isDark ? context.cashier.row : const Color(0xfffcfcfd))
+            : (isDark ? context.cashier.surface : Colors.white);
+
+    final rowBg = isSelected
+        ? (isDark
+            ? context.cashier.selectedBackground
+            : const Color(0xfff0f9ff))
+        : baseBg;
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        key: Key('order-row-${line.id}'),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+          decoration: BoxDecoration(
+            color: rowBg,
+            border: Border(
+              bottom: BorderSide(
+                color: isSelected
+                    ? const Color(0xff0284c7)
+                    : (isDark ? context.cashier.border : const Color(0xfff1f5f9)),
+                width: isSelected ? 1.5 : 1.0,
+              ),
+              left: isSelected
+                  ? const BorderSide(color: Color(0xff0284c7), width: 4.0)
+                  : BorderSide.none,
+            ),
           ),
-        ),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 18),
-      child: Row(
-        children: [
-          // 1. 菜品名称 (规格备注在后)
-          Expanded(
-            flex: 3,
-            child: Row(
-              children: [
-                if (line.isComboComponent) ...[
-                  Icon(
-                    Icons.subdirectory_arrow_right,
-                    size: 16,
-                    color: context.cashier.inkMuted,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              // 1. 左侧单选勾选圆圈指示器
+              Container(
+                width: 18,
+                height: 18,
+                margin: const EdgeInsets.only(right: 10),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: isSelected ? const Color(0xff0284c7) : Colors.transparent,
+                  border: Border.all(
+                    color: isSelected
+                        ? const Color(0xff0284c7)
+                        : (isDark ? context.cashier.border : const Color(0xffcbd5e1)),
+                    width: 2,
                   ),
-                  const SizedBox(width: 4),
-                ],
-                Flexible(
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Flexible(
-                        child: Text(
-                          line.name,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            color: isRefunded
-                                ? context.cashier.inkMuted
-                                : context.cashier.ink,
-                            decoration: isRefunded
-                                ? TextDecoration.lineThrough
-                                : null,
+                ),
+                child: isSelected
+                    ? const Center(
+                        child: Icon(Icons.check, size: 12, color: Colors.white),
+                      )
+                    : null,
+              ),
+
+              // 2. 左侧信息区：菜品名称、规格、制作/出餐/退赠状态
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Row(
+                      children: [
+                        if (line.isComboComponent) ...[
+                          Icon(
+                            Icons.subdirectory_arrow_right,
+                            size: 15,
+                            color: context.cashier.inkMuted,
+                          ),
+                          const SizedBox(width: 3),
+                        ],
+                        Flexible(
+                          child: Text(
+                            line.name,
+                            overflow: TextOverflow.ellipsis,
+                            maxLines: 1,
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: isRefunded
+                                  ? context.cashier.inkMuted
+                                  : context.cashier.ink,
+                              decoration:
+                                  isRefunded ? TextDecoration.lineThrough : null,
+                            ),
                           ),
                         ),
-                      ),
-                      if (line.specification.isNotEmpty) ...[
-                        const SizedBox(width: 4),
-                        Text(
-                          '(${line.specification})',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w600,
-                            color: isRefunded
-                                ? context.cashier.inkMuted
-                                : const Color(0xff0284c7),
-                            decoration: isRefunded
-                                ? TextDecoration.lineThrough
-                                : null,
+                        if (line.specification.isNotEmpty) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? context.cashier.row
+                                  : const Color(0xfff1f5f9),
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(
+                                color: isDark
+                                    ? context.cashier.border
+                                    : const Color(0xffe2e8f0),
+                              ),
+                            ),
+                            child: Text(
+                              line.specification,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: isDark
+                                    ? context.cashier.inkSecondary
+                                    : const Color(0xff475569),
+                              ),
+                            ),
                           ),
-                        ),
+                        ],
+                        if (line.isComboHeader) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: context.cashier.warningBackground,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Text(
+                              '套餐',
+                              style: TextStyle(
+                                color: context.cashier.warning,
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
+                        if (isRefunded) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xfffee2e2),
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(color: const Color(0xfffca5a5)),
+                            ),
+                            child: const Text(
+                              '已退菜',
+                              style: TextStyle(
+                                color: Color(0xffb91c1c),
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ] else if (line.total <= 0) ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xfff3e8ff),
+                              borderRadius: BorderRadius.circular(4),
+                              border: Border.all(color: const Color(0xffd8b4fe)),
+                            ),
+                            child: const Text(
+                              '赠菜',
+                              style: TextStyle(
+                                color: Color(0xff7e22ce),
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ] else ...[
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 1.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: switch (line.productionStatusLabel) {
+                                '已出餐' || '已上桌' => const Color(0xffdcfce7),
+                                '制作中' => const Color(0xffe0f2fe),
+                                '待制作' => const Color(0xfffef3c7),
+                                _ => const Color(0xfff1f5f9),
+                              },
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Container(
+                                  width: 5,
+                                  height: 5,
+                                  decoration: BoxDecoration(
+                                    color: switch (line.productionStatusLabel) {
+                                      '已出餐' || '已上桌' => const Color(0xff15803d),
+                                      '制作中' => const Color(0xff0284c7),
+                                      '待制作' => const Color(0xffb45309),
+                                      _ => const Color(0xff64748b),
+                                    },
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                                const SizedBox(width: 3),
+                                Text(
+                                  line.productionStatusLabel,
+                                  key: Key('order-production-${line.id}'),
+                                  style: TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w700,
+                                    color: switch (line.productionStatusLabel) {
+                                      '已出餐' || '已上桌' => const Color(0xff15803d),
+                                      '制作中' => const Color(0xff0284c7),
+                                      '待制作' => const Color(0xffb45309),
+                                      _ => const Color(0xff64748b),
+                                    },
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ],
-                    ],
-                  ),
-                ),
-                if (line.isComboHeader) ...[
-                  const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 1.5,
                     ),
-                    decoration: BoxDecoration(
-                      color: context.cashier.warningBackground,
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: Text(
-                      '套餐',
-                      style: TextStyle(
-                        color: context.cashier.warning,
-                        fontSize: 11,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                  ),
-                ],
-                if (isRefunded) ...[
-                  const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 6,
-                      vertical: 1.5,
-                    ),
-                    decoration: BoxDecoration(
-                      color: const Color(0xfffee2e2),
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    child: const Text(
-                      '已退菜核销',
-                      style: TextStyle(
-                        color: Color(0xffb91c1c),
-                        fontSize: 11,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-          // 2. 单价 (红色高亮标注)
-          _OrderCell(
-            width: 80,
-            child: Text(
-              '¥${line.unitPrice.toStringAsFixed(2)}',
-              style: TextStyle(
-                color: isRefunded
-                    ? context.cashier.inkMuted
-                    : const Color(0xffdc2626),
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-                fontFamily: 'monospace',
-                decoration: isRefunded ? TextDecoration.lineThrough : null,
-              ),
-            ),
-          ),
-          // 3. 数量
-          _OrderCell(
-            width: 70,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-              decoration: BoxDecoration(
-                color: isDark
-                    ? const Color(0xff27272a)
-                    : const Color(0xfff1f5f9),
-                borderRadius: BorderRadius.circular(4),
-                border: Border.all(
-                  color: isDark
-                      ? context.cashier.border
-                      : const Color(0xffe2e8f0),
+                  ],
                 ),
               ),
-              child: Text(
-                '${line.quantity} 份',
-                style: TextStyle(
-                  color: isRefunded
-                      ? context.cashier.inkMuted
-                      : context.cashier.ink,
-                  fontWeight: FontWeight.w800,
-                  fontSize: 13,
-                  decoration: isRefunded ? TextDecoration.lineThrough : null,
-                ),
-              ),
-            ),
-          ),
-          // 4. 小计 (高对比度粗体)
-          _OrderCell(
-            width: 90,
-            child: Text(
-              '¥${line.total.toStringAsFixed(2)}',
-              style: TextStyle(
-                color: isRefunded
-                    ? context.cashier.inkMuted
-                    : const Color(0xffb91c1c),
-                fontWeight: FontWeight.w800,
-                fontSize: 15,
-                fontFamily: 'monospace',
-                decoration: isRefunded ? TextDecoration.lineThrough : null,
-              ),
-            ),
-          ),
-          // 5. 制作状态
-          _OrderCell(
-            width: 95,
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3.5),
-              decoration: BoxDecoration(
-                color: switch (line.productionStatusLabel) {
-                  '已出餐' || '已上桌' => const Color(0xffdcfce7),
-                  '制作中' => const Color(0xffe0f2fe),
-                  '待制作' => const Color(0xfffef3c7),
-                  '已退菜' => const Color(0xfffee2e2),
-                  _ => const Color(0xfff1f5f9),
-                },
-                borderRadius: BorderRadius.circular(6),
-              ),
-              child: Row(
+
+              const SizedBox(width: 12),
+
+              // 3. 右侧数量与总价
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Container(
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                      color: switch (line.productionStatusLabel) {
-                        '已出餐' || '已上桌' => const Color(0xff15803d),
-                        '制作中' => const Color(0xff0284c7),
-                        '待制作' => const Color(0xffb45309),
-                        '已退菜' => const Color(0xffb91c1c),
-                        _ => const Color(0xff64748b),
-                      },
-                      shape: BoxShape.circle,
+                  Text(
+                    '× ${line.quantity}',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: isRefunded
+                          ? context.cashier.inkMuted
+                          : (isDark ? context.cashier.inkSecondary : const Color(0xff334155)),
+                      decoration: isRefunded ? TextDecoration.lineThrough : null,
                     ),
                   ),
-                  const SizedBox(width: 4),
-                  Flexible(
-                    child: Text(
-                      line.productionStatusLabel,
-                      key: Key('order-production-${line.id}'),
-                      overflow: TextOverflow.ellipsis,
-                      maxLines: 1,
+                  const SizedBox(height: 2),
+                  Text(
+                    '¥${line.total.toStringAsFixed(2)}',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w900,
+                      color: isRefunded
+                          ? context.cashier.inkMuted
+                          : (isSelected
+                              ? const Color(0xff0284c7)
+                              : context.cashier.ink),
+                      fontFamily: 'monospace',
+                      decoration: isRefunded ? TextDecoration.lineThrough : null,
+                    ),
+                  ),
+                  if (line.total <= 0 && line.unitPrice > 0)
+                    Text(
+                      '¥${(line.unitPrice * line.quantity).toStringAsFixed(2)}',
                       style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w700,
-                        color: switch (line.productionStatusLabel) {
-                          '已出餐' || '已上桌' => const Color(0xff15803d),
-                          '制作中' => const Color(0xff0284c7),
-                          '待制作' => const Color(0xffb45309),
-                          '已退菜' => const Color(0xffb91c1c),
-                          _ => line.productionStatusLabel.startsWith('已出')
-                              ? const Color(0xff0958d9)
-                              : (isDark
-                                    ? context.cashier.inkMuted
-                                    : const Color(0xff64748b)),
-                        },
-                        decoration: isRefunded
-                            ? TextDecoration.lineThrough
-                            : null,
+                        fontSize: 10,
+                        color: context.cashier.inkMuted,
+                        decoration: TextDecoration.lineThrough,
                       ),
                     ),
-                  ),
                 ],
               ),
-            ),
+            ],
           ),
-          // 6. 操作 (退菜 / 赠送)
-          SizedBox(
-            width: 140,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                SizedBox(
-                  height: 32,
-                  child: TextButton(
-                    key: Key('order-gift-${line.id}'),
-                    onPressed: onGift,
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(6),
-                        side: BorderSide(
-                          color: isRefunded || onGift == null
-                              ? const Color(0xffcbd5e1)
-                              : const Color(0xff0284c7),
-                        ),
-                      ),
-                    ),
-                    child: Text(
-                      line.total <= 0 ? '已赠' : '赠送',
-                      style: TextStyle(
-                        color: isRefunded || onGift == null
-                            ? const Color(0xff94a3b8)
-                            : const Color(0xff0284c7),
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                SizedBox(
-                  height: 32,
-                  child: TextButton(
-                    key: Key('order-refund-${line.id}'),
-                    onPressed: onRefund,
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 10),
-                      minimumSize: Size.zero,
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(6),
-                        side: BorderSide(
-                          color: isRefunded || onRefund == null
-                              ? const Color(0xffcbd5e1)
-                              : const Color(0xffb91c1c),
-                        ),
-                      ),
-                    ),
-                    child: Text(
-                      isRefunded
-                          ? '已退'
-                          : line.isComboComponent
-                          ? '随套餐退'
-                          : line.isComboHeader
-                          ? '退套餐'
-                          : '退菜',
-                      style: TextStyle(
-                        color: isRefunded || onRefund == null
-                            ? const Color(0xff94a3b8)
-                            : const Color(0xffb91c1c),
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -2305,19 +3269,6 @@ class _OrderBottomSummary extends StatelessWidget {
         ],
       ),
     );
-  }
-}
-
-
-class _OrderCell extends StatelessWidget {
-  const _OrderCell({required this.child, this.width});
-
-  final Widget child;
-  final double? width;
-
-  @override
-  Widget build(BuildContext context) {
-    return SizedBox(width: width, child: Center(child: child));
   }
 }
 

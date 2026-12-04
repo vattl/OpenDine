@@ -191,13 +191,13 @@ void main() {
 
       final report = CommercialZReport.fromJson(legacyJson);
       expect(report.netSales, 5000.0);
-      expect(report.actualCollections, 5000.0); // Fallbacks to netSales
+      expect(report.actualCollections, isNull); // Sales do not prove actual collections.
       expect(report.receivables, isNull);
 
       final csv = generateCommercialZReportCsv(report);
       expect(csv, contains('净销售额 (含挂账)'));
-      expect(csv, contains('实际收款合计 (已入账)'));
-      expect(csv, contains('5000.00'));
+      expect(csv, contains('"实际收款合计 (已入账)","未提供"'));
+      expect(csv, contains('5000.00')); // Recorded sales remain visible.
       expect(csv, isNot(contains('【挂账与应收对账】')));
     });
 

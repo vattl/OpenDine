@@ -1,5 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:admin_panel_flutter/src/features/catalog/domain/dish_ai_profile_models.dart';
+import 'package:pos_app/src/features/catalog/domain/dish_ai_profile_models.dart';
 
 void main() {
   group('DishFoodProfile Tests', () {

@@ -12,6 +12,7 @@ abstract interface class InventoryRepository {
 
   /// 创建采购单（创建即 PENDING_REVIEW，进入审核流）。
   Future<InventoryPurchase> createPurchase({
+    String? commandKey,
     required int supplierId,
     required int warehouseId,
     required List<Map<String, Object?>> items,

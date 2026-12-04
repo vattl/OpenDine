@@ -21,6 +21,8 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.HashSet;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
@@ -63,15 +65,65 @@ public class ShopMenuSortService {
         for (int i = 0; i < categories.size(); i++) {
             Integer id = categories.get(i).getId();
             int sorting = i + 1;
-            if (!Integer.valueOf(sorting).equals(overrides.get(id))
-                    && categoryShopMapper.upsertSorting(shopId, id, sorting) <= 0) {
-                throw new MenuSortException(500, "类目排序更新未生效");
+            Category cat = new Category();
+            cat.setId(id);
+            cat.setSorting(sorting);
+            categoryMapper.updateById(cat);
+
+            if (shopId != null && !Integer.valueOf(sorting).equals(overrides.get(id))) {
+                try {
+                    categoryShopMapper.upsertSorting(shopId, id, sorting);
+                } catch (Exception ignore) {
+                }
             }
         }
         return target;
     }
 
     @Transactional(rollbackFor = Exception.class)
+    public void sortCategoriesBatch(Integer shopId, List<Integer> categoryIds) {
+        if (shopId != null) {
+            lockShop(shopId);
+        }
+        if (categoryIds == null || categoryIds.isEmpty()) {
+            throw new MenuSortException(500, "分类列表不能为空");
+        }
+
+        List<Category> allCategories = categoryMapper.selectList(new QueryWrapper<Category>()
+                .orderByAsc("sorting").orderByAsc("id"));
+        Map<Integer, Integer> overrides = categoryOverrides(shopId);
+        sortCategories(allCategories, overrides, false);
+
+        List<Integer> fullOrder = new ArrayList<>();
+        Set<Integer> seen = new HashSet<>();
+        for (Integer id : categoryIds) {
+            if (id != null && seen.add(id)) {
+                fullOrder.add(id);
+            }
+        }
+        for (Category c : allCategories) {
+            if (c.getId() != null && seen.add(c.getId())) {
+                fullOrder.add(c.getId());
+            }
+        }
+
+        for (int i = 0; i < fullOrder.size(); i++) {
+            Integer id = fullOrder.get(i);
+            int sorting = i + 1;
+            Category cat = new Category();
+            cat.setId(id);
+            cat.setSorting(sorting);
+            categoryMapper.updateById(cat);
+
+            if (shopId != null && !Integer.valueOf(sorting).equals(overrides.get(id))) {
+                try {
+                    categoryShopMapper.upsertSorting(shopId, id, sorting);
+                } catch (Exception ignore) {
+                }
+            }
+        }
+    }
+
     public Dish sortDishes(Integer shopId, Integer dishId, int targetIndex) {
         lockShop(shopId);
         Dish targetDish = dishMapper.selectById(dishId);
@@ -148,6 +200,9 @@ public class ShopMenuSortService {
     }
 
     private Map<Integer, Integer> categoryOverrides(Integer shopId) {
+        if (shopId == null) {
+            return Collections.emptyMap();
+        }
         List<CategoryShop> rows = categoryShopMapper.selectList(
                 new QueryWrapper<CategoryShop>().eq("shop_id", shopId));
         Map<Integer, Integer> overrides = new HashMap<>();

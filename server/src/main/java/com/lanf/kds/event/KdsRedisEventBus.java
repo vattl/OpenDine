@@ -4,6 +4,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.data.redis.connection.Message;
 import org.springframework.data.redis.connection.MessageListener;
 import org.springframework.data.redis.connection.RedisConnectionFactory;
@@ -43,32 +44,55 @@ public class KdsRedisEventBus implements KdsCrossInstanceEventBus, MessageListen
     @Autowired
     private ObjectMapper objectMapper;
 
+    @Value("${kds.event-bus.redis-enabled:true}")
+    private boolean redisEnabled = true;
+
     private RedisMessageListenerContainer listenerContainer;
 
     @PostConstruct
-    public void init() {
+    public synchronized void init() {
+        if (!redisEnabled) {
+            log.info("[kds/bus] Redis event bus explicitly disabled; single-instance local delivery only for instance={}", instanceId);
+            return;
+        }
+        if (listenerContainer != null) return;
         if (connectionFactory != null) {
+            RedisMessageListenerContainer candidate = null;
             try {
-                listenerContainer = new RedisMessageListenerContainer();
-                listenerContainer.setConnectionFactory(connectionFactory);
-                listenerContainer.addMessageListener(this, new ChannelTopic(REDIS_CHANNEL));
-                listenerContainer.afterPropertiesSet();
-                listenerContainer.start();
-                log.info("[kds/bus] Redis event bus initialized for instance={}", instanceId);
+                candidate = createListenerContainer();
+                candidate.setConnectionFactory(connectionFactory);
+                candidate.addMessageListener(this, new ChannelTopic(REDIS_CHANNEL));
+                candidate.afterPropertiesSet();
+                candidate.start();
+                listenerContainer = candidate;
+                // start() enables asynchronous subscription/recovery; it does not prove Redis connectivity.
+                log.info("[kds/bus] Redis event bus lifecycle started (subscription recovery enabled) for instance={}", instanceId);
             } catch (Exception e) {
-                log.warn("[kds/bus] Failed to start Redis listener container (falling back to local): {}", e.getMessage());
+                destroyContainer(candidate);
+                log.warn("[kds/bus] Redis listener initialization failed; local delivery remains available but cross-instance subscription is unavailable: {}", e.getMessage());
             }
         } else {
             log.info("[kds/bus] No Redis connectionFactory available; operating in local mode for instance={}", instanceId);
         }
     }
 
+    protected RedisMessageListenerContainer createListenerContainer() {
+        return new RedisMessageListenerContainer();
+    }
+
     @PreDestroy
-    public void destroy() {
-        if (listenerContainer != null) {
+    public synchronized void destroy() {
+        RedisMessageListenerContainer container = listenerContainer;
+        listenerContainer = null;
+        destroyContainer(container);
+    }
+
+    private void destroyContainer(RedisMessageListenerContainer container) {
+        if (container != null) {
             try {
-                listenerContainer.stop();
-            } catch (Exception ignored) {
+                container.destroy();
+            } catch (Exception e) {
+                log.warn("[kds/bus] Failed to destroy Redis listener container: {}", e.getMessage());
             }
         }
     }
@@ -80,7 +104,7 @@ public class KdsRedisEventBus implements KdsCrossInstanceEventBus, MessageListen
 
     @Override
     public void publish(int shopId, Map<String, Object> envelope) {
-        if (envelope == null) return;
+        if (!redisEnabled || envelope == null) return;
         try {
             Long eventSeq = null;
             Object seqObj = envelope.get("event_seq");

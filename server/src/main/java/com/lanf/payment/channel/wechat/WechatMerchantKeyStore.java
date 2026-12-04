@@ -44,14 +44,11 @@ public class WechatMerchantKeyStore {
      * 从 DB 解析商户配置与密钥，供 JSAPI 下单使用。
      */
     public ResolvedMerchant resolveForPay(Integer shopId, String legacyMerchantId, String merchantKey) {
-        String legacy = "2".equals(legacyMerchantId) ? "2" : "1";
-        String mk = normalizeMerchantKey(StringUtils.hasText(merchantKey) ? merchantKey : legacyMerchantId);
-        if (StringUtils.hasText(merchantKey)) {
-            if ("2".equals(merchantKey) || "small_amount".equals(merchantKey)) {
-                legacy = "2";
-                mk = "small_amount";
-            }
-        }
+        boolean isSmallAmount = "2".equals(legacyMerchantId) || "small_amount".equals(legacyMerchantId)
+                || "2".equals(merchantKey) || "small_amount".equals(merchantKey);
+        String legacy = isSmallAmount ? "2" : "1";
+        String effectiveKey = StringUtils.hasText(merchantKey) ? merchantKey : legacyMerchantId;
+        String mk = isSmallAmount ? "small_amount" : normalizeMerchantKey(effectiveKey);
         PaymentMerchantConfigEntity dbRow =
                 paymentMerchantConfigService.findMergedRow(shopId, PaymentChannels.WECHAT, mk);
         ResolvedWechatMerchant cfg = paymentMerchantConfigService.resolveWechat(shopId, mk);

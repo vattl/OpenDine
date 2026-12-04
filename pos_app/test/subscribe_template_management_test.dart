@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:admin_panel_flutter/src/features/cashier_settings/data/cashier_settings_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/domain/subscribe_template.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/presentation/cashier_settings_notification_page.dart';
-import 'package:admin_panel_flutter/src/features/cashier_settings/presentation/cashier_settings_shared.dart';
+import 'package:pos_app/src/features/cashier_settings/data/cashier_settings_repository.dart';
+import 'package:pos_app/src/features/cashier_settings/domain/subscribe_template.dart';
+import 'package:pos_app/src/features/cashier_settings/presentation/cashier_settings_notification_page.dart';
+import 'package:pos_app/src/features/cashier_settings/presentation/cashier_settings_shared.dart';
 
 class _MockCashierSettingsRepository implements CashierSettingsRepository {
   List<SubscribeSceneTemplate> templates = [

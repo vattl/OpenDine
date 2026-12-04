@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
-import 'package:admin_panel_flutter/src/features/cashier_payment/data/cashier_payment_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_payment/domain/cashier_payment_config.dart';
-import 'package:admin_panel_flutter/src/features/cashier_payment/presentation/cashier_payment_config_page.dart';
+import 'package:pos_app/src/features/cashier_payment/data/cashier_payment_repository.dart';
+import 'package:pos_app/src/features/cashier_payment/domain/cashier_payment_config.dart';
+import 'package:pos_app/src/features/cashier_payment/presentation/cashier_payment_config_page.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1069,6 +1069,7 @@ MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA0Y3...
         MaterialApp(
           home: CashierPaymentConfigPage(
             repository: repo,
+            permissions: const {'admin:super'},
             canEdit: true,
           ),
         ),

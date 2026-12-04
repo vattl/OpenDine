@@ -48,7 +48,7 @@ public class FeishuInboxServiceTest {
         feishuInboxService = new FeishuInboxServiceImpl();
         ReflectionTestUtils.setField(feishuInboxService, "feishuProperties", feishuProperties);
         ReflectionTestUtils.setField(feishuInboxService, "objectMapper", objectMapper);
-        ReflectionTestUtils.setField(feishuInboxService, "publicBaseUrl", "https://laofei.com.cn");
+        ReflectionTestUtils.setField(feishuInboxService, "publicBaseUrl", "https://opendine.example.com");
     }
 
     @AfterEach
@@ -163,10 +163,10 @@ public class FeishuInboxServiceTest {
 
         Map<String, Object> item = items.get(0);
         assertEquals(inboxId, item.get("inbox_id"));
-        assertEquals("https://laofei.com.cn/bbq/inbox/" + inboxId + "/meta.json", item.get("meta_url"));
+        assertEquals("https://opendine.example.com/bbq/inbox/" + inboxId + "/meta.json", item.get("meta_url"));
         List<String> mediaUrls = (List<String>) item.get("media_urls");
         assertEquals(1, mediaUrls.size());
-        assertEquals("https://laofei.com.cn/bbq/inbox/" + inboxId + "/media/1.jpg", mediaUrls.get(0));
+        assertEquals("https://opendine.example.com/bbq/inbox/" + inboxId + "/media/1.jpg", mediaUrls.get(0));
 
         // 2. 读取文件
         File metaFile = feishuInboxService.getInboxFile(inboxId, "meta.json");

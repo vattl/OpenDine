@@ -1,0 +1,16 @@
+package com.lanf.service;
+import com.lanf.entity.DailyCloseSnapshot;
+import com.lanf.mapper.DailyCloseSnapshotMapper;
+import org.junit.jupiter.api.Test;
+import org.springframework.test.util.ReflectionTestUtils;
+import java.util.*;
+import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.junit.jupiter.api.Assertions.*;
+class LegacyClosedFinancialFactsTest {
+ DailyCloseSnapshot legacy(){return DailyCloseSnapshot.builder().id(99L).snapshot_no("LEGACY").snapshot_hash("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef").shop_id(1).business_day("2026-10-01").state("CLOSED").merchant_key("small_amount").net_sales_fen(20000L).total_sales_fen(20000L).discount_amount_fen(0L).refund_amount_fen(0L).total_cash_variance_fen(0).member_recharge_fen(5000L).member_recharge_gift_fen(500L).member_recharge_count(2).receivable_charged_fen(900L).receivable_collected_fen(400L).receivable_writeoff_fen(100L).receivable_reversed_fen(50L).receivable_outstanding_fen(350L).total_collections_fen(12345L).build();}
+ FinanceBridgeScopeTest fixture(DailyCloseSnapshot snap){FinanceBridgeScopeTest f=new FinanceBridgeScopeTest();f.setup();DailyCloseSnapshotMapper m=(DailyCloseSnapshotMapper)ReflectionTestUtils.getField(f.s,"snapshotMapper");when(m.selectOne(any())).thenReturn(snap);when(m.selectList(any())).thenReturn(Collections.singletonList(snap));return f;}
+ void amounts(Map<?,?> view){assertEquals(12345L,view.get("total_collections_fen"));assertEquals(5000L,((Map<?,?>)view.get("member_recharge_summary")).get("principal_fen"));assertEquals(400L,((Map<?,?>)view.get("receivable_summary")).get("collected_fen"));}
+ @Test void originalNonDefaultClosedReportContextHistoryAndReplayKeepRecordedFacts(){DailyCloseSnapshot snap=legacy();FinanceBridgeScopeTest f=fixture(snap);Map<String,Object> report=f.s.generateZReport(1,"2026-10-01","small_amount");amounts(report);assertEquals("NOT_RECORDED",((Map<?,?>)report.get("financial_bridge")).get("status"));amounts((Map<?,?>)f.s.getDailyContext(1,7,"2026-10-01",30,"small_amount").get("summary"));assertSame(snap,f.s.settle(1,7,"2026-10-01",null,null,false,null,"small_amount").get("snapshot"));assertEquals("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",snap.getSnapshot_hash());assertEquals(12345L,snap.getTotal_collections_fen());DailyCloseSnapshot shopSnap=legacy();shopSnap.setMerchant_key("ALL");Map<?,?> history=(Map<?,?>)((List<?>)fixture(shopSnap).s.listZReports(1,"2026-10-01","2026-10-01",null,20).get("items")).get(0);amounts(history);}
+ @Test void recordedNewNonDefaultSnapshotRetainsUnavailableAncillaryFacts(){DailyCloseSnapshot snap=legacy();snap.setFinancial_bridge_json("{\"status\":\"OBSERVED\",\"ancillary_scope\":\"NOT_ATTRIBUTABLE_TO_PAYMENT_MERCHANT\"}");snap.setTotal_collections_fen(null);snap.setMember_recharge_fen(null);snap.setReceivable_collected_fen(null);Map<String,Object> report=fixture(snap).s.generateZReport(1,"2026-10-01","small_amount");assertNull(report.get("total_collections_fen"));assertNull(((Map<?,?>)report.get("member_recharge_summary")).get("principal_fen"));assertNull(((Map<?,?>)report.get("receivable_summary")).get("collected_fen"));}
+}

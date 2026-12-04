@@ -1225,7 +1225,19 @@ class _DispatchDialogTestRepository
   @override
   Future<TakeoutDeliverySnapshot?> loadTakeoutDelivery(
     FulfillmentOrder order,
-  ) async => null;
+  ) async {
+    if (cancelledOrderIds.contains(order.id)) {
+      return TakeoutDeliverySnapshot.fromJson({'delivery': {
+        'dispatch_status': 'cancelled', 'zsq_dispatch_status': 'cancelled', 'zsq_phase': 'CANCELLED',
+      }});
+    }
+    if (dispatchedOrderIds.contains(order.id)) {
+      return TakeoutDeliverySnapshot.fromJson({'delivery': {
+        'dispatch_status': 'delivering', 'zsq_dispatch_status': 'dispatched', 'zsq_phase': 'TO_USER', 'zsq_open_order_id': 999,
+      }});
+    }
+    return null;
+  }
 
   @override
   Future<TakeoutDeliverySnapshot> dispatchTakeoutRider(

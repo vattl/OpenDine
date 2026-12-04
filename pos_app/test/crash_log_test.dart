@@ -3,7 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-import 'package:admin_panel_flutter/src/core/crash_log.dart';
+import 'package:pos_app/src/core/crash_log.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();

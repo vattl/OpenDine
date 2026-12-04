@@ -1,226 +1,127 @@
-<p align="center">
-  <h1 align="center">🍽️ OpenDine 智膳系统</h1>
-  <p align="center">
-    <strong>全场景高可用开源餐饮数字化系统</strong><br>
-    微信小程序点餐 + 智能收银 POS + KDS 后厨流批协同 + AI 销量与备料预测 + 飞鹅云打印
-  </p>
-  <p align="center">
-    <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" alt="License"></a>
-    <img src="https://img.shields.io/badge/Java-8%20%7C%2011%20%7C%2017-orange.svg" alt="Java">
-    <img src="https://img.shields.io/badge/Spring%20Boot-2.3.2.RELEASE-brightgreen.svg" alt="Spring Boot">
-    <img src="https://img.shields.io/badge/Flutter-3.x-blue.svg" alt="Flutter">
-    <img src="https://img.shields.io/badge/Uni--App-Vue-green.svg" alt="Uni-App">
-    <img src="https://img.shields.io/badge/MySQL-5.7%20%2F%208.0-blue.svg" alt="MySQL">
-    <img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs Welcome">
-  </p>
-</p>
+# AI Development OS v4.3 — Prototype Enforcement Full Edition
 
----
+## Complexity-based UI routing
 
-## 📖 项目简介
+Classify actual user impact before editing; line count is not complexity evidence.
+- `UI Impact: NONE` → `UI Gate: NOT_APPLICABLE`.
+- `UI Impact: MINOR` + `UI Intent: REFINE` → `UI Gate: MINOR`, `PROTOTYPE_REQUIREMENT=NOT_REQUIRED`, `PROTOTYPE_MODE=NOT_APPLICABLE`. Examples: wording, local style adjustment, hiding an optional noncritical button without changing the business path.
+- `UI Impact: STRUCTURAL`, intent `REFACTOR`/`REDESIGN`, or `Prototype Requested: YES` → `UI Gate: REQUIRED`, `PROTOTYPE_REQUIREMENT=REQUIRED`, `PROTOTYPE_MODE=HTML` and the full existing approval/lock/fidelity/capability/adaptive pipeline.
 
-**OpenDine** 是一套专为现代实体餐饮门店与连锁品牌打造的**全链路数字化开源系统**。项目基于真实餐饮业务场景持续打磨，覆盖**顾客端扫码点餐与外卖**、**商家收银前台与日结交班**、**KDS 后厨流批协同大屏**、**供应链物料 BOM 与 AI 销量备货预测**以及**多联网络云打印**的完整闭环。
+MINOR is a proportional route, not a waiver. Record rationale, affected surfaces/profiles, scope review and a verification plan in `UI_MINOR_VERIFICATION.md` using the template. Preserve real backend behavior, permissions and business invariants; production fake/mock/placeholder success remains forbidden. Before acceptance, capture real production visual evidence and functional checks for the affected profiles, backend/permission/invariant verification and file-backed evidence. MINOR requires no HTML prototype, approval/lock, prototype-specific measured mapping/fidelity/capability/adaptive artifacts or final prototype fidelity confirmation.
 
-系统针对餐饮高峰期并发高、网络易抖动等痛点，在收银与后厨模块深度实现了**云端权威与局域网容灾双模通信架构**，保障点餐、结账与厨房打件出餐永不停摆。
+Hiding a mandatory/business-critical action, changing navigation/page hierarchy, substantial layout, interaction/business flow, new backend capability or permission semantics is not MINOR. Review/escalate it to the complete track or resolve the scope before readiness. Unknown, missing required classification and contradictory route declarations block readiness. The Impact Map remains affected-surface authority; a local gate label cannot override it. Legacy non-UI Work Items without added fields remain compatible. Explicit `--require-ui-prototype` and legacy `--require-structural-ui` both force the complete HTML prototype check even for MINOR.
 
----
+Use `python .ai/scripts/validate_ui_gate.py --root . --work-item <work-dir> --phase plan` before editing and `--phase accept` for proportional UI acceptance; `gate.py work` enforces the same route. The remaining prototype-specific sections apply only to `UI Gate: REQUIRED`.
 
-## 🏗️ 仓库模块架构 (Monorepo)
+v4.3 is a full superset of v4.2. This package policy requires an HTML review prototype and explicit user approval for prototype-required UI work before production UI editing.
 
-本项目采用标准化单体多包仓库管理，包含以下核心工程：
+## Execution discipline inside `/work`
+
+Agent dispatch uses `.ai/rules/AGENT_EFFICIENCY_RULES.md`: coherent vertical tasks, one active implementer by default, compact fresh context without conversation history, batched remediation and stable-snapshot reviews. Required independent reviews remain mandatory. These are dispatch instructions; the current validators do not mechanically enforce context word limits or concurrency budgets.
+
+- Behavior work carries observed, hash-chained `RED → GREEN → REFACTOR → REGRESSION` evidence; final green tests cannot hide missing TDD.
+- Every implementation task uses a unique fresh implementer Agent plus separate fresh specification and code-quality reviewers bound to the same final snapshots.
+- `worktree_preflight.py` verifies real linked-worktree/submodule/mapping state, setup and a passing baseline before production edits.
+- `/workflow-diagnose` produces a read-only, `path:line`-cited report for routing drift, repeated work, blockers, evidence gaps and request conflicts.
+- `gate.py` validates planning at ready and completed discipline at accept/integrate; the final sealed third-party audit remains mandatory.
+
+## v4.3 core change
+
+For `UI_IMPACT=STRUCTURAL`, UI intent `REFACTOR|REDESIGN`, or an explicit prototype request:
 
 ```text
-OpenDine/
-├── server/          # ☕ 后端微服务 (Spring Boot 2.3.2 / MyBatis-Plus / Redis / WebSocket)
-├── miniprogram/     # 📱 顾客端：微信点餐小程序 (DCloud Uni-App / Vue)
-├── pos_app/         # 🖥️ 收银端：POS 点餐收银一体机应用 (Flutter 3.x：Windows / Android 平板)
-├── admin_panel/     # 💻 管理端：门店运营与财务管理后台 (Flutter 3.x：Web / 桌面端)
-├── kds_app/         # 🍳 后厨端：KDS 实时出餐协同大屏 (Flutter 3.x 跨端：大屏看板 / 双模容灾)
-├── packages/        # 📦 前端共享基础组件包 (shop_core 共享领域模型)
-├── deploy/          # 🚀 容器化部署 (Docker-Compose / Nginx 反向代理与 WebSocket 升级 / 数据库初始化脚本)
-└── docs/            # 📚 数据库字典、OpenAPI 接口规范、权限设计与排障文档
+Design Strategy
+→ Prototype Requirement = REQUIRED
+→ Prototype Mode = HTML
+→ Renderable .html/.htm Prototype
+→ Screenshot / Visual Reference
+→ Design Critique
+→ User Presentation
+→ Explicit User Approval (`Approval Status: APPROVED`)
+→ UI Lock
+→ IMPLEMENTATION_READY=YES
+→ Production UI implementation
 ```
 
----
+The HTML artifact is the mandatory review format. Native/component-compatible previews may assist feasibility work, but they do not satisfy the approval gate or replace target-stack production implementation.
 
-## 🌟 各端核心功能与代码实现
+Prototype approval only authorizes implementation. It does not permit a “close enough” result. Before production UI edits, every prototype and legacy region must be mapped and the translation plan gate must pass. Before UI acceptance, same-viewport screenshots, structural closure, legacy removal, diff evidence and explicit user fidelity confirmation must pass the final fidelity gate.
 
-### 1. 后端服务 (`server/`)
+Prototype interactions are governed separately from visual fidelity. Every material datum/action must map to AVAILABLE, DERIVABLE, API_EXTENSION, NEW_API, or NOT_SUPPORTED. Missing backend support must produce an assigned Backend Capability Request and `BACKEND_COORDINATION_REPORT.md`; production mocks or fake buttons are forbidden. UI acceptance requires `validate_ui_capabilities.py --phase accept` with all interactions verified end-to-end and no open backend items.
 
-- **技术底座**：Java 8+（兼容 Java 11/17），Spring Boot 2.3.2.RELEASE，MyBatis-Plus 3.3.2，Druid 1.1.10 连接池，MySQL 5.7 / 8.0，Redis + Caffeine 二级缓存。
-- **认证与细粒度权限 (`ApiPermissionMapping` / `SysInterceptor`)**：
-  - **C 端用户**：微信静默登录与手机号快速绑定，签发安全 JWT Token，统一通过 HTTP 请求头 `X-User-Token` 认证；
-  - **B 端收银与管理**：拦截器对齐 `t_api_permission` 表，实现精确到 `HTTP Method + Path Pattern` 的细粒度权限校验；管理员密码采用 Spring Security BCrypt 强哈希加密；
-  - **收银双人审批复核**：针对收银改价、整单大额退款等高风险操作，支持动态生成审批二维码（`bbq://approval`），由店长扫码授权放行。
-- **聚合支付与资金安全 (`com.lanf.payment.*`)**：
-  - 微信支付 APIv3 直连（证书与商户配置隔离存放在 `t_payment_merchant_config`）；
-  - 支持特约商户服务商分账模式；
-  - 支持线下个人扫码聚合收款 Webhook 兜底；
-  - 退款状态机与幂等守护（`t_payment_refund_guard`），防止网络重试导致超额退款。
-- **AI 智能销量与物料 BOM 备料预测 (`StockPrepForecastServiceImpl`)**：
-  - **历史销量回溯**：回溯过去 56 天同一星期几的历史销量中位数与移动加权均值；
-  - **公休长假因子**：读取 `holidays/cn-public-holidays.json` 自动计算节假日与调休日客流溢价；
-  - **天气维度联动**：自动请求 Open-Meteo 真实气象 API 获取未来降水量与温度对堂食销量的修正系数；
-  - **物料 BOM 消耗拆解**：根据菜品预测销量，联动 `t_dish_material_bom` 自动计算未来 7 天生鲜食材、蔬菜、肉类所需备料计划（`t_stock_prepare_plan`）。
-- **外卖与同城运力调度 (`com.lanf.service.impl.TakeoutServiceImpl`)**：
-  - 对接**真省钱（ZSQ）同城配送平台** OpenAPI，实现自动分发订单、运力接单、取消配送与异常单重派；
-  - 对接**高德地图 Web 服务**（驾车/骑行路径规划），精准计算路网真实行驶距离与阶梯配送费，支持直线距离智能降级；
-  - 内置 WGS84、GCJ-02（火星坐标）、BD-09（百度坐标）坐标系无损纠偏算法。
-- **多联云打印调度引擎 (`com.lanf.printing.*`)**：
-  - 深度集成**飞鹅云（Feieyun）**网络云打印机，支持根据单据类型分发至不同打印设备；
-  - 预设 5 大票种：前台全单结算联（FULL_ORDER）、收银预结单（PRE_CHECKOUT）、厨房各工位分单联（KITCHEN）、传菜联（RUNNER）与外卖打包联（PACKING）；
-  - 支持打印机在线状态实时探测与异常待打印队列一键清空。
-- **电子发票引擎 (`OrderInvoiceServiceImpl`)**：
-  - 校验企业增值税发票抬头与 18 位统一社会信用代码税号规则，支持消费者自助申请开票，开票成功邮件自动推送。
+Adaptive device UX is a third independent UI concern. Every prototype-required UI Work Item must define terminal/platform, orientation, input modality, usage context, consistent component families/variants and promised business operations in `ADAPTIVE_UI_CONTRACT.md`. Each REQUIRED profile needs HTML prototype evidence before implementation and real production/operation evidence before acceptance. `validate_ui_adaptive.py` blocks arbitrary component sizes, missing device layouts, overflow/clipping and breakpoint-specific loss of business operations.
+
+Every Work Item also has a mandatory third-party Agent acceptance audit. After implementation, tests, security review and internal review are final, the implementer seals `AUDIT_PACKET.md` with SHA-256 evidence hashes. A different fresh-context, read-only Agent writes `AUDIT_RECEIPT.md` and `THIRD_PARTY_AUDIT.md`, covers every required audit axis and every acceptance criterion, and must pass `validate_third_party_audit.py`. The implementer cannot approve its own work.
+
+Audit execution supports either the built-in Agent or registered external CLIs (Codex, Claude Code, and Gemini CLI by default). When no provider is selected, `/agent-provider` prompts for a choice. External setup detects CLI/auth state, previews official install/login actions, requires explicit confirmation for every system mutation, and loops until a bounded read-only/plan live probe passes or the user cancels. Key values are never accepted in chat/argv or written to repository evidence. `EXTERNAL_PROVIDER` audits must bind `AGENT_PROVIDER_READINESS.md` into the receipt and report.
+
+See `docs/UI_PROTOTYPE_ENFORCEMENT.md`.
+
+## Hallmark visual-quality layer
+
+This package bundles the MIT-licensed Hallmark design skill under `skills/hallmark/`. Use `/hallmark` for a new UI direction, `redesign <path>` for an explicit redesign, or `audit <path>` for a report-only review. Its `sloplint.mjs` floor checker covers token use, focus and reduced-motion states, responsive safety, content truth and common AI-generated UI patterns. Hallmark runs inside the existing HTML prototype, backend capability, adaptive UX, fidelity and third-party audit gates.
 
 ---
 
-### 2. 顾客端：微信点餐小程序 (`miniprogram/`)
+# AI Development OS v4.2 — Domain & Workflow Consolidation
 
-- **技术栈**：DCloud Uni-App（Vue 2 运行时，兼容微信小程序端）。
-- **主包四大核心 TabBar 页面**：
-  - **首页 (`pages/index/index`)**：门店轮播图、营业中状态检测、门店公告广播、堂食点餐入口、排队取号入口。
-  - **菜单与购物车 (`pages/home-page/page`)**：左侧品类联动分类栏、菜品卡片列表、多规格/做法选弹窗、沽清状态展示、底部动态购物车、多人协同加菜。
-  - **订单中心 (`pages/myorder/myorder`)**：堂食订单、外卖配送与自提订单列表，实时流转“待支付 → 制作中 → 待取餐/配送中 → 已完成”状态。
-  - **个人中心 (`pages/my/my`)**：会员卡片、本金与赠送余额、可用优惠券数、邀请好友入口、收货地址与停车减免入口。
-- **独立分包 (`packageOther/`)**：
-  - `select-shop/`：多门店列表、基于地理位置计算门店直线距离与当前切换；
-  - `select_number/`：扫码就餐人数与桌台确认；
-  - `confirm-order/`：下单确认页，支持就餐方式（堂食/打包外带）、立减券/满减券抵扣选择、订单备注；
-  - `combo-select/`：组合套餐动态选菜，支持“固定项 + 分组多选一”菜品搭配；
-  - `ai-order-chat/`：基于大模型 API 的智能交互式对话点餐助手；
-  - `order-details/`：订单详情流水、出餐进度追踪、外卖配送员实时地图轨迹、电子发票开具申请；
-  - `member-recharge/`：会员充值台账与多档位“充值赠送”办理；
-  - `invite-friend/`：好友邀请裂变、专属邀请码、海报生成与首单奖励流水明细；
-  - `queue-ticket/`：在线取号排队、前方等待桌数与叫号微信订阅消息即时提醒；
-  - `takeout-address/`：高德地图地址智能联想与收货地址簿管理；
-  - `parking/`：就餐顾客停车优惠绑定与车牌登记。
+v4.2 keeps every v4.1 capability while tightening the business logic of the workflow. The system now centers on Project Baseline, Work Item, Business Invariants, Impact Map, Implementation Design, Vertical Slices/Scenario Matrix, and Acceptance Evidence.
 
----
+See `.ai/rules/WORKFLOW_CORE.md` for the authoritative v4.3 lifecycle.
 
-### 3. 前台收银端：智能收银机 POS (`pos_app/`)
-
-- **技术栈**：Flutter 3.x（专为 Windows 触摸屏一体机、Android 平板/收银机打造）。
-- **核心业务模块 (`lib/src/features/`)**：
-  - **桌台与点餐收银 (`pos/`, `tables/`)**：桌台网格状态视图（空闲、就餐中、已买单待清台）、快速点餐、整单改价、折扣优惠、就餐人数调整、挂单池与取单、转台/并台。
-  - **全渠道结算与支付 (`pos/`, `cashier_payment/`)**：微信付款码刷卡（Micropay）、微信主扫（Native）、现金收款与找零、会员储值卡扣款、免单、挂账与多方式组合支付。
-  - **逆向交易与退款**：反结账（撤单重算）、退单退款与前台选菜退菜。
-  - **日结与交接班 (`cashier_shift/`)**：当班人员钱箱现金盘点、各渠道收单汇总、打印交班结算小票、营业时段禁止日结防误操作。
-  - **热敏小票与设备 (`cashier_printing/`, `cashier_settings/`)**：热敏打印模版设计、多联分单打印规则、钱箱与扫码枪设备绑定。
-  - **局域网容灾与本地 KDS 代理 (`kds_local/`)**：内置 SQLite 离线缓存与局域网广播通道，断公网状态下点菜与结账直连后厨。
-
----
-
-### 4. 运营管理端：门店运营与财务后台 (`admin_panel/`)
-
-- **技术栈**：Flutter 3.x（支持 Web 浏览器、Windows 桌面端，店长与财务专用后台）。
-- **核心业务模块 (`lib/src/features/`)**：
-  - **营业数据看板 (`dashboard/`, `realtime/`)**：全天营业额、订单量、客单价实时大屏监控。
-  - **订单中心与审核 (`orders/`)**：全渠道历史订单检索、订单明细流水、退款与反结账操作审核流。
-  - **菜品与供应链管理 (`catalog/`)**：菜品分类资料维护、BOM 原材料消耗拆解、AI 销量预测模型参数配置。
-  - **组织架构与权限 (`users/`)**：员工账号管理、细粒度角色权限（RBAC）配置。
-  - **财务挂账与报表 (`receivable_management/`, `reports/`)**：企业挂账客户应收账款流水对账、多维度营业日结与月结报表。
-
----
-
-### 5. 后厨端：KDS 实时出餐大屏 (`kds_app/`)
-
-- **技术栈**：Flutter 3.x（深度适配 1080P/2K/4K 厨房大屏显示与触摸屏工位机）。
-- **通信架构 (`core/ws/`, `core/lan_v2/`)**：
-  - 建立 WebSocket 长连接直连后端推送通道（`/ws/kds`）；
-  - **双模自动容灾（`kds_dual_mode_transport`）**：公网畅通时走云端统一调度；网络异常时无感切入局域网广播模式；
-  - **离线命令发件箱（`kds_command_outbox_store`）**：离线状态下厨师完成出餐的操作先暂存本地 SQLite/文件快照，网络恢复后幂等同步。
-- **出餐协同看板 (`features/board_v2/`)**：
-  - **工位流批分类**：支持按菜品分类筛选（如烧烤工位、热炒工位、凉菜工位、传菜主控台）；
-  - **单品/整单出餐操作**：点击单品划菜出餐，支持误触一键撤回（Undo Toast）；
-  - **超时警报指示**：根据订单等待时间阶梯式变色预警（绿 → 黄 → 红闪烁）；
-  - **前台退菜/加菜联动**：前台退菜瞬间标红并阻断制作，避免食材浪费；前台加菜带强提示声光动效。
-
----
-
-## 🚀 极速部署指引
-
-### 方式一：Docker Compose 一键启动（推荐）
-
-进入项目 `deploy` 目录，一键启动 MySQL 8.0、Redis、Nginx 与 OpenDine 服务端：
+For a new product, begin with `/project`, `/research`, and `/prd`. Executable gates are deliberately scope-specific:
 
 ```bash
-# 1. 进入部署目录
-cd deploy
-
-# 2. 启动全套容器集群
-docker compose up -d
-
-# 3. 检查容器运行状态
-docker compose ps
+python .ai/scripts/gate.py package
+python .ai/scripts/gate.py work --work-item docs/work-items/WI-XXX --phase ready
+python .ai/scripts/gate.py work --work-item docs/work-items/WI-XXX --phase accept
+python .ai/scripts/gate.py work --work-item docs/work-items/WI-XXX --phase integrate
+python .ai/scripts/gate.py release --work-item docs/work-items/WI-XXX --release-evidence path/to/RELEASE_EVIDENCE.md
 ```
 
-- **统一入口（Nginx）**：`http://localhost`
-- **后端服务端口**：`http://localhost:8080`
-- **MySQL 端口**：`3306`（默认密码 `root`，数据库 `db_diancan`，首次启动自动执行 `sql/init.sql` 初始化数据表）
-- **Redis 端口**：`6379`
+Package integrity is not implementation acceptance, and release preparation is not deployment.
 
 ---
 
-### 方式二：源码本地开发环境调试
+# AI Development OS v4.1 — Full Edition
 
-#### 1. 后端工程 (`server/`)
-- **环境要求**：JDK 1.8 或更高版本，Maven 3.6+，MySQL 5.7/8.0，Redis
-```bash
-cd server
+A repository-owned engineering operating system for AI coding agents.
 
-# 导入数据库
-# 将 deploy/sql/init.sql 导入本地 MySQL 的 db_diancan 数据库
+## What v4.1 fixes
 
-# 编译打包并启动
-./mvnw clean package -DskipTests
-./mvnw spring-boot:run
-```
+### 1. Workflow enforcement
+`/work` is the main entry and routes before editing. Prototype-required UI work must pass HTML prototype review and explicit user approval before production UI changes.
 
-#### 2. 微信小程序 (`miniprogram/`)
-1. 使用 **微信开发者工具** 直接打开 `miniprogram` 目录；
-2. 在 `project.config.json` 或 `manifest.json` 中配置您的小程序 `appid`；
-3. 检查 `utils/requestUtil.js` 中的 `baseUrl` 指向本地开发接口（默认已设为 `http://localhost:8080`）；
-4. 点击编译即可直接在模拟器中体验扫码点餐与外卖链路。
+### 2. Persistent project understanding
+Agents read a reusable Project Baseline instead of rediscovering the entire repository every time. The baseline covers technology, architecture and accepted design language, and is versioned/updated when intentional major changes occur.
 
-#### 3. 前端各端运行指引 (`pos_app/`, `admin_panel/`, `kds_app/`)
-- **环境要求**：Flutter SDK 3.x+
-```bash
-# 1. 运行前台收银台 POS（收银触摸一体机 / 平板）
-cd pos_app
-flutter pub get
-flutter run -d windows
+### 3. Frontend ↔ backend collaboration
+Contract changes work both directions:
+- backend change → frontend consumer handoff/update
+- frontend need → backend capability request
 
-# 2. 运行门店运营管理后台（Web 浏览器 / 桌面端）
-cd ../admin_panel
-flutter pub get
-flutter run -d chrome # 或 flutter run -d windows
+No layer silently assumes another layer will adapt.
 
-# 3. 运行后厨 KDS 大屏
-cd ../kds_app
-flutter pub get
-flutter run -d windows # 或 flutter run -d chrome
-```
+## Primary lifecycle
 
----
+The current authoritative normal lifecycle is:
 
-## 🗄️ 核心数据库表结构简述
+`REQUEST → UNDERSTAND → BASELINE FAST CONTEXT → ROUTE → DISCOVER → DESIGN → PLAN → IMPLEMENTATION_READY → IMPLEMENT → SELF_VERIFY → REVIEW → THIRD_PARTY_AUDIT → ACCEPT → BASELINE UPDATE → INTEGRATE → optional RELEASE → optional MONITOR`
 
-系统包含 60 余张精细化业务表，核心业务模型包括：
+`ACCEPTED`, `INTEGRATED`, and `RELEASED` are distinct evidence-backed states. The older “PRE-EDIT GUARD” name remains only as a compatibility reference; `IMPLEMENTATION_READY` is the hard production-edit gate.
 
-- `t_user` / `t_user_address`：顾客信息、OpenID 与外卖地址簿；
-- `t_order` / `t_order_detail` / `t_order_log`：主订单、菜品明细与订单全生命周期操作日志；
-- `t_dish` / `t_dish_shop` / `t_category`：主菜品库、多门店独立库存/沽清覆盖与分类体系；
-- `t_combo` / `t_combo_group` / `t_combo_group_item`：组合套餐与动态自选配料组合；
-- `t_table` / `t_shift`：桌台分布、钱箱状态与交接班日结记录；
-- `t_kds_order` / `t_kds_ticket` / `t_kds_station`：后厨 KDS 工位映射、出餐流批与工位状态；
-- `t_printing_device` / `t_printing_rule` / `t_printing_job`：云打印机设备台账、分单路由规则与打印日志；
-- `t_stock_prep_forecast_run` / `t_dish_material_bom`：AI 备货预测批次与菜品原材料消耗 BOM；
-- `t_api_permission` / `t_admin` / `t_role` / `t_role_permission`：细粒度 API 权限矩阵与后台管理角色。
+Every request creates `AUDIT_PLAN.md` during routing. Work type, risk and affected surfaces select specialist audit tracks automatically. A failed audit is archived and must cause code/configuration remediation, retesting, packet resealing and a new independent audit. Normal task completion also requires a task-scoped local Git commit and clean-worktree integration gate; `ACCEPTED` without the commit is only `READY_TO_COMMIT`.
 
----
+## Main commands
+- `/work` normal work
+- `/continue` resume
+- `/review` independent review
+- `/third-party-audit` mandatory fresh-context acceptance cross-audit
+- `/agent-provider` choose and prove a built-in or external audit Agent
+- `/release` release flow
+- `/incident` incident fast lane
+- `/ui` UI specialist entry
+- `/baseline`, `/baseline-check`, `/rebaseline` baseline maintenance
+- `/contract-handoff` contract collaboration specialist
 
-## 📄 开源许可证
-
-本项目基于 [Apache License 2.0](LICENSE) 协议开源。  
-允许个人与企业免费商用、修改与集成，商业使用请保留原始版权声明与许可文件。
+Older specialist commands remain available but are supporting tools, not competing workflows.

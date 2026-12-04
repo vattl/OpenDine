@@ -2,12 +2,14 @@ package com.lanf.controller;
 
 import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.lanf.config.InviteFirstOrderRewardSettings;
+import com.lanf.config.RechargeTierSettings;
 import com.lanf.payment.service.PaymentNinefoldService;
 import com.lanf.entity.Order;
 import com.lanf.entity.R;
 import com.lanf.payment.service.PaymentCapabilityService;
 import com.lanf.service.IOrderService;
 import com.lanf.service.IShopService;
+import com.lanf.service.IWechatSubscribeQuotaService;
 import com.lanf.util.ShopChainSupport;
 import com.lanf.entity.SystemConfig;
 import com.lanf.mapper.SystemConfigMapper;
@@ -39,11 +41,19 @@ public class AppConfigController {
     @Autowired
     private InviteFirstOrderRewardSettings inviteFirstOrderRewardSettings;
     @Autowired
+    private RechargeTierSettings rechargeTierSettings;
+    @Autowired(required = false)
+    private com.lanf.saas.miniprogram.service.WechatMiniProgramCredentialResolver miniProgramCredentialResolver;
+    @Autowired(required = false)
+    private com.lanf.saas.miniprogram.service.MiniProgramOrderControlService miniProgramOrderControlService;
+    @Autowired
     private PaymentCapabilityService paymentCapabilityService;
     @Autowired
     private IShopService shopService;
     @Autowired
     private IOrderService orderService;
+    @Autowired(required = false)
+    private IWechatSubscribeQuotaService subscribeQuotaService;
     @Autowired
     private HttpServletRequest httpServletRequest;
     @Value("${weixin.notify-url:}")
@@ -68,20 +78,121 @@ public class AppConfigController {
                 .put("parkingUrl", parking);
     }
 
+    /** 租户微信小程序接入状态、自助点餐与线上支付能力只读查询（不暴露任何密钥）。 */
+    @GetMapping("/miniprogram-status")
+    public R miniprogramStatus(@RequestParam(name = "shop_id", required = false) Integer shopId,
+                               @RequestParam(name = "shop_code", required = false) String shopCode) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (miniProgramCredentialResolver == null) {
+            out.put("configured", false);
+            out.put("enabled", false);
+            out.put("source", "UNAVAILABLE");
+        } else {
+            com.lanf.saas.miniprogram.service.WechatMiniProgramCredentialResolver.ResolvedCredentials creds =
+                    miniProgramCredentialResolver.resolveForCurrentContext();
+            out.put("configured", creds.isUsable());
+            out.put("enabled", creds.isUsable());
+            out.put("source", creds.getSource());
+            out.put("miniProgramName", creds.getMiniProgramName());
+            out.put("envVersion", creds.getEnvVersion());
+            if (!creds.isUsable()) {
+                out.put("message", creds.getReason());
+            }
+        }
+        try {
+            Integer resolvedShopId = ShopChainSupport.resolveShopChainPreferParam(
+                    httpServletRequest, shopId, shopCode != null ? shopCode.trim() : null,
+                    shopService::requireActiveShopIdByCode);
+            if (resolvedShopId != null && resolvedShopId > 0) {
+                out.put("shopId", resolvedShopId);
+                if (miniProgramOrderControlService != null) {
+                    out.putAll(miniProgramOrderControlService.toMap(resolvedShopId));
+                }
+                if (paymentCapabilityService != null) {
+                    PaymentCapabilityService.ResolvedCapability cap = paymentCapabilityService.resolve(resolvedShopId);
+                    out.put("onlinePayEnabled", cap.miniProgramPayEnabled);
+                    out.put("wechatPayEnabled", cap.miniProgramPayEnabled && cap.miniProgramWechatEnabled);
+                    out.put("balancePayEnabled", cap.miniProgramPayEnabled && cap.miniProgramBalanceEnabled);
+                    out.put("alipayPayEnabled", cap.miniProgramPayEnabled && cap.miniProgramAlipayEnabled);
+                    out.put("payDisabledMessage", cap.disabledMessage);
+                }
+            }
+        } catch (Exception ignored) {
+            // 门店上下文未指定时仍返回租户级小程序接入状态
+        }
+        return R.ok(out);
+    }
+
     /** Template IDs used by wx.requestSubscribeMessage. */
     @GetMapping("/subscribe-templates")
     public R subscribeTemplates() {
         String orderStatus = getConfigOrDefault("weixin.subscribeTemplates.orderStatus", orderStatusTemplateId);
         String pickupNotice = getConfigOrDefault("weixin.subscribeTemplates.pickupNotice", pickupNoticeTemplateId);
         Map<String, String> templates = new LinkedHashMap<>();
-        templates.put("orderStatus", orderStatus);
-        templates.put("pickupNotice", pickupNotice);
         String couponGranted = getConfigOrDefault("weixin.subscribeTemplates.couponGranted",
                 couponGrantedTemplateId != null ? couponGrantedTemplateId : "");
-        templates.put("couponGranted", couponGranted);
         String couponExpiring = getConfigOrDefault("weixin.subscribeTemplates.couponExpiring",
                 couponExpiringTemplateId != null ? couponExpiringTemplateId : "");
+        String couponReceived = getConfigOrDefault("weixin.subscribeTemplates.couponReceived", "");
+        String orderDelivery = getConfigOrDefault("weixin.subscribeTemplates.orderDelivery", "");
+        String takeoutOrder = getConfigOrDefault("weixin.subscribeTemplates.takeoutOrder", "");
+        String pointsChange = getConfigOrDefault("weixin.subscribeTemplates.pointsChange", "");
+        String lotteryResult = getConfigOrDefault("weixin.subscribeTemplates.lotteryResult", "");
+        String refundResult = getConfigOrDefault("weixin.subscribeTemplates.refundResult", "");
+
+        if (subscribeQuotaService != null) {
+            if (!StringUtils.hasText(orderStatus) || "your_order_status_template_id".equals(orderStatus)) {
+                com.lanf.entity.SubscribeSceneTemplate st = subscribeQuotaService.getActiveTemplateByScene("ORDER_STATUS");
+                if (st != null && StringUtils.hasText(st.getTemplate_id())) orderStatus = st.getTemplate_id().trim();
+            }
+            if (!StringUtils.hasText(pickupNotice) || "your_pickup_notice_template_id".equals(pickupNotice)) {
+                com.lanf.entity.SubscribeSceneTemplate st = subscribeQuotaService.getActiveTemplateByScene("ORDER_PICKUP");
+                if (st != null && StringUtils.hasText(st.getTemplate_id())) pickupNotice = st.getTemplate_id().trim();
+            }
+            if (!StringUtils.hasText(couponExpiring) || "c0up0n_expiring_template_id_placeholder_001".equals(couponExpiring)) {
+                com.lanf.entity.SubscribeSceneTemplate st = subscribeQuotaService.getActiveTemplateByScene("COUPON_EXPIRING");
+                if (st != null && StringUtils.hasText(st.getTemplate_id())) couponExpiring = st.getTemplate_id().trim();
+            }
+            if (!StringUtils.hasText(couponReceived)) {
+                com.lanf.entity.SubscribeSceneTemplate st = subscribeQuotaService.getActiveTemplateByScene("COUPON_RECEIVED");
+                if (st != null && StringUtils.hasText(st.getTemplate_id())) couponReceived = st.getTemplate_id().trim();
+            }
+            if (!StringUtils.hasText(couponGranted) && StringUtils.hasText(couponReceived)) {
+                couponGranted = couponReceived;
+            }
+            if (!StringUtils.hasText(orderDelivery)) {
+                com.lanf.entity.SubscribeSceneTemplate st = subscribeQuotaService.getActiveTemplateByScene("ORDER_DELIVERY");
+                if (st != null && StringUtils.hasText(st.getTemplate_id())) orderDelivery = st.getTemplate_id().trim();
+            }
+            if (!StringUtils.hasText(takeoutOrder)) {
+                com.lanf.entity.SubscribeSceneTemplate st = subscribeQuotaService.getActiveTemplateByScene("TAKEOUT_ORDER");
+                if (st != null && StringUtils.hasText(st.getTemplate_id())) takeoutOrder = st.getTemplate_id().trim();
+            }
+            if (!StringUtils.hasText(pointsChange)) {
+                com.lanf.entity.SubscribeSceneTemplate st = subscribeQuotaService.getActiveTemplateByScene("POINTS_CHANGE");
+                if (st != null && StringUtils.hasText(st.getTemplate_id())) pointsChange = st.getTemplate_id().trim();
+            }
+            if (!StringUtils.hasText(lotteryResult)) {
+                com.lanf.entity.SubscribeSceneTemplate st = subscribeQuotaService.getActiveTemplateByScene("LOTTERY_RESULT");
+                if (st != null && StringUtils.hasText(st.getTemplate_id())) lotteryResult = st.getTemplate_id().trim();
+            }
+            if (!StringUtils.hasText(refundResult)) {
+                com.lanf.entity.SubscribeSceneTemplate st = subscribeQuotaService.getActiveTemplateByScene("REFUND_RESULT");
+                if (st != null && StringUtils.hasText(st.getTemplate_id())) refundResult = st.getTemplate_id().trim();
+            }
+        }
+
+        templates.put("orderStatus", orderStatus);
+        templates.put("pickupNotice", pickupNotice);
+        templates.put("couponGranted", couponGranted);
+        templates.put("couponReceived", couponReceived != null ? couponReceived : couponGranted);
         templates.put("couponExpiring", couponExpiring);
+        templates.put("orderDelivery", orderDelivery != null ? orderDelivery : "");
+        templates.put("takeoutOrder", takeoutOrder != null ? takeoutOrder : "");
+        templates.put("pointsChange", pointsChange != null ? pointsChange : "");
+        templates.put("lotteryResult", lotteryResult != null ? lotteryResult : "");
+        templates.put("refundResult", refundResult != null ? refundResult : "");
+
         List<String> templateIds = Arrays.asList(orderStatus, pickupNotice);
         return R.ok().put("templates", templates).put("tmplIds", templateIds)
                 .put("subscribeTemplateId1", orderStatus).put("subscribeTemplateId2", pickupNotice);
@@ -117,6 +228,14 @@ public class AppConfigController {
     @GetMapping("/invite-first-order-balance-reward")
     public R inviteFirstOrderBalanceReward() {
         return R.ok(inviteFirstOrderRewardSettings.toPublicMap());
+    }
+
+    /**
+     * 小程序会员充值预设档位、赠送规则与上下限（只读；修改走 {@code PUT /admin/config/recharge-tiers}）。
+     */
+    @GetMapping("/recharge-tiers")
+    public R rechargeTiers() {
+        return R.ok(rechargeTierSettings.toPublicMap());
     }
 
     /**

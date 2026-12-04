@@ -82,7 +82,7 @@ void main() {
     expect(controller.state.isStale, isTrue);
     expect(controller.state.connected, isFalse);
     expect(controller.state.realtimeReady, isFalse);
-    expect(controller.state.canMutate, isTrue,
-        reason: '缓存看板允许操作落入 outbox，但不得作为实时成功发送');
+    expect(controller.state.canMutate, isFalse,
+        reason: 'KDS-CA-1.3: STALE 离线缓存视图必须严格只读，禁止写入');
   });
 }

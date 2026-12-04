@@ -6,6 +6,7 @@ import 'package:kds_app/core/api/api_response.dart';
 import 'package:kds_app/core/config/api_base_util.dart';
 import 'package:kds_app/core/config/kds_connection_mode.dart';
 import 'package:kds_app/core/diagnostics/kds_trace_hub.dart';
+import 'package:kds_app/core/security/kds_lan_transport_proof.dart';
 import 'package:kds_app/core/ws/kds_ws_connect_common.dart';
 import 'package:kds_app/core/ws/kds_ws_uri.dart';
 import 'package:web_socket_channel/io.dart';
@@ -126,7 +127,7 @@ class KdsProbeService {
     return _probeHttp(
       name: '收银端局域网地址',
       base: lanBase,
-      endpoint: '/kds/v2/health',
+      endpoint: '/kds/v2/bootstrap',
       token: token,
     );
   }
@@ -146,16 +147,28 @@ class KdsProbeService {
         message: '未配置或无效地址',
       );
     }
-    final url = '$base$endpoint';
+    final normalizedBase = normalizeApiBase(base);
+    final url = '$normalizedBase$endpoint';
+    final uri = Uri.parse(url);
+    final headers = <String, dynamic>{
+      if (token.isNotEmpty) kKdsDeviceTokenHeader: token,
+    };
+    if (token.isNotEmpty && isSecurePrivateLanApiBase(normalizedBase)) {
+      headers.addAll(
+        createKdsLanTransportProof(
+          token: token,
+          method: 'GET',
+          path: uri.path,
+          query: uri.queryParameters,
+          body: const {},
+        ),
+      );
+    }
     final sw = Stopwatch()..start();
     try {
       final res = await _dio.get<dynamic>(
         url,
-        options: Options(
-          headers: {
-            if (token.isNotEmpty) kKdsDeviceTokenHeader: token,
-          },
-        ),
+        options: Options(headers: headers),
       );
       sw.stop();
       final code = res.statusCode ?? 0;

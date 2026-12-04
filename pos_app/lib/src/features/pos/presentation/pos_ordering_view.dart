@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../../cashier_shell/presentation/cashier_tokens.dart';
@@ -5,6 +7,86 @@ import '../../mobile/responsive/breakpoints.dart';
 import '../domain/pos_models.dart';
 import 'pos_notice_dialog.dart';
 
+
+class _OrderingTouchMetrics {
+  const _OrderingTouchMetrics({
+    required this.isCompact,
+    required this.effectiveScale,
+    required this.categoryMinWidth,
+    required this.categoryMinHeight,
+    required this.minButtonWidth,
+    required this.minButtonHeight,
+  });
+
+  final bool isCompact;
+  final double effectiveScale;
+  final double categoryMinWidth;
+  final double categoryMinHeight;
+  final double minButtonWidth;
+  final double minButtonHeight;
+
+  factory _OrderingTouchMetrics.of(BuildContext context) {
+    final isCompact = context.isCompact || context.isPhoneLandscape;
+    final effectiveScale = _orderingEffectiveScale(context);
+    if (isCompact) {
+      const catW = 96.0;
+      const catH = 48.0;
+      return const _OrderingTouchMetrics(
+        isCompact: true,
+        effectiveScale: 1.0,
+        categoryMinWidth: catW,
+        categoryMinHeight: catH,
+        minButtonWidth: catW * 2 / 3,
+        minButtonHeight: catH * 2 / 3,
+      );
+    }
+    // 标准最小分类按钮规格：正常桌面 148×74；高缩放小屏按实际缩放比补偿至 >=72×50 逻辑 dp
+    final catW = math.max(148.0, 72.0 / effectiveScale).clamp(148.0, 180.0);
+    final catH = math.max(74.0, 50.0 / effectiveScale).clamp(74.0, 128.0);
+    return _OrderingTouchMetrics(
+      isCompact: false,
+      effectiveScale: effectiveScale,
+      categoryMinWidth: catW,
+      categoryMinHeight: catH,
+      minButtonWidth: catW * 2 / 3,
+      minButtonHeight: catH * 2 / 3,
+    );
+  }
+}
+
+double _orderingEffectiveScale(BuildContext context) {
+  final isCompact = context.isCompact || context.isPhoneLandscape;
+  if (isCompact) return 1.0;
+  final flutterView = View.maybeOf(context);
+  final mediaSize = MediaQuery.sizeOf(context);
+  if (flutterView != null &&
+      !flutterView.physicalSize.isEmpty &&
+      flutterView.devicePixelRatio > 0 &&
+      mediaSize.width >= 1919.0) {
+    final hostLogicalWidth =
+        flutterView.physicalSize.width / flutterView.devicePixelRatio;
+    final hostLogicalHeight =
+        flutterView.physicalSize.height / flutterView.devicePixelRatio;
+    final scale = math.min(
+      hostLogicalWidth / 1920.0,
+      hostLogicalHeight / 1080.0,
+    );
+    if (scale > 0 && scale < 1.0) {
+      return scale;
+    }
+  }
+  return 1.0;
+}
+
+double _orderingDesignSize(
+  double minRenderedLogical,
+  double effectiveScale, {
+  double maxDesign = 140.0,
+}) {
+  return math
+      .max(minRenderedLogical, minRenderedLogical / effectiveScale)
+      .clamp(minRenderedLogical, maxDesign);
+}
 
 class PosOrderingView extends StatefulWidget {
   const PosOrderingView({
@@ -42,7 +124,7 @@ class _PosOrderingViewState extends State<PosOrderingView> {
   int? selectedCategoryId;
   String searchQuery = '';
   String quickFilter = 'all'; // 'all', 'sign', 'instock'
-  bool showKeyboard = true;
+  bool showKeyboard = false;
   late int _diners = widget.workspace.table.people > 0 ? widget.workspace.table.people : 2;
   String _remark = '';
 
@@ -203,50 +285,89 @@ class _PosOrderingViewState extends State<PosOrderingView> {
         int selected = _diners;
         return StatefulBuilder(
           builder: (context, setDialogState) {
+            final metrics = _OrderingTouchMetrics.of(context);
             return AlertDialog(
-              title: const Text('修改就餐人数', style: TextStyle(fontWeight: FontWeight.bold)),
-              content: SizedBox(
-                width: 360,
-                child: Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: List.generate(12, (index) {
-                    final num = index + 1;
-                    final active = selected == num;
-                    return InkWell(
-                      onTap: () => setDialogState(() => selected = num),
-                      borderRadius: BorderRadius.circular(8),
-                      child: Container(
-                        width: 50,
-                        height: 44,
-                        decoration: BoxDecoration(
-                          color: active ? context.cashier.selected : context.cashier.surface,
+              key: const Key('diners-dialog'),
+              title: const Text(
+                '修改就餐人数',
+                style: TextStyle(fontWeight: FontWeight.bold),
+              ),
+              content: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 520, maxHeight: 380),
+                child: SingleChildScrollView(
+                  child: Wrap(
+                    spacing: 10,
+                    runSpacing: 10,
+                    children: List.generate(12, (index) {
+                      final num = index + 1;
+                      final active = selected == num;
+                      return Material(
+                        color: active
+                            ? context.cashier.selected
+                            : context.cashier.surface,
+                        borderRadius: BorderRadius.circular(8),
+                        child: InkWell(
+                          key: Key('diners-option-$num'),
+                          onTap: () => setDialogState(() => selected = num),
                           borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                            color: active ? context.cashier.selected : context.cashier.border,
+                          child: Container(
+                            constraints: BoxConstraints(
+                              minWidth: metrics.minButtonWidth,
+                              minHeight: metrics.minButtonHeight,
+                            ),
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: active
+                                    ? context.cashier.selected
+                                    : context.cashier.border,
+                              ),
+                            ),
+                            child: Center(
+                              widthFactor: 1,
+                              heightFactor: 1,
+                              child: Text(
+                                '$num人',
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.bold,
+                                  color: active
+                                      ? Colors.white
+                                      : context.cashier.ink,
+                                ),
+                              ),
+                            ),
                           ),
                         ),
-                        alignment: Alignment.center,
-                        child: Text(
-                          '$num人',
-                          style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.bold,
-                            color: active ? Colors.white : context.cashier.ink,
-                          ),
-                        ),
-                      ),
-                    );
-                  }),
+                      );
+                    }),
+                  ),
                 ),
               ),
               actions: [
                 TextButton(
+                  key: const Key('diners-cancel'),
                   onPressed: () => Navigator.of(dialogCtx).pop(),
+                  style: TextButton.styleFrom(
+                    minimumSize: Size(
+                      metrics.minButtonWidth,
+                      metrics.minButtonHeight,
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                  ),
                   child: const Text('取消'),
                 ),
                 FilledButton(
+                  key: const Key('diners-confirm'),
                   onPressed: () => Navigator.of(dialogCtx).pop(selected),
+                  style: FilledButton.styleFrom(
+                    minimumSize: Size(
+                      metrics.minButtonWidth,
+                      metrics.minButtonHeight,
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 18),
+                  ),
                   child: const Text('确定'),
                 ),
               ],
@@ -265,29 +386,38 @@ class _PosOrderingViewState extends State<PosOrderingView> {
     final result = await showDialog<String>(
       context: context,
       builder: (dialogCtx) {
+        final metrics = _OrderingTouchMetrics.of(dialogCtx);
         return AlertDialog(
-          title: const Text('整单备注', style: TextStyle(fontWeight: FontWeight.bold)),
-          content: SizedBox(
-            width: 400,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: controller,
-                  autofocus: true,
-                  decoration: const InputDecoration(
-                    hintText: '请输入整单备注 (如：少盐、不要香菜、加急等)',
-                    border: OutlineInputBorder(),
+          key: const Key('remark-dialog'),
+          title: const Text(
+            '整单备注',
+            style: TextStyle(fontWeight: FontWeight.bold),
+          ),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560, maxHeight: 420),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  TextField(
+                    key: const Key('remark-input'),
+                    controller: controller,
+                    autofocus: true,
+                    decoration: const InputDecoration(
+                      hintText: '请输入整单备注 (如：少盐、不要香菜、加急等)',
+                      border: OutlineInputBorder(),
+                    ),
+                    maxLines: 3,
                   ),
-                  maxLines: 3,
-                ),
-                const SizedBox(height: 12),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 6,
-                  children: ['少辣', '微辣', '免葱姜蒜', '少盐少油', '打包带走', '加急']
-                      .map((tag) => ActionChip(
-                            label: Text(tag),
+                  const SizedBox(height: 12),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: ['少辣', '微辣', '免葱姜蒜', '少盐少油', '打包带走', '加急']
+                        .map(
+                          (tag) => OutlinedButton(
+                            key: Key('remark-quick-tag-$tag'),
                             onPressed: () {
                               if (controller.text.isEmpty) {
                                 controller.text = tag;
@@ -295,19 +425,61 @@ class _PosOrderingViewState extends State<PosOrderingView> {
                                 controller.text = '${controller.text} $tag';
                               }
                             },
-                          ))
-                      .toList(),
-                ),
-              ],
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: context.cashier.ink,
+                              side: BorderSide(color: context.cashier.border),
+                              backgroundColor: context.cashier.subtle,
+                              minimumSize: Size(
+                                metrics.minButtonWidth,
+                                metrics.minButtonHeight,
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                            child: Text(
+                              tag,
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        )
+                        .toList(),
+                  ),
+                ],
+              ),
             ),
           ),
           actions: [
             TextButton(
+              key: const Key('remark-cancel'),
               onPressed: () => Navigator.of(dialogCtx).pop(),
+              style: TextButton.styleFrom(
+                minimumSize: Size(
+                  metrics.minButtonWidth,
+                  metrics.minButtonHeight,
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+              ),
               child: const Text('取消'),
             ),
             FilledButton(
-              onPressed: () => Navigator.of(dialogCtx).pop(controller.text.trim()),
+              key: const Key('remark-confirm'),
+              onPressed: () =>
+                  Navigator.of(dialogCtx).pop(controller.text.trim()),
+              style: FilledButton.styleFrom(
+                minimumSize: Size(
+                  metrics.minButtonWidth,
+                  metrics.minButtonHeight,
+                ),
+                padding: const EdgeInsets.symmetric(horizontal: 18),
+              ),
               child: const Text('确定'),
             ),
           ],
@@ -339,6 +511,22 @@ class _PosOrderingViewState extends State<PosOrderingView> {
       return;
     }
     widget.onBack();
+  }
+
+  Future<void> _confirmClearCart({VoidCallback? onAfterClear}) async {
+    if (cart.lines.isEmpty) return;
+    final confirmed = await showPosNotice(
+      context,
+      title: '清空点餐明细',
+      message: '确定要清空当前 ${cart.itemCount} 份待下单菜品吗？',
+      tone: PosNoticeTone.warning,
+      primaryLabel: '确认清空',
+      secondaryLabel: '取消',
+    );
+    if (confirmed && mounted) {
+      setState(() => cart = const PosCart());
+      onAfterClear?.call();
+    }
   }
 
   Future<void> _showStockLimit(PosDish dish) {
@@ -381,6 +569,13 @@ class _PosOrderingViewState extends State<PosOrderingView> {
       }
     }
     setState(() => cart = cart.updateQuantity(line.key, value));
+    _syncMobileSheet();
+  }
+
+  StateSetter? _mobileSheetSetState;
+
+  void _syncMobileSheet() {
+    _mobileSheetSetState?.call(() {});
   }
 
   void _showMobileCartSheet(BuildContext context) {
@@ -389,44 +584,68 @@ class _PosOrderingViewState extends State<PosOrderingView> {
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (sheetContext) {
-        return Container(
-          height: MediaQuery.of(sheetContext).size.height * 0.78,
-          decoration: BoxDecoration(
-            color: context.cashier.surface,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(16)),
-          ),
-          child: _CartPanel(
-            cart: cart,
-            tableNumber: widget.tableNumber,
-            title: widget.packingOrder ? '打包点餐' : null,
-            submitting: widget.submitting,
-            actionLabel: widget.addingDishes
-                ? '确认加菜'
-                : widget.packingOrder
-                ? '确认打包'
-                : (widget.tableNumber.isEmpty ? '立即下单' : '确认下单'),
-            packingOrder: widget.packingOrder,
-            diners: widget.packingOrder ? null : _diners,
-            remark: _remark,
-            onEditDiners: widget.packingOrder ? null : _promptEditDiners,
-            onEditRemark: _promptEditRemark,
-            onBack: () => Navigator.of(sheetContext).pop(),
-            onClear: () {
-              setState(() => cart = const PosCart());
-              Navigator.of(sheetContext).pop();
-            },
-            quantityInOrder: _comboQuantityInOrder,
-            onQuantityChanged: _changeQuantity,
-            onRemove: (line) =>
-                setState(() => cart = cart.remove(line.key)),
-            onSubmit: () {
-              Navigator.of(sheetContext).pop();
-              _submit();
-            },
-          ),
+        return StatefulBuilder(
+          builder: (sheetContext, setSheetState) {
+            _mobileSheetSetState = setSheetState;
+            return Container(
+              height: MediaQuery.of(sheetContext).size.height * 0.78,
+              decoration: BoxDecoration(
+                color: context.cashier.surface,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(16),
+                ),
+              ),
+              child: _CartPanel(
+                cart: cart,
+                dishes: widget.workspace.dishes,
+                dishesById: {for (final dish in widget.workspace.dishes) dish.id: dish},
+                tableNumber: widget.tableNumber,
+                title: widget.packingOrder ? '打包点餐' : null,
+                submitting: widget.submitting,
+                actionLabel: widget.addingDishes
+                    ? '确认加菜'
+                    : widget.packingOrder
+                    ? '确认打包'
+                    : (widget.tableNumber.isEmpty ? '立即下单' : '确认下单'),
+                packingOrder: widget.packingOrder,
+                diners: widget.packingOrder ? null : _diners,
+                remark: _remark,
+                onEditDiners: widget.packingOrder
+                    ? null
+                    : () async {
+                        await _promptEditDiners();
+                        _syncMobileSheet();
+                      },
+                onEditRemark: () async {
+                  await _promptEditRemark();
+                  _syncMobileSheet();
+                },
+                onBack: () => Navigator.of(sheetContext).pop(),
+                onClear: () => _confirmClearCart(
+                  onAfterClear: () {
+                    if (sheetContext.mounted) {
+                      Navigator.of(sheetContext).pop();
+                    }
+                  },
+                ),
+                quantityInOrder: _comboQuantityInOrder,
+                onQuantityChanged: _changeQuantity,
+                onRemove: (line) {
+                  setState(() => cart = cart.remove(line.key));
+                  _syncMobileSheet();
+                },
+                onSubmit: () {
+                  Navigator.of(sheetContext).pop();
+                  _submit();
+                },
+              ),
+            );
+          },
         );
       },
-    );
+    ).whenComplete(() {
+      _mobileSheetSetState = null;
+    });
   }
 
   @override
@@ -437,64 +656,60 @@ class _PosOrderingViewState extends State<PosOrderingView> {
     if (isCompact) {
       return Stack(
         children: [
-          Row(
+          Column(
+            key: const Key('pos-dish-main-col'),
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // 1. 左栏：紧凑分类导航 (76dp)
-              SizedBox(
-                key: const Key('pos-left-column'),
-                width: 76,
-                child: _CategoryRail(
+              _DishToolbar(
+                searchQuery: searchQuery,
+                showKeyboard: showKeyboard,
+                onToggleKeyboard: () =>
+                    setState(() => showKeyboard = !showKeyboard),
+                onSearchChanged: (val) => setState(() => searchQuery = val),
+                onClearSearch: () => setState(() => searchQuery = ''),
+                quickFilter: quickFilter,
+                onQuickFilterChanged: (val) =>
+                    setState(() => quickFilter = val),
+              ),
+              const SizedBox(height: 8),
+              if (showKeyboard)
+                _PinyinKeyboardDrawer(
+                  key: const Key('pos-pinyin-keyboard'),
+                  onTapKey: (key) =>
+                      setState(() => searchQuery = '$searchQuery$key'),
+                  onQuickKey: (val) => setState(() => searchQuery = val),
+                  onBackspace: () {
+                    if (searchQuery.isNotEmpty) {
+                      setState(
+                        () => searchQuery = searchQuery.substring(
+                          0,
+                          searchQuery.length - 1,
+                        ),
+                      );
+                    }
+                  },
+                )
+              else
+                _WrappedCategoryBar(
                   key: const Key('pos-category-rail'),
                   categories: widget.workspace.categories,
                   dishes: widget.workspace.dishes,
                   selectedId: selectedCategoryId,
-                  onSelected: (value) => setState(() => selectedCategoryId = value),
+                  onSelected: (value) =>
+                      setState(() => selectedCategoryId = value),
                 ),
-              ),
-              const SizedBox(width: 8),
-              // 2. 中栏：菜品点选区 (Expanded)
+              const SizedBox(height: 8),
               Expanded(
-                child: Column(
-                  key: const Key('pos-dish-main-col'),
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _DishToolbar(
-                      searchQuery: searchQuery,
-                      showKeyboard: showKeyboard,
-                      onToggleKeyboard: () => setState(() => showKeyboard = !showKeyboard),
-                      onSearchChanged: (val) => setState(() => searchQuery = val),
-                      onClearSearch: () => setState(() => searchQuery = ''),
-                      quickFilter: quickFilter,
-                      onQuickFilterChanged: (val) => setState(() => quickFilter = val),
-                    ),
-                    if (showKeyboard) ...[
-                      const SizedBox(height: 8),
-                      _PinyinKeyboardDrawer(
-                        onTapKey: (key) => setState(() => searchQuery = '$searchQuery$key'),
-                        onQuickKey: (val) => setState(() => searchQuery = val),
-                        onBackspace: () {
-                          if (searchQuery.isNotEmpty) {
-                            setState(() => searchQuery = searchQuery.substring(0, searchQuery.length - 1));
-                          }
-                        },
-                      ),
-                    ],
-                    const SizedBox(height: 8),
-                    Expanded(
-                      child: KeyedSubtree(
-                        key: const Key('pos-dish-grid'),
-                        child: _DishGrid(
-                          dishes: visibleDishes,
-                          packingOrder: widget.packingOrder,
-                          onSelected: _selectDish,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 64),
-                  ],
+                child: KeyedSubtree(
+                  key: const Key('pos-dish-grid'),
+                  child: _DishGrid(
+                    dishes: visibleDishes,
+                    packingOrder: widget.packingOrder,
+                    onSelected: _selectDish,
+                  ),
                 ),
               ),
+              const SizedBox(height: 64),
             ],
           ),
           Positioned(
@@ -517,26 +732,15 @@ class _PosOrderingViewState extends State<PosOrderingView> {
       );
     }
 
-    final leftWidth = isMedium ? 110.0 : 140.0;
-    final cartWidth = isMedium ? 320.0 : 380.0;
+    final effectiveScale = _orderingEffectiveScale(context);
+    final cartWidth = isMedium
+        ? 380.0
+        : (effectiveScale < 0.6 ? 460.0 : 440.0);
 
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // 1. 左栏：分类导航
-        SizedBox(
-          key: const Key('pos-left-column'),
-          width: leftWidth,
-          child: _CategoryRail(
-            key: const Key('pos-category-rail'),
-            categories: widget.workspace.categories,
-            dishes: widget.workspace.dishes,
-            selectedId: selectedCategoryId,
-            onSelected: (value) => setState(() => selectedCategoryId = value),
-          ),
-        ),
-        const SizedBox(width: 10),
-        // 2. 中栏：菜品点选区 (Expanded, 带顶部搜索工具条与触控拼音键盘抽屉)
+        // 1. 主区：菜品点选区 (顶部搜索工具条 + 互斥自动换行多行分类/拼音键盘 + 菜品网格)
         Expanded(
           child: Column(
             key: const Key('pos-dish-main-col'),
@@ -545,24 +749,41 @@ class _PosOrderingViewState extends State<PosOrderingView> {
               _DishToolbar(
                 searchQuery: searchQuery,
                 showKeyboard: showKeyboard,
-                onToggleKeyboard: () => setState(() => showKeyboard = !showKeyboard),
+                onToggleKeyboard: () =>
+                    setState(() => showKeyboard = !showKeyboard),
                 onSearchChanged: (val) => setState(() => searchQuery = val),
                 onClearSearch: () => setState(() => searchQuery = ''),
                 quickFilter: quickFilter,
-                onQuickFilterChanged: (val) => setState(() => quickFilter = val),
+                onQuickFilterChanged: (val) =>
+                    setState(() => quickFilter = val),
               ),
-              if (showKeyboard) ...[
-                const SizedBox(height: 8),
+              const SizedBox(height: 8),
+              if (showKeyboard)
                 _PinyinKeyboardDrawer(
-                  onTapKey: (key) => setState(() => searchQuery = '$searchQuery$key'),
+                  key: const Key('pos-pinyin-keyboard'),
+                  onTapKey: (key) =>
+                      setState(() => searchQuery = '$searchQuery$key'),
                   onQuickKey: (val) => setState(() => searchQuery = val),
                   onBackspace: () {
                     if (searchQuery.isNotEmpty) {
-                      setState(() => searchQuery = searchQuery.substring(0, searchQuery.length - 1));
+                      setState(
+                        () => searchQuery = searchQuery.substring(
+                          0,
+                          searchQuery.length - 1,
+                        ),
+                      );
                     }
                   },
+                )
+              else
+                _WrappedCategoryBar(
+                  key: const Key('pos-category-rail'),
+                  categories: widget.workspace.categories,
+                  dishes: widget.workspace.dishes,
+                  selectedId: selectedCategoryId,
+                  onSelected: (value) =>
+                      setState(() => selectedCategoryId = value),
                 ),
-              ],
               const SizedBox(height: 10),
               Expanded(
                 child: KeyedSubtree(
@@ -578,12 +799,14 @@ class _PosOrderingViewState extends State<PosOrderingView> {
           ),
         ),
         const SizedBox(width: 10),
-        // 3. 右栏：购物车与结算面板
+        // 2. 右栏：购物车与结算面板
         SizedBox(
           key: const Key('pos-cart-panel'),
           width: cartWidth,
           child: _CartPanel(
             cart: cart,
+            dishes: widget.workspace.dishes,
+            dishesById: {for (final dish in widget.workspace.dishes) dish.id: dish},
             tableNumber: widget.tableNumber,
             title: widget.packingOrder ? '打包点餐' : null,
             submitting: widget.submitting,
@@ -598,7 +821,7 @@ class _PosOrderingViewState extends State<PosOrderingView> {
             onEditDiners: widget.packingOrder ? null : _promptEditDiners,
             onEditRemark: _promptEditRemark,
             onBack: _back,
-            onClear: () => setState(() => cart = const PosCart()),
+            onClear: _confirmClearCart,
             quantityInOrder: _comboQuantityInOrder,
             onQuantityChanged: _changeQuantity,
             onRemove: (line) =>
@@ -706,11 +929,15 @@ class _MobileFloatingCartBar extends StatelessWidget {
                 style: FilledButton.styleFrom(
                   backgroundColor: const Color(0xff2563eb),
                   foregroundColor: Colors.white,
+                  minimumSize: Size(
+                    _OrderingTouchMetrics.of(context).minButtonWidth,
+                    _OrderingTouchMetrics.of(context).minButtonHeight,
+                  ),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(22),
                   ),
                   padding:
-                      const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                      const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
                 ),
                 child: submitting
                     ? const SizedBox(
@@ -758,18 +985,26 @@ class _DishToolbar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final isCompact = context.isCompact;
+    final metrics = _OrderingTouchMetrics.of(context);
+    final isCompact = metrics.isCompact;
+    final effectiveScale = metrics.effectiveScale;
+    final minW = metrics.minButtonWidth;
+    final minH = metrics.minButtonHeight;
+    final labelFont = isCompact
+        ? 13.0
+        : _orderingDesignSize(14.0, effectiveScale, maxDesign: 28.0);
+
     final searchInput = Container(
-      height: 34,
-      padding: const EdgeInsets.symmetric(horizontal: 10),
+      height: minH,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
       decoration: BoxDecoration(
         color: context.cashier.subtle,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(8),
         border: Border.all(color: context.cashier.border),
       ),
       child: Row(
         children: [
-          Icon(Icons.search, size: 18, color: context.cashier.inkMuted),
+          Icon(Icons.search, size: isCompact ? 18 : 22, color: context.cashier.inkMuted),
           const SizedBox(width: 8),
           Expanded(
             child: TextField(
@@ -780,7 +1015,7 @@ class _DishToolbar extends StatelessWidget {
                 ),
               onChanged: onSearchChanged,
               style: TextStyle(
-                fontSize: 13,
+                fontSize: labelFont,
                 color: context.cashier.ink,
                 fontWeight: FontWeight.w500,
               ),
@@ -789,7 +1024,7 @@ class _DishToolbar extends StatelessWidget {
                     ? '搜索菜品/编号...'
                     : '输入拼音首字母/菜品编号 (如: YB, 01)...',
                 hintStyle: TextStyle(
-                  fontSize: 12,
+                  fontSize: labelFont * 0.9,
                   color: context.cashier.inkMuted,
                 ),
                 border: InputBorder.none,
@@ -802,126 +1037,104 @@ class _DishToolbar extends StatelessWidget {
       ),
     );
 
+    final actionButtons = <Widget>[
+      OutlinedButton(
+        key: const Key('pos-dish-search-clear'),
+        onPressed: onClearSearch,
+        style: OutlinedButton.styleFrom(
+          foregroundColor: context.cashier.inkSecondary,
+          side: BorderSide(color: context.cashier.border),
+          backgroundColor: context.cashier.subtle,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          minimumSize: Size(minW, minH),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(8),
+          ),
+        ),
+        child: Text(
+          '清空',
+          style: TextStyle(fontSize: labelFont, fontWeight: FontWeight.w700),
+        ),
+      ),
+      OutlinedButton(
+        key: const Key('pos-keyboard-toggle'),
+        onPressed: onToggleKeyboard,
+        style: OutlinedButton.styleFrom(
+          foregroundColor: showKeyboard
+              ? context.cashier.ink
+              : context.cashier.inkSecondary,
+          side: BorderSide(color: context.cashier.border),
+          backgroundColor: showKeyboard
+              ? context.cashier.subtle
+              : Colors.transparent,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+          minimumSize: Size(minW, minH),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(8),
+          ),
+        ),
+        child: Text(
+          showKeyboard ? '📂 切换分类' : '⌨️ 切换键盘',
+          style: TextStyle(fontSize: labelFont, fontWeight: FontWeight.w700),
+        ),
+      ),
+      _QuickFilterChip(
+        key: const Key('pos-quick-filter-all'),
+        label: '全部',
+        active: quickFilter == 'all',
+        minWidth: minW,
+        minHeight: minH,
+        fontSize: labelFont,
+        onTap: () => onQuickFilterChanged('all'),
+      ),
+      _QuickFilterChip(
+        key: const Key('pos-quick-filter-sign'),
+        label: '招牌',
+        active: quickFilter == 'sign',
+        minWidth: minW,
+        minHeight: minH,
+        fontSize: labelFont,
+        onTap: () => onQuickFilterChanged('sign'),
+      ),
+      _QuickFilterChip(
+        key: const Key('pos-quick-filter-instock'),
+        label: '仅可售',
+        active: quickFilter == 'instock',
+        minWidth: minW,
+        minHeight: minH,
+        fontSize: labelFont,
+        onTap: () => onQuickFilterChanged('instock'),
+      ),
+    ];
+
     return Container(
-      height: 48,
-      padding: const EdgeInsets.symmetric(horizontal: 8),
+      constraints: BoxConstraints(minHeight: minH + 14),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
       decoration: BoxDecoration(
         color: context.cashier.surface,
         borderRadius: BorderRadius.circular(8),
         border: Border.all(color: context.cashier.border),
       ),
       child: isCompact
-          ? SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  SizedBox(width: 130, child: searchInput),
-                  const SizedBox(width: 6),
-                  OutlinedButton(
-                    key: const Key('pos-dish-search-clear'),
-                    onPressed: onClearSearch,
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: context.cashier.inkSecondary,
-                      side: BorderSide(color: context.cashier.border),
-                      backgroundColor: context.cashier.subtle,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      minimumSize: const Size(0, 32),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                    ),
-                    child: const Text(
-                      '清空',
-                      style:
-                          TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  _QuickFilterChip(
-                    label: '全部',
-                    active: quickFilter == 'all',
-                    onTap: () => onQuickFilterChanged('all'),
-                  ),
-                  const SizedBox(width: 6),
-                  _QuickFilterChip(
-                    label: '招牌',
-                    active: quickFilter == 'sign',
-                    onTap: () => onQuickFilterChanged('sign'),
-                  ),
-                  const SizedBox(width: 6),
-                  _QuickFilterChip(
-                    label: '仅可售',
-                    active: quickFilter == 'instock',
-                    onTap: () => onQuickFilterChanged('instock'),
-                  ),
-                ],
-              ),
-            )
-          : Row(
+          ? Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
               children: [
-                Expanded(child: searchInput),
-                const SizedBox(width: 8),
-                OutlinedButton(
-                  key: const Key('pos-dish-search-clear'),
-                  onPressed: onClearSearch,
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: context.cashier.inkSecondary,
-                    side: BorderSide(color: context.cashier.border),
-                    backgroundColor: context.cashier.subtle,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    minimumSize: const Size(0, 32),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                  ),
-                  child: const Text(
-                    '清空',
-                    style:
-                        TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                  ),
+                SizedBox(width: 180, child: searchInput),
+                ...actionButtons,
+              ],
+            )
+          : Wrap(
+              spacing: 10,
+              runSpacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                SizedBox(
+                  width: effectiveScale < 0.6 ? 320 : 420,
+                  child: searchInput,
                 ),
-                const SizedBox(width: 8),
-                OutlinedButton(
-                  key: const Key('pos-keyboard-toggle'),
-                  onPressed: onToggleKeyboard,
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: showKeyboard
-                        ? context.cashier.ink
-                        : context.cashier.inkMuted,
-                    side: BorderSide(color: context.cashier.border),
-                    backgroundColor: showKeyboard
-                        ? context.cashier.subtle
-                        : Colors.transparent,
-                    padding: const EdgeInsets.symmetric(horizontal: 10),
-                    minimumSize: const Size(0, 32),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(6),
-                    ),
-                  ),
-                  child: Text(
-                    showKeyboard ? '⌨️ 收起拼音键盘' : '⌨️ 展开拼音键盘',
-                    style: const TextStyle(
-                        fontSize: 12, fontWeight: FontWeight.w700),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                _QuickFilterChip(
-                  label: '全部',
-                  active: quickFilter == 'all',
-                  onTap: () => onQuickFilterChanged('all'),
-                ),
-                const SizedBox(width: 6),
-                _QuickFilterChip(
-                  label: '招牌',
-                  active: quickFilter == 'sign',
-                  onTap: () => onQuickFilterChanged('sign'),
-                ),
-                const SizedBox(width: 6),
-                _QuickFilterChip(
-                  label: '仅可售',
-                  active: quickFilter == 'instock',
-                  onTap: () => onQuickFilterChanged('instock'),
-                ),
+                ...actionButtons,
               ],
             ),
     );
@@ -930,6 +1143,7 @@ class _DishToolbar extends StatelessWidget {
 
 class _PinyinKeyboardDrawer extends StatelessWidget {
   const _PinyinKeyboardDrawer({
+    super.key,
     required this.onTapKey,
     required this.onQuickKey,
     required this.onBackspace,
@@ -945,6 +1159,7 @@ class _PinyinKeyboardDrawer extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final metrics = _OrderingTouchMetrics.of(context);
     return Container(
       key: const Key('pos-pinyin-keyboard-drawer'),
       padding: const EdgeInsets.all(8),
@@ -953,61 +1168,80 @@ class _PinyinKeyboardDrawer extends StatelessWidget {
         borderRadius: BorderRadius.circular(8),
         border: Border.all(color: context.cashier.border),
       ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              for (final key in _row1)
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 2),
-                    child: _KbKey(label: key, onTap: () => onTapKey(key)),
-                  ),
+      child: metrics.isCompact
+          ? Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                for (final key in [..._row1, ..._row2, ..._row3])
+                  _KbKey(label: key, onTap: () => onTapKey(key)),
+                _KbKey(
+                  label: 'YB(油边)',
+                  isAction: true,
+                  onTap: () => onQuickKey('YB'),
                 ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              const Spacer(flex: 1),
-              for (final key in _row2)
-                Expanded(
-                  flex: 2,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 2),
-                    child: _KbKey(label: key, onTap: () => onTapKey(key)),
-                  ),
+                _KbKey(
+                  label: '⌫ 退格',
+                  isAction: true,
+                  onTap: onBackspace,
                 ),
-              const Spacer(flex: 1),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Row(
-            children: [
-              _KbKey(
-                label: 'YB(油边)',
-                isAction: true,
-                onTap: () => onQuickKey('YB'),
-              ),
-              const SizedBox(width: 4),
-              for (final key in _row3)
-                Expanded(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 2),
-                    child: _KbKey(label: key, onTap: () => onTapKey(key)),
-                  ),
+              ],
+            )
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    for (final key in _row1)
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                          child: _KbKey(label: key, onTap: () => onTapKey(key)),
+                        ),
+                      ),
+                  ],
                 ),
-              const SizedBox(width: 4),
-              _KbKey(
-                label: '⌫ 退格',
-                isAction: true,
-                onTap: onBackspace,
-              ),
-            ],
-          ),
-        ],
-      ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    const Spacer(flex: 1),
+                    for (final key in _row2)
+                      Expanded(
+                        flex: 2,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                          child: _KbKey(label: key, onTap: () => onTapKey(key)),
+                        ),
+                      ),
+                    const Spacer(flex: 1),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    _KbKey(
+                      label: 'YB(油边)',
+                      isAction: true,
+                      onTap: () => onQuickKey('YB'),
+                    ),
+                    const SizedBox(width: 4),
+                    for (final key in _row3)
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 2),
+                          child: _KbKey(label: key, onTap: () => onTapKey(key)),
+                        ),
+                      ),
+                    const SizedBox(width: 4),
+                    _KbKey(
+                      label: '⌫ 退格',
+                      isAction: true,
+                      onTap: onBackspace,
+                    ),
+                  ],
+                ),
+              ],
+            ),
     );
   }
 }
@@ -1025,27 +1259,37 @@ class _KbKey extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final metrics = _OrderingTouchMetrics.of(context);
+    final fontSize = metrics.isCompact
+        ? 13.0
+        : (13.0 / metrics.effectiveScale).clamp(13.0, 24.0);
     return Material(
       color: isAction ? context.cashier.subtle : context.cashier.canvas,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(6),
         side: BorderSide(
           color: context.cashier.border,
         ),
       ),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(6),
         child: Container(
-          height: 34,
-          padding: EdgeInsets.symmetric(horizontal: isAction ? 10 : 4),
-          alignment: Alignment.center,
-          child: Text(
-            label,
+          constraints: BoxConstraints(
+            minWidth: metrics.minButtonWidth,
+            minHeight: metrics.minButtonHeight,
+          ),
+          padding: EdgeInsets.symmetric(horizontal: isAction ? 12 : 6),
+          child: Center(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: Text(
+              label,
             style: TextStyle(
-              fontSize: 12,
+              fontSize: fontSize,
               fontWeight: FontWeight.w700,
               color: isAction ? context.cashier.ink : context.cashier.inkSecondary,
+            ),
             ),
           ),
         ),
@@ -1056,14 +1300,21 @@ class _KbKey extends StatelessWidget {
 
 class _QuickFilterChip extends StatelessWidget {
   const _QuickFilterChip({
+    super.key,
     required this.label,
     required this.active,
     required this.onTap,
+    this.minWidth = 48.0,
+    this.minHeight = 48.0,
+    this.fontSize = 14.0,
   });
 
   final String label;
   final bool active;
   final VoidCallback onTap;
+  final double minWidth;
+  final double minHeight;
+  final double fontSize;
 
   @override
   Widget build(BuildContext context) {
@@ -1071,26 +1322,32 @@ class _QuickFilterChip extends StatelessWidget {
     return Material(
       color: active ? context.cashier.ink : context.cashier.subtle,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(8),
         side: BorderSide(
           color: active ? context.cashier.ink : context.cashier.border,
         ),
       ),
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(6),
+        borderRadius: BorderRadius.circular(8),
         child: Container(
-          height: 32,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          alignment: Alignment.center,
-          child: Text(
-            label,
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: active ? FontWeight.w800 : FontWeight.w600,
-              color: active
-                  ? (isDark ? Colors.black : Colors.white)
-                  : context.cashier.inkSecondary,
+          constraints: BoxConstraints(
+            minWidth: minWidth,
+            minHeight: minHeight,
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Center(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: fontSize,
+                fontWeight: active ? FontWeight.w800 : FontWeight.w600,
+                color: active
+                    ? (isDark ? Colors.black : Colors.white)
+                    : context.cashier.inkSecondary,
+              ),
             ),
           ),
         ),
@@ -1345,15 +1602,24 @@ class _DishCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.baseline,
                   textBaseline: TextBaseline.alphabetic,
                   children: [
-                    Text(
-                      '¥${dish.price.toStringAsFixed(2)}',
-                      style: TextStyle(
-                        color: available ? context.cashier.ink : context.cashier.inkMuted,
-                        fontSize: 18,
-                        fontWeight: FontWeight.w900,
-                        fontFamily: 'monospace',
+                    Flexible(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          '¥${dish.price.toStringAsFixed(2)}',
+                          style: TextStyle(
+                            color: available
+                                ? context.cashier.ink
+                                : context.cashier.inkMuted,
+                            fontSize: 18,
+                            fontWeight: FontWeight.w900,
+                            fontFamily: 'monospace',
+                          ),
+                        ),
                       ),
                     ),
+                    const SizedBox(width: 4),
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
                       decoration: BoxDecoration(
@@ -1402,8 +1668,8 @@ String _compactTime(String value) {
   return trimmed.length >= 5 ? trimmed.substring(0, 5) : trimmed;
 }
 
-class _CategoryRail extends StatelessWidget {
-  const _CategoryRail({
+class _WrappedCategoryBar extends StatelessWidget {
+  const _WrappedCategoryBar({
     super.key,
     required this.categories,
     required this.dishes,
@@ -1418,114 +1684,195 @@ class _CategoryRail extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final metrics = _OrderingTouchMetrics.of(context);
+    final isCompact = metrics.isCompact;
+    final effectiveScale = metrics.effectiveScale;
+
+    final chipMinHeight = metrics.categoryMinHeight;
+    final chipMinWidth = metrics.categoryMinWidth;
+    final labelFontSize = isCompact
+        ? 15.0
+        : math.max(22.0, 15.0 / effectiveScale).clamp(22.0, 36.0);
+    final countFontSize = isCompact
+        ? 12.0
+        : math.max(18.0, 12.0 / effectiveScale).clamp(18.0, 28.0);
+    final chipHorizontalPadding = isCompact
+        ? 14.0
+        : math.max(20.0, 14.0 / effectiveScale).clamp(20.0, 32.0);
+    final chipSpacing = isCompact
+        ? 8.0
+        : (10.0 / effectiveScale).clamp(10.0, 18.0);
+    final runSpacing = isCompact
+        ? 8.0
+        : (10.0 / effectiveScale).clamp(10.0, 18.0);
+    final maxBarHeight = isCompact
+        ? 164.0
+        : math.min(300.0, chipMinHeight * 2.25 + runSpacing + 20.0);
+
     return Container(
       decoration: BoxDecoration(
         color: context.cashier.surface,
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(10),
         border: Border.all(color: context.cashier.border),
       ),
-      clipBehavior: Clip.antiAlias,
-      child: ListView(
-        padding: EdgeInsets.zero,
-        children: [
-          _CategoryButton(
-            key: const Key('pos-category-all'),
-            label: '全部商品',
-            count: dishes.length,
-            selected: selectedId == null,
-            onTap: () => onSelected(null),
-          ),
-          for (final category in categories)
-            _CategoryButton(
-              key: Key('pos-category-${category.id}'),
-              label: category.name,
-              count: dishes
-                  .where(
-                    (d) =>
-                        d.categoryId == category.id ||
-                        (category.code.isNotEmpty &&
-                            d.categoryCode == category.code),
-                  )
-                  .length,
-              selected: selectedId == category.id,
-              onTap: () => onSelected(category.id),
-            ),
-        ],
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: maxBarHeight),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final maxChipWidth = constraints.maxWidth.isFinite
+                ? constraints.maxWidth
+                : double.infinity;
+            final items = <Widget>[
+              _WrappedCategoryChip(
+                key: const Key('pos-category-all'),
+                label: '全部商品',
+                count: dishes.length,
+                selected: selectedId == null,
+                minHeight: chipMinHeight,
+                minWidth: chipMinWidth,
+                maxWidth: maxChipWidth,
+                horizontalPadding: chipHorizontalPadding,
+                labelFontSize: labelFontSize,
+                countFontSize: countFontSize,
+                onTap: () => onSelected(null),
+              ),
+              for (final category in categories)
+                _WrappedCategoryChip(
+                  key: Key('pos-category-${category.id}'),
+                  label: category.name,
+                  count: dishes
+                      .where(
+                        (d) =>
+                            d.categoryId == category.id ||
+                            (category.code.isNotEmpty &&
+                                d.categoryCode == category.code),
+                      )
+                      .length,
+                  selected: selectedId == category.id,
+                  minHeight: chipMinHeight,
+                  minWidth: chipMinWidth,
+                  maxWidth: maxChipWidth,
+                  horizontalPadding: chipHorizontalPadding,
+                  labelFontSize: labelFontSize,
+                  countFontSize: countFontSize,
+                  onTap: () => onSelected(category.id),
+                ),
+            ];
+
+            return SingleChildScrollView(
+              key: const Key('pos-category-scroll'),
+              scrollDirection: Axis.vertical,
+              child: SizedBox(
+                width: double.infinity,
+                child: Wrap(
+                  spacing: chipSpacing,
+                  runSpacing: runSpacing,
+                  children: items,
+                ),
+              ),
+            );
+          },
+        ),
       ),
     );
   }
 }
 
-class _CategoryButton extends StatelessWidget {
-  const _CategoryButton({
+class _WrappedCategoryChip extends StatelessWidget {
+  const _WrappedCategoryChip({
     super.key,
     required this.label,
     required this.count,
     required this.selected,
+    required this.minHeight,
+    required this.minWidth,
+    required this.maxWidth,
+    required this.horizontalPadding,
+    required this.labelFontSize,
+    required this.countFontSize,
     required this.onTap,
   });
 
   final String label;
   final int count;
   final bool selected;
+  final double minHeight;
+  final double minWidth;
+  final double maxWidth;
+  final double horizontalPadding;
+  final double labelFontSize;
+  final double countFontSize;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final activeBg = isDark ? context.cashier.ink : Colors.black;
+    final activeFg = isDark ? Colors.black : Colors.white;
+
     return Material(
-      color: selected ? context.cashier.subtle : Colors.transparent,
+      color: selected ? activeBg : context.cashier.subtle,
+      borderRadius: BorderRadius.circular(10),
       child: InkWell(
         onTap: onTap,
-        child: Container(
-          height: 48,
-          padding: const EdgeInsets.symmetric(horizontal: 10),
-          decoration: BoxDecoration(
-            border: Border(
-              bottom: BorderSide(color: context.cashier.border),
-              left: BorderSide(
-                color: selected ? context.cashier.ink : Colors.transparent,
-                width: 3,
+        borderRadius: BorderRadius.circular(10),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            minWidth: minWidth,
+            minHeight: minHeight,
+            maxWidth: maxWidth,
+          ),
+          child: Container(
+            padding: EdgeInsets.symmetric(
+              horizontal: horizontalPadding,
+              vertical: 6,
+            ),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(
+                color: selected ? Colors.transparent : context.cashier.border,
               ),
             ),
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: selected ? context.cashier.ink : context.cashier.inkSecondary,
-                    fontSize: 13,
-                    fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: selected ? activeFg : context.cashier.inkSecondary,
+                      fontSize: labelFontSize,
+                      fontWeight: selected ? FontWeight.w800 : FontWeight.w700,
+                    ),
                   ),
                 ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1.5),
-                decoration: BoxDecoration(
-                  color: selected
-                      ? (isDark ? context.cashier.ink : Colors.black)
-                      : context.cashier.subtle,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                    color: selected ? Colors.transparent : context.cashier.border,
+                const SizedBox(width: 8),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
                   ),
-                ),
-                child: Text(
-                  '$count',
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.w700,
+                  decoration: BoxDecoration(
                     color: selected
-                        ? (isDark ? Colors.black : Colors.white)
-                        : context.cashier.inkMuted,
+                        ? activeFg.withValues(alpha: 0.2)
+                        : context.cashier.surface,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    '$count',
+                    style: TextStyle(
+                      fontSize: countFontSize,
+                      fontWeight: FontWeight.w700,
+                      color: selected ? activeFg : context.cashier.inkMuted,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -1533,9 +1880,11 @@ class _CategoryButton extends StatelessWidget {
   }
 }
 
-class _CartPanel extends StatelessWidget {
+class _CartPanel extends StatefulWidget {
   const _CartPanel({
     required this.cart,
+    this.dishes = const [],
+    this.dishesById = const {},
     required this.tableNumber,
     this.title,
     required this.submitting,
@@ -1554,6 +1903,8 @@ class _CartPanel extends StatelessWidget {
   });
 
   final PosCart cart;
+  final List<PosDish> dishes;
+  final Map<int, PosDish> dishesById;
   final String tableNumber;
   final String? title;
   final bool submitting;
@@ -1571,7 +1922,59 @@ class _CartPanel extends StatelessWidget {
   final VoidCallback onSubmit;
 
   @override
+  State<_CartPanel> createState() => _CartPanelState();
+}
+
+class _CartPanelState extends State<_CartPanel> {
+  int _selectedIndex = 0;
+  int _prevLineCount = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _prevLineCount = widget.cart.lines.length;
+    _selectedIndex = _prevLineCount > 0 ? _prevLineCount - 1 : 0;
+  }
+
+  @override
+  void didUpdateWidget(covariant _CartPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final currentCount = widget.cart.lines.length;
+    if (currentCount > _prevLineCount) {
+      // 新加菜品：自动选中最新加的菜品行
+      _selectedIndex = currentCount - 1;
+    } else if (_selectedIndex >= currentCount) {
+      _selectedIndex = currentCount > 0 ? currentCount - 1 : 0;
+    }
+    _prevLineCount = currentCount;
+  }
+
+  PosCartLine? get _selectedLine {
+    if (widget.cart.lines.isEmpty) return null;
+    if (_selectedIndex < 0 || _selectedIndex >= widget.cart.lines.length) {
+      return widget.cart.lines.last;
+    }
+    return widget.cart.lines[_selectedIndex];
+  }
+
+  int get _safeSelectedIndex {
+    if (widget.cart.lines.isEmpty) return 0;
+    if (_selectedIndex < 0 || _selectedIndex >= widget.cart.lines.length) {
+      return widget.cart.lines.length - 1;
+    }
+    return _selectedIndex;
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final resolvedDishesById = widget.dishesById.isNotEmpty
+        ? widget.dishesById
+        : <int, PosDish>{
+            for (final dish in widget.dishes) dish.id: dish,
+          };
+    final selectedLine = _selectedLine;
+    final selectedIdx = _safeSelectedIndex;
+
     return Container(
       decoration: BoxDecoration(
         color: context.cashier.surface,
@@ -1582,46 +1985,60 @@ class _CartPanel extends StatelessWidget {
       child: Column(
         children: [
           _CartHeader(
-            tableNumber: tableNumber,
-            title: title,
-            showClear: cart.lines.isNotEmpty,
-            onBack: onBack,
-            onClear: onClear,
-            diners: diners,
-            onEditDiners: onEditDiners,
+            tableNumber: widget.tableNumber,
+            title: widget.title,
+            itemCount: widget.cart.itemCount,
+            showClear: widget.cart.lines.isNotEmpty,
+            onBack: widget.onBack,
+            onClear: widget.onClear,
           ),
           Expanded(
-            child: cart.lines.isEmpty
+            child: widget.cart.lines.isEmpty
                 ? const _EmptyCartState()
                 : ListView.separated(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 10,
-                      vertical: 8,
+                      vertical: 6,
                     ),
-                    itemCount: cart.lines.length,
-                    separatorBuilder: (_, __) => const SizedBox(height: 8),
+                    itemCount: widget.cart.lines.length,
+                    separatorBuilder: (_, __) => const SizedBox(height: 5),
                     itemBuilder: (context, index) {
-                      final line = cart.lines[index];
+                      final line = widget.cart.lines[index];
                       return _CartRow(
                         key: Key('cart-row-${index + 1}'),
                         index: index + 1,
                         line: line,
-                        quantityInOrder: quantityInOrder(line.dish),
-                        onQuantityChanged: (value) =>
-                            onQuantityChanged(line, value),
-                        onRemove: () => onRemove(line),
+                        dishesById: resolvedDishesById,
+                        quantityInOrder: widget.quantityInOrder(line.dish),
+                        isSelected: index == selectedIdx,
+                        onTap: () {
+                          setState(() {
+                            _selectedIndex = index;
+                          });
+                        },
                       );
                     },
                   ),
           ),
+          if (widget.cart.lines.isNotEmpty && selectedLine != null)
+            _CartExternalQuantityBar(
+              key: const Key('cart-external-quantity-bar'),
+              selectedLine: selectedLine,
+              selectedIndex: selectedIdx + 1,
+              onQuantityChanged: (val) {
+                widget.onQuantityChanged(selectedLine, val);
+              },
+            ),
           _CartFooter(
-            cart: cart,
-            packingOrder: packingOrder,
-            remark: remark,
-            submitting: submitting,
-            actionLabel: actionLabel,
-            onEditRemark: onEditRemark,
-            onSubmit: onSubmit,
+            cart: widget.cart,
+            packingOrder: widget.packingOrder,
+            remark: widget.remark,
+            submitting: widget.submitting,
+            actionLabel: widget.actionLabel,
+            diners: widget.diners,
+            onEditDiners: widget.onEditDiners,
+            onEditRemark: widget.onEditRemark,
+            onSubmit: widget.onSubmit,
           ),
         ],
       ),
@@ -1633,47 +2050,54 @@ class _CartHeader extends StatelessWidget {
   const _CartHeader({
     required this.tableNumber,
     this.title,
+    this.itemCount = 0,
     required this.showClear,
     required this.onBack,
     required this.onClear,
-    this.diners,
-    this.onEditDiners,
   });
 
   final String tableNumber;
   final String? title;
+  final int itemCount;
   final bool showClear;
   final VoidCallback onBack;
   final VoidCallback onClear;
-  final int? diners;
-  final VoidCallback? onEditDiners;
 
   @override
   Widget build(BuildContext context) {
+    final metrics = _OrderingTouchMetrics.of(context);
+    final minW = metrics.minButtonWidth;
+    final minH = metrics.minButtonHeight;
+    final primaryTitle = title ?? (tableNumber.isEmpty ? '待选桌台' : '$tableNumber号');
+    final subTitle = title == null ? '· 点单小票（$itemCount件）' : '· $itemCount件';
+
     return Container(
-      height: 54,
-      padding: const EdgeInsets.symmetric(horizontal: 12),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
         color: context.cashier.subtle,
         border: Border(bottom: BorderSide(color: context.cashier.border)),
       ),
       child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Expanded(
-            child: Row(
-              children: [
-                Text(
-                  title ?? (tableNumber.isEmpty ? '待选桌台' : '$tableNumber号'),
-                  style: TextStyle(
-                    fontSize: 15,
-                    color: context.cashier.ink,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-                if (title == null) ...[
-                  const SizedBox(width: 4),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
                   Text(
-                    '· 点单小票',
+                    primaryTitle,
+                    style: TextStyle(
+                      fontSize: 16.5,
+                      color: context.cashier.ink,
+                      fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    subTitle,
                     style: TextStyle(
                       fontSize: 13,
                       color: context.cashier.inkSecondary,
@@ -1681,44 +2105,30 @@ class _CartHeader extends StatelessWidget {
                     ),
                   ),
                 ],
-                if (diners != null) ...[
-                  const SizedBox(width: 8),
-                  InkWell(
-                    onTap: onEditDiners,
-                    borderRadius: BorderRadius.circular(4),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                      child: Text(
-                        '$diners人就餐',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: context.cashier.inkMuted,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ],
+              ),
             ),
           ),
+          const SizedBox(width: 8),
           if (showClear) ...[
             OutlinedButton(
               key: const Key('clear-cart'),
               onPressed: onClear,
               style: OutlinedButton.styleFrom(
                 foregroundColor: context.cashier.danger,
-                side: BorderSide(color: context.cashier.border),
+                side: BorderSide(color: context.cashier.danger),
                 backgroundColor: context.cashier.surface,
                 padding: const EdgeInsets.symmetric(horizontal: 10),
-                minimumSize: const Size(0, 36),
+                minimumSize: Size(minW, minH),
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: BorderRadius.circular(8),
                 ),
               ),
               child: const Text(
                 '清空',
-                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
             ),
             const SizedBox(width: 8),
@@ -1732,7 +2142,7 @@ class _CartHeader extends StatelessWidget {
               label: const Text(
                 '返回桌台',
                 style: TextStyle(
-                  fontSize: 13.5,
+                  fontSize: 13,
                   fontWeight: FontWeight.w700,
                   letterSpacing: 0.3,
                 ),
@@ -1741,9 +2151,9 @@ class _CartHeader extends StatelessWidget {
                 backgroundColor: const Color(0xff2563eb),
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(horizontal: 12),
-                minimumSize: const Size(0, 36),
+                minimumSize: Size(minW, minH),
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: BorderRadius.circular(8),
                 ),
                 elevation: 0,
               ),
@@ -1801,141 +2211,276 @@ class _CartRow extends StatelessWidget {
     super.key,
     required this.index,
     required this.line,
+    this.dishesById = const {},
     required this.quantityInOrder,
-    required this.onQuantityChanged,
-    required this.onRemove,
+    required this.isSelected,
+    required this.onTap,
   });
 
   final int index;
   final PosCartLine line;
+  final Map<int, PosDish> dishesById;
   final int quantityInOrder;
-  final ValueChanged<int> onQuantityChanged;
-  final VoidCallback onRemove;
+  final bool isSelected;
+  final VoidCallback onTap;
+
+  String _comboSummaryText() {
+    final combo = line.dish.comboDefinition;
+    if (combo == null) return '';
+    final parts = <String>[];
+    if (combo.fixedItems.isNotEmpty) {
+      final fixedText = combo.fixedItems
+          .map((item) {
+            final name = dishesById[item.dishId]?.name ?? '菜品#${item.dishId}';
+            return '$name×${item.quantity}';
+          })
+          .join('、');
+      parts.add('含: $fixedText');
+    }
+    if (combo.groups.isNotEmpty && line.comboSelections.isNotEmpty) {
+      final selectedParts = <String>[];
+      for (final group in combo.groups) {
+        final chosenIds = line.comboSelections[group.key] ?? const <int>[];
+        for (final dishId in chosenIds) {
+          final name = dishesById[dishId]?.name ?? '菜品#$dishId';
+          PosComboOption? matched;
+          for (final opt in group.options) {
+            if (opt.dishId == dishId) {
+              matched = opt;
+              break;
+            }
+          }
+          final extra = matched != null && matched.extraPrice > 0
+              ? '(+¥${matched.extraPrice.toStringAsFixed(2)})'
+              : '';
+          selectedParts.add('$name$extra');
+        }
+      }
+      if (selectedParts.isNotEmpty) {
+        parts.add('自选: ${selectedParts.join('、')}');
+      }
+    }
+    return parts.join(' ｜ ');
+  }
 
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-      decoration: BoxDecoration(
-        color: context.cashier.subtle,
+    final comboText = _comboSummaryText();
+    final limit = line.dish.comboDefinition?.limitPerOrder;
+
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
         borderRadius: BorderRadius.circular(8),
-        border: Border.all(
-          color: context.cashier.border,
-        ),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 150),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: isSelected
+                ? (isDark
+                    ? const Color(0xff1e293b)
+                    : const Color(0xffeff6ff))
+                : context.cashier.subtle,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(
+              color: isSelected
+                  ? const Color(0xff2563eb)
+                  : context.cashier.border,
+              width: isSelected ? 1.6 : 1.0,
+            ),
+          ),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              // 1. 左边：菜品名，下方是做法规格与套餐明细
+              Expanded(
+                flex: 2,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    Flexible(
-                      child: Text(
-                        line.dish.name,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 15.5,
-                          color: context.cashier.ink,
-                          fontWeight: FontWeight.w800,
-                        ),
+                    Text(
+                      line.dish.name,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 18,
+                        height: 1.15,
+                        color: context.cashier.ink,
+                        fontWeight: FontWeight.w800,
                       ),
                     ),
-                    if (line.specification.isNotEmpty) ...[
-                      const SizedBox(width: 8),
+                    if (line.specification.isNotEmpty || limit != null) ...[
+                      const SizedBox(height: 3),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 2,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (line.specification.isNotEmpty)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 2,
+                              ),
+                              decoration: BoxDecoration(
+                                color: isDark
+                                    ? const Color(0xff0f172a)
+                                    : const Color(0xffdbeafe),
+                                borderRadius: BorderRadius.circular(4),
+                                border: Border.all(
+                                  color: isDark
+                                      ? const Color(0xff334155)
+                                      : const Color(0xffbfdbfe),
+                                  width: 0.8,
+                                ),
+                              ),
+                              child: Text(
+                                '规格: ${line.specification}',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: isDark
+                                      ? const Color(0xff93c5fd)
+                                      : const Color(0xff1d4ed8),
+                                ),
+                              ),
+                            ),
+                          if (limit != null)
+                            Text(
+                              quantityInOrder >= limit
+                                  ? '已达本单限购上限 $limit 份'
+                                  : '本单还可购买 ${limit - quantityInOrder} 份',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: quantityInOrder >= limit
+                                    ? context.cashier.warning
+                                    : context.cashier.inkMuted,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                    if (comboText.isNotEmpty) ...[
+                      const SizedBox(height: 3),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 3,
+                        ),
                         decoration: BoxDecoration(
-                          color: isDark
-                              ? const Color(0xff1e293b)
-                              : const Color(0xffeff6ff),
+                          color: context.cashier.surface,
                           borderRadius: BorderRadius.circular(4),
                           border: Border.all(
-                            color: isDark
-                                ? const Color(0xff334155)
-                                : const Color(0xffbfdbfe),
+                            color: context.cashier.border,
                             width: 0.8,
                           ),
                         ),
                         child: Text(
-                          line.specification,
+                          comboText,
                           style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: isDark
-                                ? const Color(0xff93c5fd)
-                                : const Color(0xff1d4ed8),
+                            fontSize: 11.5,
+                            color: context.cashier.inkSecondary,
+                            height: 1.3,
                           ),
                         ),
                       ),
                     ],
                   ],
                 ),
-                if (line.dish.comboDefinition?.limitPerOrder case final limit?)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 3),
+              ),
+
+              const SizedBox(width: 8),
+
+              // 2. 中间：价格
+              Expanded(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  alignment: Alignment.centerRight,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
                     child: Text(
-                      quantityInOrder >= limit
-                          ? '已达本单限购上限 $limit 份'
-                          : '本单还可购买 ${limit - quantityInOrder} 份',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: quantityInOrder >= limit
-                            ? context.cashier.warning
-                            : context.cashier.inkMuted,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                const SizedBox(height: 6),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.baseline,
-                  textBaseline: TextBaseline.alphabetic,
-                  children: [
-                    Text(
-                      '¥${line.dish.price.toStringAsFixed(2)}',
+                      '¥${line.total.toStringAsFixed(2)}',
+                      key: Key('cart-row-subtotal-$index'),
+                      textAlign: TextAlign.right,
                       style: const TextStyle(
-                        fontSize: 16,
+                        fontSize: 16.0,
                         fontWeight: FontWeight.w900,
                         color: Color(0xffdc2626),
                         fontFamily: 'monospace',
                         letterSpacing: -0.3,
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: isDark ? const Color(0xff27272a) : const Color(0xffe2e8f0),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(
-                        '× ${line.quantity}',
-                        style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w800,
-                          color: context.cashier.ink,
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
-              ],
-            ),
+              ),
+
+              const SizedBox(width: 10),
+
+              // 3. 右边：数量
+              Container(
+                constraints: const BoxConstraints(minWidth: 28),
+                alignment: Alignment.centerRight,
+                child: Text(
+                  '×${line.quantity}',
+                  key: Key('cart-row-quantity-$index'),
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w900,
+                    fontFamily: 'monospace',
+                    color: context.cashier.ink,
+                  ),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(width: 10),
-          _QuantityControl(
-            key: Key('cart-quantity-$index'),
-            value: line.quantity,
-            increaseKey: Key('cart-quantity-increase-$index'),
-            onChanged: onQuantityChanged,
+        ),
+      ),
+    );
+  }
+}
+
+class _CartExternalQuantityBar extends StatelessWidget {
+  const _CartExternalQuantityBar({
+    super.key,
+    required this.selectedLine,
+    required this.selectedIndex,
+    required this.onQuantityChanged,
+  });
+
+  final PosCartLine selectedLine;
+  final int selectedIndex;
+  final ValueChanged<int> onQuantityChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+      decoration: BoxDecoration(
+        color: isDark ? const Color(0xff182234) : const Color(0xfff0f7ff),
+        border: Border(
+          top: BorderSide(
+            color: isDark ? const Color(0xff1e3a8a) : const Color(0xffbfdbfe),
+            width: 1.2,
           ),
-        ],
+          bottom: BorderSide(color: context.cashier.border),
+        ),
+      ),
+      child: Center(
+        child: _CartQuantityControl(
+          key: Key('cart-quantity-$selectedIndex'),
+          index: selectedIndex,
+          value: selectedLine.quantity,
+          onChanged: onQuantityChanged,
+        ),
       ),
     );
   }
@@ -1948,6 +2493,8 @@ class _CartFooter extends StatelessWidget {
     required this.remark,
     required this.submitting,
     required this.actionLabel,
+    this.diners,
+    this.onEditDiners,
     required this.onEditRemark,
     required this.onSubmit,
   });
@@ -1957,12 +2504,19 @@ class _CartFooter extends StatelessWidget {
   final String remark;
   final bool submitting;
   final String actionLabel;
+  final int? diners;
+  final VoidCallback? onEditDiners;
   final VoidCallback onEditRemark;
   final VoidCallback onSubmit;
 
   @override
   Widget build(BuildContext context) {
     final total = packingOrder ? cart.totalWithPackaging : cart.total;
+    final metrics = _OrderingTouchMetrics.of(context);
+    final minW = metrics.minButtonWidth;
+    final minH = metrics.minButtonHeight;
+    final submitHeight = math.max(52.0, minH);
+
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
@@ -1977,14 +2531,19 @@ class _CartFooter extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.baseline,
             textBaseline: TextBaseline.alphabetic,
             children: [
-              Text(
-                '待下单总计 (${cart.itemCount}件)',
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  color: context.cashier.inkSecondary,
+              Expanded(
+                child: Text(
+                  '待下单总计 (${cart.itemCount}件)',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                    color: context.cashier.inkSecondary,
+                  ),
                 ),
               ),
+              const SizedBox(width: 8),
               Text(
                 '¥${total.toStringAsFixed(2)}',
                 style: TextStyle(
@@ -2022,50 +2581,60 @@ class _CartFooter extends StatelessWidget {
           Row(
             children: [
               Expanded(
-                child: OutlinedButton(
-                  onPressed: () {
-                    showPosNotice(
-                      context,
-                      title: '整单优惠',
-                      message: '整单优惠可在结账台结算时直接应用。',
-                      tone: PosNoticeTone.info,
-                    );
-                  },
+                child: OutlinedButton.icon(
+                  key: const Key('pos-cart-diners-button'),
+                  onPressed: onEditDiners,
+                  icon: const Icon(Icons.group_outlined, size: 16),
+                  label: Text(
+                    diners != null ? '$diners人就餐' : '修改人数',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
                   style: OutlinedButton.styleFrom(
                     foregroundColor: context.cashier.ink,
                     side: BorderSide(color: context.cashier.border),
                     backgroundColor: context.cashier.subtle,
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    minimumSize: const Size(0, 36),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(6),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
                     ),
-                  ),
-                  child: const Text(
-                    '整单优惠',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                    minimumSize: Size(minW, minH),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
                   ),
                 ),
               ),
               const SizedBox(width: 8),
               Expanded(
                 child: OutlinedButton(
+                  key: const Key('pos-remark-button'),
                   onPressed: onEditRemark,
                   style: OutlinedButton.styleFrom(
                     foregroundColor: context.cashier.ink,
                     side: BorderSide(color: context.cashier.border),
                     backgroundColor: context.cashier.subtle,
-                    padding: const EdgeInsets.symmetric(vertical: 8),
-                    minimumSize: const Size(0, 36),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    minimumSize: Size(minW, minH),
                     shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(6),
+                      borderRadius: BorderRadius.circular(8),
                     ),
                   ),
                   child: Text(
                     remark.isEmpty ? '整单备注' : '备注: $remark',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
               ),
@@ -2074,7 +2643,7 @@ class _CartFooter extends StatelessWidget {
           const SizedBox(height: 10),
           if (cart.lines.isNotEmpty)
             SizedBox(
-              height: 52,
+              height: submitHeight,
               width: double.infinity,
               child: _SubmitButton(
                 key: const Key('pos-submit-populated'),
@@ -2146,6 +2715,148 @@ class _SubmitButton extends StatelessWidget {
   }
 }
 
+/// Only the ordering cart uses full-row, unframed quantity controls.
+class _CartQuantityControl extends StatelessWidget {
+  const _CartQuantityControl({
+    super.key,
+    required this.index,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final int index;
+  final int value;
+  final ValueChanged<int> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 220,
+      height: 48,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: _CartQuantityButton(
+              key: Key('cart-quantity-decrease-$index'),
+              feedbackKey: Key('cart-quantity-decrease-feedback-$index'),
+              icon: Icons.remove,
+              label: '减少数量',
+              onTap: () => onChanged(value - 1),
+            ),
+          ),
+          SizedBox(
+            width: 50,
+            child: Center(
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  '$value',
+                  style: TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.w900,
+                    fontFamily: 'monospace',
+                    color: context.cashier.ink,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: _CartQuantityButton(
+              key: Key('cart-quantity-increase-$index'),
+              feedbackKey: Key('cart-quantity-increase-feedback-$index'),
+              icon: Icons.add,
+              label: '增加数量',
+              onTap: () => onChanged(value + 1),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _CartQuantityButton extends StatefulWidget {
+  const _CartQuantityButton({
+    super.key,
+    required this.feedbackKey,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  final Key feedbackKey;
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  State<_CartQuantityButton> createState() => _CartQuantityButtonState();
+}
+
+class _CartQuantityButtonState extends State<_CartQuantityButton> {
+  bool _pressed = false;
+  bool _focused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    FocusManager.instance.addHighlightModeListener(_highlightModeChanged);
+  }
+
+  @override
+  void dispose() {
+    FocusManager.instance.removeHighlightModeListener(_highlightModeChanged);
+    super.dispose();
+  }
+
+  void _highlightModeChanged(FocusHighlightMode _) {
+    if (_focused) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = context.cashier.ink;
+    final keyboardFocus =
+        _focused &&
+        FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Semantics(
+      label: widget.label,
+      button: true,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: widget.onTap,
+          onFocusChange: (focused) => setState(() => _focused = focused),
+          onHighlightChanged: (pressed) => setState(() => _pressed = pressed),
+          overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+          splashFactory: NoSplash.splashFactory,
+          child: ColoredBox(
+            key: widget.feedbackKey,
+            color: _pressed
+                ? (isDark ? const Color(0xff363e49) : const Color(0xffe2e6ea))
+                : Colors.transparent,
+            child: Center(
+              child: SizedBox.square(
+                dimension: 30,
+                child: Icon(
+                  widget.icon,
+                  size: 26,
+                  color: keyboardFocus
+                      ? (isDark ? const Color(0xff93c5fd) : const Color(0xff1d4ed8))
+                      : ink,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _QuantityControl extends StatelessWidget {
   const _QuantityControl({
     super.key,
@@ -2162,14 +2873,19 @@ class _QuantityControl extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final height = large ? 52.0 : 42.0;
-    final buttonWidth = large ? 52.0 : 38.0;
+    final metrics = _OrderingTouchMetrics.of(context);
+    final height = large
+        ? math.max(52.0, metrics.minButtonHeight)
+        : math.max(38.0, metrics.minButtonHeight);
+    final buttonWidth = large
+        ? math.max(52.0, metrics.minButtonWidth)
+        : math.max(38.0, metrics.minButtonWidth);
     return Container(
-      height: height,
+      height: height + 2.0,
       decoration: BoxDecoration(
         color: context.cashier.surface,
-        border: Border.all(color: context.cashier.border, width: 1.2),
-        borderRadius: BorderRadius.circular(large ? 8 : 7),
+        border: Border.all(color: context.cashier.border, width: 1.0),
+        borderRadius: BorderRadius.circular(large ? 8 : 6),
       ),
       clipBehavior: Clip.antiAlias,
       child: Row(
@@ -2184,13 +2900,13 @@ class _QuantityControl extends StatelessWidget {
             onTap: () => onChanged(value - 1),
           ),
           Container(
-            constraints: BoxConstraints(minWidth: large ? 52 : 36),
+            constraints: BoxConstraints(minWidth: large ? 40 : 16),
             alignment: Alignment.center,
             child: Text(
               '$value',
               style: TextStyle(
                 color: context.cashier.ink,
-                fontSize: large ? 24 : 17,
+                fontSize: large ? 22 : 15,
                 fontWeight: FontWeight.w900,
                 fontFamily: 'monospace',
               ),
@@ -2244,12 +2960,14 @@ class _QuantityButton extends StatelessWidget {
           child: SizedBox(
             width: width,
             height: height,
-            child: Icon(
-              icon,
-              size: large ? 24 : 20,
-              color: large
-                  ? const Color(0xff2563eb)
-                  : context.cashier.ink,
+            child: Center(
+              child: Icon(
+                icon,
+                size: large ? 22 : 18,
+                color: large
+                    ? const Color(0xff2563eb)
+                    : context.cashier.ink,
+              ),
             ),
           ),
         ),
@@ -2345,6 +3063,7 @@ class _ComboSelectionDialogState extends State<_ComboSelectionDialog> {
         .join('、');
     final unitPrice = widget.dish.price + combo.extraPriceFor(comboSelections);
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final metrics = _OrderingTouchMetrics.of(context);
     return Dialog(
       insetPadding: const EdgeInsets.all(24),
       backgroundColor: context.cashier.surface,
@@ -2417,13 +3136,13 @@ class _ComboSelectionDialogState extends State<_ComboSelectionDialog> {
                           runSpacing: 10,
                           children: [
                             for (final option in group.options)
-                              ChoiceChip(
-                                label: Text(option),
+                              _ComboOptionChip(
+                                key: Key('combo-spec-${group.label}-$option'),
+                                label: option,
                                 selected: specifications[group.label] == option,
-                                selectedColor: isDark
-                                    ? context.cashier.selectedBackground
-                                    : const Color(0xffead4d5),
-                                onSelected: (_) => setState(
+                                minWidth: metrics.minButtonWidth,
+                                minHeight: metrics.minButtonHeight,
+                                onTap: () => setState(
                                   () => specifications[group.label] = option,
                                 ),
                               ),
@@ -2456,19 +3175,17 @@ class _ComboSelectionDialogState extends State<_ComboSelectionDialog> {
                                   final extra = option.extraPrice == 0
                                       ? ''
                                       : ' +¥${option.extraPrice.toStringAsFixed(2)}';
-                                  return FilterChip(
+                                  return _ComboOptionChip(
                                     key: Key(
                                       'combo-option-${group.key}-${option.dishId}',
                                     ),
-                                    label: Text(
-                                      '${_dishName(option.dishId)}$extra${available ? '' : '（已售罄）'}',
-                                    ),
+                                    label:
+                                        '${_dishName(option.dishId)}$extra${available ? '' : '（已售罄）'}',
                                     selected: selected,
-                                    selectedColor: isDark
-                                        ? context.cashier.selectedBackground
-                                        : const Color(0xffead4d5),
-                                    onSelected: available
-                                        ? (_) => _toggleOption(group, option)
+                                    minWidth: metrics.minButtonWidth,
+                                    minHeight: metrics.minButtonHeight,
+                                    onTap: available
+                                        ? () => _toggleOption(group, option)
                                         : null,
                                   );
                                 },
@@ -2482,54 +3199,78 @@ class _ComboSelectionDialogState extends State<_ComboSelectionDialog> {
                 ),
               ),
               const SizedBox(height: 18),
-              Row(
+              Wrap(
+                spacing: 14,
+                runSpacing: 12,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                alignment: WrapAlignment.spaceBetween,
                 children: [
-                  Text(
-                    '数量',
-                    style: TextStyle(
-                      fontSize: 21,
-                      fontWeight: FontWeight.w600,
-                      color: context.cashier.ink,
-                    ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '数量',
+                        style: TextStyle(
+                          fontSize: 21,
+                          fontWeight: FontWeight.w600,
+                          color: context.cashier.ink,
+                        ),
+                      ),
+                      const SizedBox(width: 14),
+                      _QuantityControl(
+                        key: const Key('combo-quantity-control'),
+                        value: quantity,
+                        increaseKey: const Key('combo-quantity-increase'),
+                        onChanged: (value) {
+                          final maximum = widget.maxQuantity ?? 99;
+                          setState(() => quantity = value.clamp(1, maximum));
+                        },
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 18),
-                  SizedBox(
-                    width: 180,
-                    height: 52,
-                    child: _QuantityControl(
-                      value: quantity,
-                      onChanged: (value) {
-                        final maximum = widget.maxQuantity ?? 99;
-                        setState(() => quantity = value.clamp(1, maximum));
-                      },
-                    ),
-                  ),
-                  const Spacer(),
-                  OutlinedButton(
-                    onPressed: () => Navigator.pop(context),
-                    child: const Text('取消'),
-                  ),
-                  const SizedBox(width: 12),
-                  FilledButton(
-                    key: const Key('combo-confirm'),
-                    onPressed: selectionValid
-                        ? () => Navigator.pop(
-                            context,
-                            _ComboSelection(
-                              specifications: Map.of(specifications),
-                              comboSelections: {
-                                for (final entry in comboSelections.entries)
-                                  entry.key: List<int>.from(entry.value),
-                              },
-                              quantity: quantity,
-                            ),
-                          )
-                        : null,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: context.cashier.ink,
-                      foregroundColor: isDark ? Colors.black : Colors.white,
-                    ),
-                    child: const Text('确认加入'),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      OutlinedButton(
+                        key: const Key('combo-cancel'),
+                        onPressed: () => Navigator.pop(context),
+                        style: OutlinedButton.styleFrom(
+                          minimumSize: Size(
+                            metrics.minButtonWidth,
+                            metrics.minButtonHeight,
+                          ),
+                          padding: const EdgeInsets.symmetric(horizontal: 18),
+                        ),
+                        child: const Text('取消'),
+                      ),
+                      const SizedBox(width: 12),
+                      FilledButton(
+                        key: const Key('combo-confirm'),
+                        onPressed: selectionValid
+                            ? () => Navigator.pop(
+                                context,
+                                _ComboSelection(
+                                  specifications: Map.of(specifications),
+                                  comboSelections: {
+                                    for (final entry in comboSelections.entries)
+                                      entry.key: List<int>.from(entry.value),
+                                  },
+                                  quantity: quantity,
+                                ),
+                              )
+                            : null,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: context.cashier.ink,
+                          foregroundColor: isDark ? Colors.black : Colors.white,
+                          minimumSize: Size(
+                            metrics.minButtonWidth,
+                            metrics.minButtonHeight,
+                          ),
+                          padding: const EdgeInsets.symmetric(horizontal: 20),
+                        ),
+                        child: const Text('确认加入'),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -2541,6 +3282,70 @@ class _ComboSelectionDialogState extends State<_ComboSelectionDialog> {
   }
 }
 
+class _ComboOptionChip extends StatelessWidget {
+  const _ComboOptionChip({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.minWidth,
+    required this.minHeight,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final double minWidth;
+  final double minHeight;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final disabled = onTap == null;
+    final bgColor = selected
+        ? (isDark ? context.cashier.selectedBackground : const Color(0xffead4d5))
+        : (disabled
+              ? context.cashier.subtle.withValues(alpha: 0.6)
+              : context.cashier.subtle);
+    final borderColor = selected
+        ? (isDark ? context.cashier.selected : const Color(0xffc97a7e))
+        : context.cashier.border;
+    final textColor = disabled
+        ? context.cashier.inkMuted
+        : (selected
+              ? (isDark ? context.cashier.ink : const Color(0xff5b181c))
+              : context.cashier.ink);
+
+    return Material(
+      color: bgColor,
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Container(
+          constraints: BoxConstraints(minWidth: minWidth, minHeight: minHeight),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: borderColor),
+          ),
+          child: Center(
+            widthFactor: 1,
+            heightFactor: 1,
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                color: textColor,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 class _ComboSectionTitle extends StatelessWidget {
   const _ComboSectionTitle({required this.title, required this.helper});
 
@@ -2601,8 +3406,12 @@ class _SpecificationDialogState extends State<_SpecificationDialog> {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final metrics = _OrderingTouchMetrics.of(context);
+    final isCompact = metrics.isCompact;
     return Dialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 40, vertical: 32),
+      insetPadding: isCompact
+          ? const EdgeInsets.all(16)
+          : const EdgeInsets.symmetric(horizontal: 40, vertical: 32),
       backgroundColor: context.cashier.surface,
       surfaceTintColor: Colors.transparent,
       clipBehavior: Clip.antiAlias,
@@ -2613,8 +3422,10 @@ class _SpecificationDialogState extends State<_SpecificationDialog> {
       child: Container(
         key: const Key('spec-dialog'),
         width: 752,
-        constraints: const BoxConstraints(maxHeight: 575),
-        padding: const EdgeInsets.fromLTRB(40, 26, 40, 26),
+        constraints: BoxConstraints(maxHeight: isCompact ? 680 : 575),
+        padding: isCompact
+            ? const EdgeInsets.all(18)
+            : const EdgeInsets.fromLTRB(40, 26, 40, 26),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -2628,22 +3439,22 @@ class _SpecificationDialogState extends State<_SpecificationDialog> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Row(
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Flexible(
-                            child: Text(
-                              widget.dish.name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                color: context.cashier.ink,
-                                fontSize: 26,
-                                fontWeight: FontWeight.w900,
-                                letterSpacing: -0.3,
-                              ),
+                          Text(
+                            widget.dish.name,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: context.cashier.ink,
+                              fontSize: isCompact ? 20 : 26,
+                              fontWeight: FontWeight.w900,
+                              letterSpacing: -0.3,
                             ),
                           ),
-                          const SizedBox(width: 10),
                           Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 8,
@@ -2744,93 +3555,176 @@ class _SpecificationDialogState extends State<_SpecificationDialog> {
             ),
             const SizedBox(height: 16),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12),
+              padding: EdgeInsets.symmetric(
+                horizontal: isCompact ? 12 : 18,
+                vertical: 12,
+              ),
               decoration: BoxDecoration(
                 color: isDark ? const Color(0xff18181b) : const Color(0xfff8fafc),
                 borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: context.cashier.border, width: 1.0),
               ),
-              child: Row(
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        '数量',
-                        style: TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.w800,
-                          color: context.cashier.ink,
+              child: isCompact
+                  ? Wrap(
+                      spacing: 12,
+                      runSpacing: 10,
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '数量',
+                              style: TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w800,
+                                color: context.cashier.ink,
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            SizedBox(
+                              key: const Key('spec-quantity-control'),
+                              child: _QuantityControl(
+                                value: quantity,
+                                large: true,
+                                onChanged: (value) async {
+                                  final maximum = widget.maxQuantity ?? 99;
+                                  if (value > maximum) {
+                                    await showPosNotice(
+                                      context,
+                                      title: '库存不足',
+                                      message:
+                                          '${widget.dish.name}库存仅剩 $maximum 份，不能继续增加数量。',
+                                      tone: PosNoticeTone.warning,
+                                    );
+                                    return;
+                                  }
+                                  if (mounted) {
+                                    setState(() => quantity = value.clamp(1, maximum));
+                                  }
+                                },
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                      const SizedBox(width: 14),
-                      SizedBox(
-                        key: const Key('spec-quantity-control'),
-                        height: 52,
-                        child: _QuantityControl(
-                          value: quantity,
-                          large: true,
-                          onChanged: (value) async {
-                            final maximum = widget.maxQuantity ?? 99;
-                            if (value > maximum) {
-                              await showPosNotice(
-                                context,
-                                title: '库存不足',
-                                message:
-                                    '${widget.dish.name}库存仅剩 $maximum 份，不能继续增加数量。',
-                                tone: PosNoticeTone.warning,
-                              );
-                              return;
-                            }
-                            if (mounted) {
-                              setState(() => quantity = value.clamp(1, maximum));
-                            }
-                          },
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '小计金额',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: context.cashier.inkMuted,
+                              ),
+                            ),
+                            const SizedBox(height: 1),
+                            Text(
+                              '¥${(widget.dish.price * quantity).toStringAsFixed(2)}',
+                              style: const TextStyle(
+                                fontSize: 22,
+                                fontWeight: FontWeight.w900,
+                                color: Color(0xffdc2626),
+                                fontFamily: 'monospace',
+                                letterSpacing: -0.5,
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                    ],
-                  ),
-                  const Spacer(),
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Text(
-                        '小计金额',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                          color: context.cashier.inkMuted,
+                      ],
+                    )
+                  : Row(
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '数量',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w800,
+                                color: context.cashier.ink,
+                              ),
+                            ),
+                            const SizedBox(width: 14),
+                            SizedBox(
+                              key: const Key('spec-quantity-control'),
+                              child: _QuantityControl(
+                                value: quantity,
+                                large: true,
+                                onChanged: (value) async {
+                                  final maximum = widget.maxQuantity ?? 99;
+                                  if (value > maximum) {
+                                    await showPosNotice(
+                                      context,
+                                      title: '库存不足',
+                                      message:
+                                          '${widget.dish.name}库存仅剩 $maximum 份，不能继续增加数量。',
+                                      tone: PosNoticeTone.warning,
+                                    );
+                                    return;
+                                  }
+                                  if (mounted) {
+                                    setState(() => quantity = value.clamp(1, maximum));
+                                  }
+                                },
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                      const SizedBox(height: 1),
-                      Text(
-                        '¥${(widget.dish.price * quantity).toStringAsFixed(2)}',
-                        style: const TextStyle(
-                          fontSize: 24,
-                          fontWeight: FontWeight.w900,
-                          color: Color(0xffdc2626),
-                          fontFamily: 'monospace',
-                          letterSpacing: -0.5,
+                        const Spacer(),
+                        Column(
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '小计金额',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: context.cashier.inkMuted,
+                              ),
+                            ),
+                            const SizedBox(height: 1),
+                            Text(
+                              '¥${(widget.dish.price * quantity).toStringAsFixed(2)}',
+                              style: const TextStyle(
+                                fontSize: 24,
+                                fontWeight: FontWeight.w900,
+                                color: Color(0xffdc2626),
+                                fontFamily: 'monospace',
+                                letterSpacing: -0.5,
+                              ),
+                            ),
+                          ],
                         ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+                      ],
+                    ),
             ),
             const SizedBox(height: 18),
             Row(
               children: [
                 Expanded(
                   child: SizedBox(
-                    height: 58,
+                    height: math.max(
+                      58.0,
+                      _OrderingTouchMetrics.of(context).minButtonHeight,
+                    ),
                     child: OutlinedButton(
                       key: const Key('spec-cancel'),
                       onPressed: () => Navigator.pop(context),
                       style: OutlinedButton.styleFrom(
                         foregroundColor: context.cashier.ink,
                         backgroundColor: context.cashier.surface,
+                        minimumSize: Size(
+                          _OrderingTouchMetrics.of(context).minButtonWidth,
+                          math.max(
+                            58.0,
+                            _OrderingTouchMetrics.of(context).minButtonHeight,
+                          ),
+                        ),
                         side: BorderSide(
                           color: context.cashier.border,
                           width: 1.2,
@@ -2852,7 +3746,10 @@ class _SpecificationDialogState extends State<_SpecificationDialog> {
                 const SizedBox(width: 20),
                 Expanded(
                   child: SizedBox(
-                    height: 58,
+                    height: math.max(
+                      58.0,
+                      _OrderingTouchMetrics.of(context).minButtonHeight,
+                    ),
                     child: FilledButton(
                       key: const Key('spec-confirm'),
                       onPressed: () => Navigator.pop(
@@ -2865,6 +3762,13 @@ class _SpecificationDialogState extends State<_SpecificationDialog> {
                       style: FilledButton.styleFrom(
                         backgroundColor: const Color(0xff2563eb),
                         foregroundColor: Colors.white,
+                        minimumSize: Size(
+                          _OrderingTouchMetrics.of(context).minButtonWidth,
+                          math.max(
+                            58.0,
+                            _OrderingTouchMetrics.of(context).minButtonHeight,
+                          ),
+                        ),
                         shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(10),
                         ),
@@ -2904,17 +3808,22 @@ class _SpecificationGroupPicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
+    final metrics = _OrderingTouchMetrics.of(context);
+    final isCompact = metrics.isCompact;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Container(
-          height: 32,
+          constraints: const BoxConstraints(minHeight: 32),
           padding: const EdgeInsets.only(left: 10),
           decoration: const BoxDecoration(
             border: Border(left: BorderSide(color: Color(0xff2563eb), width: 4)),
           ),
           alignment: Alignment.centerLeft,
-          child: Row(
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               Text(
                 '选择${group.label}',
@@ -2924,7 +3833,6 @@ class _SpecificationGroupPicker extends StatelessWidget {
                   color: context.cashier.ink,
                 ),
               ),
-              const SizedBox(width: 10),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
                 decoration: BoxDecoration(
@@ -2944,7 +3852,6 @@ class _SpecificationGroupPicker extends StatelessWidget {
                   ),
                 ),
               ),
-              const Spacer(),
               if (selected.isNotEmpty)
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -2970,14 +3877,27 @@ class _SpecificationGroupPicker extends StatelessWidget {
           runSpacing: 12,
           children: [
             for (final option in group.options)
-              SizedBox(
+              ConstrainedBox(
                 key: Key('spec-option-${group.label}-$option'),
-                width: 170,
-                height: 60,
-                child: _SpecOptionTile(
-                  option: option,
-                  isSelected: selected == option,
-                  onTap: () => onSelected(option),
+                constraints: BoxConstraints(
+                  minWidth: isCompact
+                      ? metrics.minButtonWidth
+                      : math.max(170.0, metrics.minButtonWidth),
+                  minHeight: isCompact
+                      ? metrics.minButtonHeight
+                      : math.max(60.0, metrics.minButtonHeight),
+                ),
+                child: SizedBox(
+                  height: isCompact
+                      ? math.max(48.0, metrics.minButtonHeight)
+                      : math.max(60.0, metrics.minButtonHeight),
+                  child: IntrinsicWidth(
+                    child: _SpecOptionTile(
+                      option: option,
+                      isSelected: selected == option,
+                      onTap: () => onSelected(option),
+                    ),
+                  ),
                 ),
               ),
           ],

@@ -609,7 +609,7 @@ class _CashierLoginPageState extends State<CashierLoginPage> {
                   const SizedBox(height: 4),
                 ],
                 Text(
-                  '老肥家收银系统 · V${AppConfig.version}',
+                  'OpenDine 云端收银系统 · V${AppConfig.version}',
                   textAlign: TextAlign.center,
                   style: TextStyle(
                     color: dark ? scheme.onSurfaceVariant : _textMuted,

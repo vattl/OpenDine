@@ -57,7 +57,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
   Win32Window::Size size(1280, 720);
-  if (!window.Create(L"kds_app", origin, size)) {
+  if (!window.Create(
+          L"\u540e\u53a8\u667a\u80fdKDS\u51fa\u9910\u7cfb\u7edf", origin, size)) {
     return EXIT_FAILURE;
   }
   window.SetQuitOnClose(true);

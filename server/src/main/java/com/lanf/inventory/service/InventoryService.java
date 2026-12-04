@@ -5,6 +5,7 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lanf.common.ApiException;
 import com.lanf.entity.Material;
+import com.lanf.entity.StockIn;
 import com.lanf.inventory.entity.InventoryBatch;
 import com.lanf.inventory.entity.InventoryBom;
 import com.lanf.inventory.entity.InventoryPurchase;
@@ -18,17 +19,21 @@ import com.lanf.inventory.mapper.InventorySupplierMapper;
 import com.lanf.inventory.mapper.InventoryTransferMapper;
 import com.lanf.inventory.mapper.InventoryWarehouseMapper;
 import com.lanf.mapper.MaterialMapper;
+import com.lanf.mapper.StockInMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -36,6 +41,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.TreeSet;
 
 /**
  * 库存扩展服务：供应商 / 仓库 / BOM 版本 / 采购单(审核状态机) / 调拨(跨主体禁止 + FEFO) / 批次。
@@ -82,6 +88,8 @@ public class InventoryService {
     private InventoryBatchMapper batchMapper;
     @Autowired
     private MaterialMapper materialMapper;
+    @Autowired(required = false)
+    private StockInMapper stockInMapper;
     @Autowired
     private ObjectMapper objectMapper;
 
@@ -205,9 +213,30 @@ public class InventoryService {
         return warehouseMap(w);
     }
 
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> updateWarehouse(int shopId, Long id, Map<String, Object> body, Integer adminId) {
-        InventoryWarehouse w = requireWarehouse(shopId, id);
+        if (id == null) {
+            throw new ApiException(400, CODE_VALIDATION, "缺少仓库 id");
+        }
+        InventoryWarehouse w = warehouseMapper.lockById(id);
+        if (w == null || !Integer.valueOf(shopId).equals(w.getShop_id())) {
+            throw new ApiException(404, "INVENTORY_WAREHOUSE_NOT_FOUND", "仓库不存在");
+        }
+        String previousEntity = w.getLegal_entity();
         applyWarehouse(w, body);
+        if (!Objects.equals(previousEntity, w.getLegal_entity())) {
+            // Warehouse locks serialize this first consistent read with transfer creation/receipt.
+            // Never lock transfer rows here: receipt already owns its command before warehouses.
+            int stock = batchMapper.selectCount(new QueryWrapper<InventoryBatch>()
+                    .eq("warehouse_id", id).ne("qty", BigDecimal.ZERO));
+            int pending = transferMapper.selectCount(new QueryWrapper<InventoryTransfer>()
+                    .in("status", TRF_IN_TRANSIT, TRF_OUTBOUND)
+                    .and(q -> q.eq("from_warehouse_id", id).or().eq("to_warehouse_id", id)));
+            if (stock > 0 || pending > 0) {
+                throw new ApiException(409, "WAREHOUSE_LEGAL_ENTITY_IN_USE",
+                        "仓库存在库存或未完成调拨，不能变更经营主体");
+            }
+        }
         w.setUpdated_at(now());
         warehouseMapper.updateById(w);
         log.info("[inventory] warehouse updated: shop={}, id={}, admin={}", shopId, id, adminId);
@@ -441,11 +470,26 @@ public class InventoryService {
     }
 
     /** 新建采购单：默认启用审核，status=PENDING_REVIEW */
+    @Transactional(rollbackFor = Exception.class, isolation = org.springframework.transaction.annotation.Isolation.READ_COMMITTED)
     public Map<String, Object> createPurchase(int shopId, Map<String, Object> body, Integer adminId) {
-        Long supplierId = longVal(body, "supplierId", "supplier_id");
-        Long warehouseId = longVal(body, "warehouseId", "warehouse_id");
-        if (supplierId == null || warehouseId == null) {
-            throw new ApiException(400, CODE_VALIDATION, "supplierId/warehouseId 不能为空");
+        long supplierId = PurchaseIds.require(body, Long.MAX_VALUE, "supplierId", "supplier_id");
+        long warehouseId = PurchaseIds.require(body, Long.MAX_VALUE, "warehouseId", "warehouse_id");
+        List<Map<String,Object>> lines = canonicalPurchaseLines(requireItemList(body.get("items"), "items"));
+        InventoryPurchase p = new InventoryPurchase();
+        p.setShop_id(shopId);
+        p.setSupplier_id(supplierId);
+        p.setWarehouse_id(warehouseId);
+        p.setStatus(PUR_PENDING_REVIEW);
+        if (body.containsKey("commandKey")) {
+            Object key = body.get("commandKey");
+            if (!(key instanceof String) || !((String) key).matches("[A-Za-z0-9._:-]{1,100}")) {
+                throw new ApiException(400, CODE_VALIDATION, "Invalid purchase commandKey");
+            }
+            p.setCommand_key((String) key);
+            String content = json(Arrays.asList(supplierId, warehouseId, json(lines), str(body,"remark")));
+            p.setCommand_hash(org.apache.commons.codec.digest.DigestUtils.sha256Hex("purchase-create:v2:" + content));
+            InventoryPurchase existing = purchaseMapper.byKey(shopId, p.getCommand_key());
+            if (existing != null) return replayCreation(p, existing, lines, str(body,"remark"));
         }
         InventorySupplier supplier = supplierMapper.selectById(supplierId);
         if (supplier == null || !Integer.valueOf(shopId).equals(supplier.getShop_id())) {
@@ -455,21 +499,22 @@ public class InventoryService {
         if (warehouse == null || !Integer.valueOf(shopId).equals(warehouse.getShop_id())) {
             throw new ApiException(400, "INVENTORY_WAREHOUSE_NOT_FOUND", "仓库不存在或不属于当前门店");
         }
-        List<Map<String, Object>> items = requireItemList(body.get("items"), "items");
-
-        InventoryPurchase p = new InventoryPurchase();
-        p.setShop_id(shopId);
-        p.setSupplier_id(supplierId);
-        p.setWarehouse_id(warehouseId);
-        p.setStatus(PUR_PENDING_REVIEW);
-        p.setItems_json(json(normalizePurchaseItems(items)));
+        validatePurchaseUnits(shopId, lines, true);
+        p.setItems_json(json(lines));
         List<Map<String, Object>> audit = new ArrayList<>();
         audit.add(auditEntry("create", null, PUR_PENDING_REVIEW, adminId, str(body, "remark")));
         p.setAudit_json(json(audit));
         p.setCreated_by(adminId);
         p.setCreated_at(now());
         p.setUpdated_at(now());
-        purchaseMapper.insert(p);
+        try {
+            if (purchaseMapper.insert(p) != 1) throw new IllegalStateException("Purchase insert failed");
+        } catch (org.springframework.dao.DuplicateKeyException conflict) {
+            if (p.getCommand_key() == null) throw conflict;
+            InventoryPurchase existing = purchaseMapper.byKey(shopId, p.getCommand_key());
+            if (existing == null) throw conflict;
+            return replayCreation(p, existing, lines, str(body,"remark"));
+        }
         log.info("[inventory] purchase created: shop={}, id={}, status={}, admin={}",
                 shopId, p.getId(), p.getStatus(), adminId);
         return purchaseMap(p);
@@ -480,6 +525,7 @@ public class InventoryService {
      * 状态机：PENDING_REVIEW -approve→ APPROVED；PENDING_REVIEW -reject→ REJECTED；APPROVED -receive→ RECEIVED。
      * 非法跳转返回 400 PURCHASE_INVALID_STATUS_TRANSITION；审核动作写 audit_json。
      */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> updatePurchase(int shopId, Long id, Map<String, Object> body, Integer adminId) {
         InventoryPurchase p = requirePurchase(shopId, id);
         String action = str(body, "action");
@@ -487,6 +533,7 @@ public class InventoryService {
             throw new ApiException(400, "PURCHASE_ACTION_REQUIRED", "必须携带 action: approve|reject|receive");
         }
         action = action.trim();
+        List<Map<String,Object>> audit = parsePurchaseAudit(p.getAudit_json());
         String fromStatus = p.getStatus();
         String toStatus;
         if ("approve".equals(action)) {
@@ -496,19 +543,43 @@ public class InventoryService {
             requireTransition(fromStatus, PUR_PENDING_REVIEW, action);
             toStatus = PUR_REJECTED;
         } else if ("receive".equals(action)) {
+            if (PUR_RECEIVED.equals(fromStatus)) {
+                for (Map<String,Object> entry : audit) {
+                    if ("receive".equals(entry.get("action")) && Boolean.TRUE.equals(entry.get("stockCredited"))) {
+                        return replayedPurchase(p);
+                    }
+                }
+                throw new ApiException(409, "PURCHASE_RECEIPT_UNVERIFIED", "Historical receipt has no verified stock origin");
+            }
             requireTransition(fromStatus, PUR_APPROVED, action);
+            requireWarehouse(shopId, p.getWarehouse_id());
+            requireSupplier(shopId, p.getSupplier_id());
+            List<Map<String,Object>> lines = canonicalPurchaseLines(requireItemList(parsePurchaseLines(p.getItems_json()), "items"));
+            validatePurchaseUnits(shopId, lines, false);
+            int ordinal = 0;
+            for (Map<String,Object> line : lines) {
+                ordinal++;
+                Integer matId = (Integer) line.get("materialId");
+                BigDecimal qty = (BigDecimal) line.get("qty");
+                BigDecimal price = decVal(line, "price");
+                if (purchaseMapper.credit(shopId, p.getWarehouse_id(), matId,
+                        "PO-" + id + "-" + ordinal, qty, id, ordinal) != 1) {
+                    throw new IllegalStateException("Purchase receipt batch insert failed");
+                }
+                syncMaterialOnPurchaseReceive(shopId, id, matId, qty, price, adminId);
+            }
             toStatus = PUR_RECEIVED;
         } else {
             throw new ApiException(400, "PURCHASE_ACTION_INVALID", "action 仅允许 approve|reject|receive");
         }
 
         p.setStatus(toStatus);
-        List<Map<String, Object>> audit = parseList(p.getAudit_json());
-        audit.add(auditEntry(action, fromStatus, toStatus, adminId,
-                str(body, "reason", "remark")));
+        Map<String,Object> entry = auditEntry(action, fromStatus, toStatus, adminId, str(body, "reason", "remark"));
+        if (PUR_RECEIVED.equals(toStatus)) entry.put("stockCredited", true);
+        audit.add(entry);
         p.setAudit_json(json(audit));
         p.setUpdated_at(now());
-        purchaseMapper.updateById(p);
+        if (purchaseMapper.updateById(p) != 1) throw new IllegalStateException("Purchase transition failed");
         log.info("[inventory] purchase {}: shop={}, id={}, {} -> {}, admin={}",
                 action, shopId, id, fromStatus, toStatus, adminId);
         return purchaseMap(p);
@@ -529,30 +600,102 @@ public class InventoryService {
         if (id == null) {
             throw new ApiException(400, CODE_VALIDATION, "缺少采购单 id");
         }
-        InventoryPurchase p = purchaseMapper.selectById(id);
+        InventoryPurchase p = purchaseMapper.lock(shopId, id);
         if (p == null || !Integer.valueOf(shopId).equals(p.getShop_id())) {
             throw new ApiException(404, "INVENTORY_PURCHASE_NOT_FOUND", "采购单不存在");
         }
         return p;
     }
 
-    private List<Map<String, Object>> normalizePurchaseItems(List<Map<String, Object>> items) {
+    private Map<String,Object> replayCreation(InventoryPurchase requested, InventoryPurchase existing,
+                                              List<Map<String,Object>> lines, String remark) {
+        String firstVersion = json(Arrays.asList(requested.getSupplier_id(), requested.getWarehouse_id(), json(lines), remark));
+        if (!requested.getCommand_hash().equals(existing.getCommand_hash())
+                && !org.apache.commons.codec.digest.DigestUtils.sha256Hex(firstVersion).equals(existing.getCommand_hash())
+                && !matchesLegacyPurchase(requested, existing, lines, remark)) {
+            throw new ApiException(409,"PURCHASE_COMMAND_CONFLICT","Purchase command content differs");
+        }
+        return replayedPurchase(existing);
+    }
+
+    private boolean matchesLegacyPurchase(InventoryPurchase requested, InventoryPurchase existing,
+                                          List<Map<String,Object>> lines, String remark) {
+        String original = json(Arrays.asList(requested.getSupplier_id(), requested.getWarehouse_id(),
+                existing.getItems_json(), remark));
+        if (!org.apache.commons.codec.digest.DigestUtils.sha256Hex(original).equals(existing.getCommand_hash())) {
+            return false;
+        }
+        List<Map<String,Object>> stored = parsePurchaseLines(existing.getItems_json());
+        if (stored.size() != lines.size()) return false;
+        for (int i = 0; i < lines.size(); i++) {
+            Map<String,Object> expected = stored.get(i);
+            Map<String,Object> supplied = new LinkedHashMap<>(lines.get(i));
+            // Legacy hashes stored unit before price; new implicit-unit rows append unit last.
+            if (!new ArrayList<>(expected.keySet()).equals(Arrays.asList("materialId","qty","unit","price","remark"))
+                    || str(expected,"unit") == null) return false;
+            if (!supplied.containsKey("unit")) supplied.put("unit", expected.get("unit"));
+            if (!supplied.equals(canonicalPurchaseLines(java.util.Collections.singletonList(expected)).get(0))) return false;
+        }
+        return true;
+    }
+
+    private List<Map<String,Object>> parsePurchaseAudit(String value) {
+        if (value == null) return new ArrayList<>();
+        try {
+            List<Map<String,Object>> history = objectMapper.readerFor(new TypeReference<List<Map<String,Object>>>() {})
+                    .with(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                    .with(com.fasterxml.jackson.core.JsonParser.Feature.STRICT_DUPLICATE_DETECTION)
+                    .with(com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                    .readValue(value);
+            if (history != null && history.stream().allMatch(entry -> entry != null
+                    && entry.get("action") instanceof String && !((String) entry.get("action")).trim().isEmpty())) {
+                return history;
+            }
+        } catch (java.io.IOException invalidHistory) {
+            throw new ApiException(409, "PURCHASE_AUDIT_INVALID", "Stored purchase audit history is invalid");
+        }
+        throw new ApiException(409, "PURCHASE_AUDIT_INVALID", "Stored purchase audit history is invalid");
+    }
+
+    private List<Map<String,Object>> parsePurchaseLines(String value) {
+        try {
+            return objectMapper.readerFor(new TypeReference<List<Map<String,Object>>>() {})
+                    .with(com.fasterxml.jackson.databind.DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                    .readValue(value);
+        } catch (java.io.IOException | IllegalArgumentException malformed) {
+            throw new ApiException(400, CODE_VALIDATION, "Invalid persisted purchase lines");
+        }
+    }
+
+    private void validatePurchaseUnits(int shopId, List<Map<String,Object>> lines, boolean creating) {
+        for (Map<String,Object> line : lines) {
+            Material material = materialMapper.selectById((Integer) line.get("materialId"));
+            if (material == null || !Integer.valueOf(shopId).equals(material.getShop_id())) {
+                throw new ApiException(400,CODE_VALIDATION,"Invalid purchase material");
+            }
+            String stockUnit = material.getUnit() == null ? "" : material.getUnit().trim();
+            String unit = creating && !line.containsKey("unit") ? stockUnit : str(line, "unit");
+            if (stockUnit.isEmpty() || !stockUnit.equals(unit)) {
+                throw new ApiException(409, "PURCHASE_UNIT_MISMATCH", "Purchase unit must match the material stock unit");
+            }
+            line.put("unit",stockUnit);
+        }
+    }
+
+    private List<Map<String, Object>> canonicalPurchaseLines(List<Map<String,Object>> items) {
         List<Map<String, Object>> out = new ArrayList<>();
         for (Map<String, Object> item : items) {
-            Integer materialId = intVal(item, "materialId", "material_id");
-            if (materialId == null) {
-                throw new ApiException(400, CODE_VALIDATION, "items[].materialId 不能为空");
-            }
-            requireMaterial(materialId);
+            int materialId = (int) PurchaseIds.require(item, Integer.MAX_VALUE, "materialId", "material_id");
             BigDecimal qty = decVal(item, "qty");
-            if (qty == null || qty.signum() <= 0) {
+            if (qty == null || qty.signum() <= 0 || qty.stripTrailingZeros().scale() > 3 || qty.compareTo(new BigDecimal("999999999.999")) > 0) {
                 throw new ApiException(400, CODE_VALIDATION, "items[].qty 必须大于 0");
             }
             Map<String, Object> n = new LinkedHashMap<>();
             n.put("materialId", materialId);
-            n.put("qty", qty);
-            n.put("unit", str(item, "unit"));
-            n.put("price", decVal(item, "price"));
+            n.put("qty", qty.stripTrailingZeros());
+            if (item.containsKey("unit")) n.put("unit", str(item,"unit"));
+            BigDecimal price = decVal(item, "price");
+            n.put("price", price == null ? null : price.stripTrailingZeros());
             n.put("remark", str(item, "remark"));
             out.add(n);
         }
@@ -571,15 +714,65 @@ public class InventoryService {
         return entry;
     }
 
+    private Map<String, Object> replayedPurchase(InventoryPurchase purchase) {
+        Map<String, Object> result = purchaseMap(purchase);
+        result.put("replayed", true);
+        return result;
+    }
+
+    private void syncMaterialOnPurchaseReceive(int shopId, Long purchaseId, Integer materialId,
+                                               BigDecimal qty, BigDecimal price, Integer adminId) {
+        if (materialId == null || qty == null || qty.signum() <= 0) {
+            return;
+        }
+        Material m = materialMapper.selectById(materialId);
+        if (m != null && Integer.valueOf(shopId).equals(m.getShop_id())) {
+            BigDecimal oldStock = m.getStock() != null ? m.getStock() : BigDecimal.ZERO;
+            BigDecimal newStock = oldStock.add(qty);
+            if (price != null && price.signum() >= 0 && newStock.signum() > 0) {
+                BigDecimal effectiveOld = oldStock.signum() > 0 ? oldStock : BigDecimal.ZERO;
+                BigDecimal oldCost = (m.getUnit_cost() != null && m.getUnit_cost().signum() > 0)
+                        ? m.getUnit_cost() : price;
+                BigDecimal weighted = effectiveOld.multiply(oldCost)
+                        .add(qty.multiply(price))
+                        .divide(effectiveOld.add(qty), 4, RoundingMode.HALF_UP);
+                m.setUnit_cost(weighted);
+            }
+            m.setStock(newStock);
+            materialMapper.updateById(m);
+        }
+        if (stockInMapper != null) {
+            StockIn in = new StockIn();
+            in.setShop_id(shopId);
+            in.setMaterial_id(materialId);
+            in.setQuantity(qty);
+            in.setPrice(price);
+            in.setTotal_amount(price != null ? price.multiply(qty).setScale(2, RoundingMode.HALF_UP) : null);
+            in.setRemark("采购单 #" + purchaseId + " 收货入库");
+            in.setOperator_id(adminId);
+            stockInMapper.insert(in);
+        }
+    }
+
     private Map<String, Object> purchaseMap(InventoryPurchase p) {
+        List<Map<String, Object>> parsedItems = parsePurchaseLines(p.getItems_json());
+        BigDecimal totalAmount = BigDecimal.ZERO;
+        for (Map<String, Object> item : parsedItems) {
+            BigDecimal q = decVal(item, "qty");
+            BigDecimal pr = decVal(item, "price");
+            if (q != null && pr != null) {
+                totalAmount = totalAmount.add(q.multiply(pr));
+            }
+        }
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("id", p.getId());
         m.put("shopId", p.getShop_id());
         m.put("supplierId", p.getSupplier_id());
         m.put("warehouseId", p.getWarehouse_id());
         m.put("status", p.getStatus());
-        m.put("items", parseList(p.getItems_json()));
-        m.put("audit", parseList(p.getAudit_json()));
+        m.put("items", parsedItems);
+        m.put("totalAmount", totalAmount.setScale(2, RoundingMode.HALF_UP));
+        m.put("audit", parsePurchaseAudit(p.getAudit_json()));
         m.put("createdAt", iso(p.getCreated_at()));
         m.put("updatedAt", iso(p.getUpdated_at()));
         return m;
@@ -605,17 +798,19 @@ public class InventoryService {
      * 校验批次归属与可用量；FEFO 校验（非最早到期批次跳过需 fefoOverrideReason，否则 400
      * BATCH_FEFO_OVERRIDE_REASON_REQUIRED）；通过后源批次扣减；两仓同店创建即 IN_TRANSIT，否则 OUTBOUND。
      */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> createTransfer(int shopId, Map<String, Object> body, Integer adminId) {
         Long fromId = longVal(body, "fromWarehouseId", "from_warehouse_id");
         Long toId = longVal(body, "toWarehouseId", "to_warehouse_id");
         if (fromId == null || toId == null) {
             throw new ApiException(400, CODE_VALIDATION, "fromWarehouseId/toWarehouseId 不能为空");
         }
-        InventoryWarehouse from = warehouseMapper.selectById(fromId);
+        Map<Long, InventoryWarehouse> locked = lockTransferWarehouses(fromId, toId);
+        InventoryWarehouse from = locked.get(fromId);
         if (from == null || !Integer.valueOf(shopId).equals(from.getShop_id())) {
             throw new ApiException(404, "INVENTORY_WAREHOUSE_NOT_FOUND", "源仓库不存在或不属于当前门店");
         }
-        InventoryWarehouse to = warehouseMapper.selectById(toId);
+        InventoryWarehouse to = locked.get(toId);
         if (to == null || !Integer.valueOf(shopId).equals(to.getShop_id())) {
             throw new ApiException(404, "INVENTORY_WAREHOUSE_NOT_FOUND", "目标仓库不存在或不属于当前门店");
         }
@@ -657,6 +852,9 @@ public class InventoryService {
             BigDecimal available = remainingByBatch.containsKey(batchId)
                     ? remainingByBatch.get(batchId)
                     : (batch.getQty() == null ? BigDecimal.ZERO : batch.getQty());
+            if (qty.stripTrailingZeros().scale() > 3 || qty.compareTo(new BigDecimal("999999999.999")) > 0) {
+                throw new ApiException(400, CODE_VALIDATION, "调拨数量最多三位小数且不得超过 999999999.999");
+            }
             if (available.compareTo(qty) < 0) {
                 Map<String, Object> data = new LinkedHashMap<>();
                 data.put("batchId", batchId);
@@ -692,14 +890,13 @@ public class InventoryService {
             remainingByBatch.put(batchId, available.subtract(qty));
         }
 
-        // 通过校验：源批次扣减（多条明细累计）
-        for (Map<String, Object> n : normalized) {
-            Long batchId = (Long) n.get("batchId");
-            BigDecimal qty = (BigDecimal) n.get("qty");
+        // Conditional database deltas preserve concurrent debits; acquire batch locks in stable order.
+        for (Long batchId : new TreeSet<>(remainingByBatch.keySet())) {
             InventoryBatch batch = batchCache.get(batchId);
-            batch.setQty(batch.getQty().subtract(qty));
-            batch.setUpdated_at(now());
-            batchMapper.updateById(batch);
+            BigDecimal deduction = batch.getQty().subtract(remainingByBatch.get(batchId));
+            if (batchMapper.deductAvailable(batchId, shopId, fromId, batch.getMaterial_id(), deduction) != 1) {
+                throw new ApiException(400, "BATCH_QTY_INSUFFICIENT", "批次可用量不足或归属已变更: " + batchId);
+            }
         }
 
         InventoryTransfer t = new InventoryTransfer();
@@ -712,54 +909,93 @@ public class InventoryService {
         t.setCreated_by(adminId);
         t.setCreated_at(now());
         t.setUpdated_at(now());
-        transferMapper.insert(t);
+        if (transferMapper.insert(t) != 1) {
+            throw new IllegalStateException("Transfer insert did not persist");
+        }
         log.info("[inventory] transfer created: shop={}, id={}, {} -> {}, status={}, items={}, admin={}",
                 shopId, t.getId(), fromId, toId, t.getStatus(), normalized.size(), adminId);
         return transferMap(t);
     }
 
     /** 调拨收货：IN_TRANSIT→RECEIVED，目标仓生成新批次（batch_no/expiry_date 沿用源批次） */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> receiveTransfer(int shopId, Long id, Integer adminId) {
-        InventoryTransfer t = requireTransfer(shopId, id);
+        if (id == null) {
+            throw new ApiException(400, CODE_VALIDATION, "缺少调拨单 id");
+        }
+        // Lock the durable command identity before testing its terminal state.
+        InventoryTransfer t = transferMapper.lockForReceipt(id, shopId);
+        if (t == null || !Integer.valueOf(shopId).equals(t.getShop_id())) {
+            throw new ApiException(404, "INVENTORY_TRANSFER_NOT_FOUND", "调拨单不存在");
+        }
+        if (TRF_RECEIVED.equals(t.getStatus())) {
+            return transferMap(t);
+        }
         if (!TRF_IN_TRANSIT.equals(t.getStatus())) {
             Map<String, Object> data = new LinkedHashMap<>();
             data.put("currentStatus", t.getStatus());
             throw new ApiException(400, "TRANSFER_INVALID_STATUS_TRANSITION",
                     "仅 IN_TRANSIT 状态允许收货", data);
         }
-        List<Map<String, Object>> items = parseList(t.getItems_json());
+        Map<Long, InventoryWarehouse> locked = lockTransferWarehouses(t.getFrom_warehouse_id(), t.getTo_warehouse_id());
+        InventoryWarehouse from = locked.get(t.getFrom_warehouse_id());
+        InventoryWarehouse to = locked.get(t.getTo_warehouse_id());
+        if (from == null || to == null || !Integer.valueOf(shopId).equals(from.getShop_id())
+                || !Integer.valueOf(shopId).equals(to.getShop_id())
+                || Objects.equals(t.getFrom_warehouse_id(), t.getTo_warehouse_id())) {
+            throw new ApiException(409, "TRANSFER_WAREHOUSE_INVALID", "调拨仓库不存在或归属无效");
+        }
+        if (!Objects.equals(from.getLegal_entity(), to.getLegal_entity())) {
+            throw new ApiException(409, "TRANSFER_LEGAL_ENTITY_MISMATCH", "调拨禁止跨经营主体");
+        }
+        List<Map<String, Object>> items = requireItemList(parseList(t.getItems_json()), "items");
         for (Map<String, Object> item : items) {
             Long batchId = longVal(item, "batchId", "batch_id");
             BigDecimal qty = decVal(item, "qty");
+            Integer materialId = intVal(item, "materialId", "material_id");
             InventoryBatch source = batchId == null ? null : batchMapper.selectById(batchId);
+            if (source == null || !Integer.valueOf(shopId).equals(source.getShop_id())
+                    || !Objects.equals(t.getFrom_warehouse_id(), source.getWarehouse_id())
+                    || !Objects.equals(materialId, source.getMaterial_id())
+                    || qty == null || qty.signum() <= 0 || qty.stripTrailingZeros().scale() > 3
+                    || qty.compareTo(new BigDecimal("999999999.999")) > 0 || source.getBatch_no() == null) {
+                throw new ApiException(409, "TRANSFER_SOURCE_INVALID", "调拨来源批次或明细无效，请核对后重试");
+            }
             InventoryBatch nb = new InventoryBatch();
             nb.setShop_id(shopId);
-            nb.setMaterial_id(source != null ? source.getMaterial_id() : intVal(item, "materialId", "material_id"));
+            nb.setMaterial_id(source.getMaterial_id());
             nb.setWarehouse_id(t.getTo_warehouse_id());
-            nb.setBatch_no(source != null && source.getBatch_no() != null
-                    ? source.getBatch_no() : ("T-" + t.getId()));
-            nb.setQty(qty == null ? BigDecimal.ZERO : qty);
-            nb.setExpiry_date(source != null ? source.getExpiry_date() : null); // 沿用源批次到期日
+            nb.setBatch_no(source.getBatch_no());
+            nb.setQty(qty);
+            nb.setExpiry_date(source.getExpiry_date());
             nb.setCreated_at(now());
             nb.setUpdated_at(now());
-            batchMapper.insert(nb);
+            if (batchMapper.insert(nb) != 1) {
+                throw new IllegalStateException("Transfer destination batch insert did not persist");
+            }
         }
         t.setStatus(TRF_RECEIVED);
         t.setUpdated_at(now());
-        transferMapper.updateById(t);
+        if (transferMapper.updateById(t) != 1) {
+            throw new IllegalStateException("Transfer receipt status did not persist");
+        }
         log.info("[inventory] transfer received: shop={}, id={}, admin={}", shopId, id, adminId);
         return transferMap(t);
     }
 
-    private InventoryTransfer requireTransfer(int shopId, Long id) {
-        if (id == null) {
-            throw new ApiException(400, CODE_VALIDATION, "缺少调拨单 id");
+    /** Every transfer locks warehouses in ascending ID order before touching stock.
+     * Update owns only its warehouse; it never locks command/batch rows while checking usage.
+     * Receipt locks its durable command first, then warehouses; create inserts a new command only.
+     */
+    private Map<Long, InventoryWarehouse> lockTransferWarehouses(Long fromId, Long toId) {
+        if (fromId == null || toId == null) {
+            throw new ApiException(409, "TRANSFER_WAREHOUSE_INVALID", "调拨仓库无效");
         }
-        InventoryTransfer t = transferMapper.selectById(id);
-        if (t == null || !Integer.valueOf(shopId).equals(t.getShop_id())) {
-            throw new ApiException(404, "INVENTORY_TRANSFER_NOT_FOUND", "调拨单不存在");
+        Map<Long, InventoryWarehouse> locked = new HashMap<>();
+        for (Long warehouseId : new TreeSet<>(Arrays.asList(fromId, toId))) {
+            locked.put(warehouseId, warehouseMapper.lockById(warehouseId));
         }
-        return t;
+        return locked;
     }
 
     private Map<String, Object> transferMap(InventoryTransfer t) {

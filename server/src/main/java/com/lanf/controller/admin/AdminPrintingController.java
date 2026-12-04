@@ -33,7 +33,7 @@ import java.util.Map;
  * 鉴权/门店上下文由 SysInterceptor 统一处理；不提供任何「远程重启打印服务」能力。
  */
 @RestController
-@RequestMapping("/admin/printing")
+@RequestMapping({"/admin/printing", "/cashier/printing"})
 public class AdminPrintingController {
 
     @Autowired

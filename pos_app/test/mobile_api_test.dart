@@ -1,9 +1,9 @@
 import 'dart:convert';
 
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/features/mobile/data/announcement_repository.dart';
-import 'package:admin_panel_flutter/src/features/mobile/data/dashboard_repository.dart';
-import 'package:admin_panel_flutter/src/features/mobile/data/idempotency.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/features/mobile/data/announcement_repository.dart';
+import 'package:pos_app/src/features/mobile/data/dashboard_repository.dart';
+import 'package:pos_app/src/features/mobile/data/idempotency.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_http_transport.dart';
@@ -12,9 +12,9 @@ String _json(Object? body) => jsonEncode(body);
 
 void main() {
   group('MobileDashboardRepository', () {
-    test('parses dashboard summary from businessDay payload', () async {
+    test('loads the active selected-shop summary and drops legacy global counts', () async {
       final transport = FakeHttpTransport({
-        'GET /admin/report/dashboard': _json({
+        'GET /cashier/report/daily-dashboard': _json({
           'code': 0,
           'data': {
             'businessDay': {
@@ -68,6 +68,8 @@ void main() {
         ),
       );
       final summary = await repo.loadDashboardSummary();
+      expect(transport.requests.single.uri.queryParameters['scope'], 'shop');
+      expect(transport.requests.single.headers['X-Shop-Id'], '1');
       expect(summary.revenue, 1234.5);
       expect(summary.orderCount, 22);
       expect(summary.paidOrderCount, 20);
@@ -80,16 +82,40 @@ void main() {
       expect(summary.memberRechargeGift, 200.0);
       expect(summary.memberRechargeCount, 6);
       expect(summary.bizStart, DateTime.fromMillisecondsSinceEpoch(1787000000000));
-      expect(summary.settlementWindowLabel, contains('最近已完成结算日'));
+      expect(summary.settlementWindowLabel, contains('当前营业班次'));
       expect(summary.payChannels.length, 2);
       expect(summary.payChannels.first.label, '微信支付');
-      expect(summary.weeklyRepurchase.repurchaseRate, closeTo(0.375, 0.001));
-      expect(summary.weeklyRepurchase.buyers, 120);
-      expect(summary.monthlyRepurchase.repurchasedBuyers, 360);
-      expect(summary.newCustomerRepurchase.newBuyers, 300);
-      expect(summary.newCustomerRepurchase.windowDays, 30);
-      expect(summary.register.sevenDays, 210);
-      expect(summary.register.thisMonth, 640);
+      expect(summary.weeklyRepurchase, isNull);
+      expect(summary.monthlyRepurchase, isNull);
+      expect(summary.newCustomerRepurchase, isNull);
+      expect(summary.register, isNull);
+    });
+
+    test('distinguishes valid zero from missing or wrong-shop summary data',
+        () async {
+      Future<DashboardSummary> load(Map<String, Object?> data) {
+        final transport = FakeHttpTransport({
+          'GET /cashier/report/daily-dashboard': _json({'code': 0, 'data': data}),
+        });
+        return MobileDashboardRepository(AdminApiClient(
+          baseUrl: 'https://example.com',
+          transport: transport,
+          token: 't',
+          shopId: 1,
+        )).loadDashboardSummary();
+      }
+
+      final summary = await load({
+        'shopId': 1,
+        'businessDay': {'todayRevenue': 0},
+      });
+      expect(summary.revenue, 0);
+      expect(summary.register, isNull);
+      await expectLater(load({'shopId': 1}), throwsA(isA<FormatException>()));
+      await expectLater(
+        load({'shopId': 2, 'businessDay': {'todayRevenue': 0}}),
+        throwsA(isA<FormatException>()),
+      );
     });
   });
 

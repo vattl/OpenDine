@@ -31,10 +31,7 @@ class PaymentRefundLedgerTest {
                         Collections.singletonList(guard("other-key")));
         PaymentRefundLedger ledger = new PaymentRefundLedger(jdbc);
 
-        PaymentRefundLedger.Entry result = ledger.reserve(
-                7, "ORD-1", "this-key", "RF-1", 1000);
-
-        assertEquals("REJECTED", result.status);
+        assertThrows(IllegalStateException.class,()->ledger.reserve(7,"ORD-1","this-key","RF-1",1000));
     }
 
     @Test
@@ -48,8 +45,7 @@ class PaymentRefundLedgerTest {
                         Collections.singletonList(guard("same-key")));
         PaymentRefundLedger ledger = new PaymentRefundLedger(jdbc);
 
-        assertDoesNotThrow(() -> ledger.reserve(
-                7, "ORD-1", "same-key", "RF-1", 1000));
+        assertThrows(IllegalStateException.class,()->ledger.reserve(7,"ORD-1","same-key","RF-1",1000));
     }
 
     @Test

@@ -168,6 +168,7 @@
         </view>
       </view>
     </view>
+    <inline-auth-sheet ref="authSheet" />
   </view>
 </template>
 
@@ -199,11 +200,11 @@ export default {
       errorMsg: '',          
       isReceiving: false,
 	  Bearer:"",
-	  app_id:"op61763b8368768d6",
+	  app_id:"",
 	  plate:'',
 	  isPlateVa:false,
 	  identity:'',
-	  token:'1156AC2846FA04790CE48D9715A8FF06',
+	  token:'',
       // 自定义键盘相关
       showProvinceKeyboard: false, // 省份键盘显示状态
       showNumberKeyboard: false,   // 数字字母键盘显示状态
@@ -216,18 +217,16 @@ export default {
     }
   },
   onLoad(options) {
-    // 仅登录后可打开：未登录直接返回
-    const openid = app.globalData.openid || wx.getStorageSync('openid');
-    const userInfo = app.globalData.userInfo || wx.getStorageSync('userInfo') || {};
-    const hasPhone = userInfo.phone && String(userInfo.phone).trim();
-    if (!openid || !hasPhone) {
-      wx.reLaunch({ url: '/pages/my/my' });
-      return;
-    }
-    // 处理页面参数
-    this.loadCouponDetail();
-    // 初始化车牌数组（7位）
+    // 初始化车牌数组（7位），允许未登录正常浏览页面
     this.initPlateNumberArray();
+    const isLogged = app && typeof app.isExplicitlyLoggedIn === 'function'
+      ? app.isExplicitlyLoggedIn()
+      : Boolean(app.globalData.openid || wx.getStorageSync('openid'));
+    const userInfo = app.globalData.userInfo || wx.getStorageSync('userInfo') || {};
+    const hasPhone = userInfo.phone && String(userInfo.phone).trim() && userInfo.phone !== '未绑定手机';
+    if (isLogged && hasPhone) {
+      this.loadCouponDetail();
+    }
   },
   computed: {
     // 优惠券类型文本（适配接口数字类型）
@@ -277,9 +276,9 @@ export default {
 	  return filledLength === 6 || filledLength === 7;
 	},
 	async  fetchUserWhoami() {
-	  // 接口基础配置
+	  // 安全基线：禁止在小程序客户端硬编码第三方停车平台加密密钥，应通过服务端 /parking/** 代理调用
 	  const baseUrl = "https://user-api.4pyun.com/rest/2.0/user/whoami";
-	  const encryptKey = "riegh^ee:w0fok5je5eeS{eecaes1nep"; // 沿用停车券接口加密密钥（实际需按接口要求调整）
+	  const encryptKey = "";
 	
 	    // 1. 处理URL参数（解析原URL中的加密参数，这里还原为明文参数示例，实际需按接口加密规则处理）
 	    const params = {
@@ -325,8 +324,13 @@ export default {
 	},
 	async parkingLogin(){
 		const baseUrl = 'https://user-api.4pyun.com/rest/2.0/user/login'
-		
-		const postData = encryptFull({mobile: app.globalData.userInfo.phone, captcha: this.captchaCode, app_id: this.app_id});
+		const userInfo = app.globalData.userInfo || wx.getStorageSync('userInfo') || {};
+		const mobile = userInfo.phone || '';
+		if (!mobile) {
+			wx.showToast({ title: '请先绑定手机号', icon: 'none' });
+			return;
+		}
+		const postData = encryptFull({mobile, captcha: this.captchaCode, app_id: this.app_id});
 		    
 		
 		// 3. 小程序原生请求（替代 fetch）
@@ -369,9 +373,14 @@ export default {
 	},
 	async sendCaptcha(phone){
 		const baseUrl = 'https://user-api.4pyun.com/rest/2.0/captcha/create'
-		
+		const userInfo = app.globalData.userInfo || wx.getStorageSync('userInfo') || {};
+		const mobile = phone || userInfo.phone || '';
+		if (!mobile) {
+			wx.showToast({ title: '请先绑定手机号', icon: 'none' });
+			return;
+		}
 		const params = {
-		  [encryptFull('mobile')]: encryptFull(app.globalData.userInfo.phone),
+		  [encryptFull('mobile')]: encryptFull(mobile),
 		  [encryptFull('app_id')]: encryptFull(this.app_id)
 		};
 		    
@@ -442,8 +451,11 @@ export default {
 			await this.sendCaptcha();
 			return
 		}
-        console.log(this.Bearer);
-        const encryptKey = "riegh^ee:w0fok5je5eeS{eecaes1nep"; // 加密密钥（必须）
+        const encryptKey = ""; // 安全基线：禁止客户端硬编码停车平台密钥，须经服务端 /parking/** 代理
+        if (!encryptKey || !this.token) {
+          wx.showToast({ title: '停车券服务需经门店服务端配置后使用', icon: 'none' });
+          return;
+        }
         const baseUrl = "https://user-api.4pyun.com/rest/2.0/parking/mcoupon/token/verify";
     
         const params = {
@@ -751,15 +763,23 @@ export default {
         return;
       }
       
-      // 检查是否登录
-      if (!app.globalData.openid) {
-        wx.showToast({
-          title: '请先登录小程序',
-          icon: 'none'
-        });
-        // 这里可以添加跳转到登录页的逻辑
+      // 提交车牌领取停车优惠券时触发两步登录+手机号授权
+      if (this.$refs.authSheet && typeof this.$refs.authSheet.runSubmitAuth === 'function') {
+        this.$refs.authSheet.runSubmitAuth(
+          () => this._doReceiveParkingCoupon(),
+          {
+            loginTitle: '请先微信登录后领取停车券',
+            phoneTitle: '绑定手机号核验停车优惠',
+            phoneDesc: '停车优惠券需通过您的绑定手机号向停车场系统核验并发放。',
+            allowSkipPhone: false,
+          }
+        );
         return;
       }
+      await this._doReceiveParkingCoupon();
+    },
+    async _doReceiveParkingCoupon() {
+      if (!app.globalData.openid) return;
       
       this.isReceiving = true;
 	  testDecrypt();

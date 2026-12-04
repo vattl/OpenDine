@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../cashier_shell/presentation/cashier_tokens.dart';
+export 'cashier_permission_guard.dart';
 
 enum SettingsDestination {
   store('店铺信息', Icons.storefront_outlined, '基础资料·店铺公告·营业日'),
@@ -18,6 +19,7 @@ enum SettingsDestination {
   version('版本管理', Icons.system_update_rounded, '平台策略·灰度发布·升级控制'),
   receivable('挂账管理', Icons.account_balance_wallet_outlined, '授信账户·商业应收·额度管控·对账单',
   ),
+  saasWorkspace('SaaS 工作台', Icons.workspace_premium_outlined, '今日营业·套餐订阅·平台账单'),
   apiConsole('接口调试', Icons.monitor_heart_outlined, '请求日志·响应详情');
 
   const SettingsDestination(this.label, this.icon, this.summary);
@@ -42,6 +44,7 @@ extension SettingsDestinationBackend on SettingsDestination {
     SettingsDestination.coupon => 'coupon',
     SettingsDestination.version => 'app-version',
     SettingsDestination.receivable => 'receivable',
+    SettingsDestination.saasWorkspace => 'saas-workspace',
     SettingsDestination.apiConsole => 'api-console',
   };
 }
@@ -157,7 +160,43 @@ extension SettingsDestinationSections on SettingsDestination {
       SettingsSectionSpec('aging', '账龄分析', Icons.pie_chart_outline),
       SettingsSectionSpec('statement', '流水对账', Icons.history_outlined),
     ],
+    SettingsDestination.saasWorkspace => const [
+      SettingsSectionSpec('dashboard', '今日工作台', Icons.today_outlined),
+      SettingsSectionSpec('plans', '套餐与权益', Icons.workspace_premium_outlined),
+    ],
   };
+
+  /// 根据当前操作员权限动态过滤可见的分区（高危分区仅限 admin:super）。
+  List<SettingsSectionSpec> visibleSections(
+    Set<String> permissions, {
+    bool isSuperAdmin = false,
+  }) {
+    final hasSuper = isSuperAdmin || permissions.contains('admin:super');
+    return sections.where((section) {
+      if (this == SettingsDestination.employee) {
+        if (const {
+          'matrix',
+          'api-permissions',
+          'permission-codes',
+          'policies',
+          'shops',
+        }.contains(section.id)) {
+          return hasSuper;
+        }
+      }
+      if (this == SettingsDestination.store) {
+        if (section.id == 'inheritance') {
+          return hasSuper;
+        }
+      }
+      if (this == SettingsDestination.log) {
+        if (section.id == 'runtime') {
+          return hasSuper;
+        }
+      }
+      return true;
+    }).toList();
+  }
 }
 
 enum SettingsConfigSource {

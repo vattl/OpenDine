@@ -110,4 +110,59 @@ class MemberRechargeServiceTest {
         service.attachMemberPhones(null);
         service.attachMemberPhones(Collections.emptyList());
     }
+
+    private MemberRecharge recordAndCapture(String recharge, String gift) {
+        when(mapper.insert(any(MemberRecharge.class))).thenReturn(1);
+        service.recordAdminSuccess(3, "openid-3", 7, 9, 88L,
+                new BigDecimal(recharge), new BigDecimal(gift), "admin deduction");
+        ArgumentCaptor<MemberRecharge> captor = ArgumentCaptor.forClass(MemberRecharge.class);
+        verify(mapper).insert(captor.capture());
+        return captor.getValue();
+    }
+
+    private static void assertLedger(MemberRecharge saved, String recharge, String gift, String total) {
+        org.junit.jupiter.api.Assertions.assertNotNull(saved.getRecharge_amount());
+        org.junit.jupiter.api.Assertions.assertNotNull(saved.getGift_amount());
+        org.junit.jupiter.api.Assertions.assertNotNull(saved.getTotal_amount());
+        assertEquals(0, new BigDecimal(recharge).compareTo(saved.getRecharge_amount()),
+                "recharge_amount expected " + recharge + " but was " + saved.getRecharge_amount());
+        assertEquals(0, new BigDecimal(gift).compareTo(saved.getGift_amount()),
+                "gift_amount expected " + gift + " but was " + saved.getGift_amount());
+        assertEquals(0, new BigDecimal(total).compareTo(saved.getTotal_amount()),
+                "total_amount expected " + total + " but was " + saved.getTotal_amount());
+    }
+
+    @Test
+    void recordAdminSuccess_pureGiftDeduction_preservesNegativeGiftAndTotal() {
+        MemberRecharge saved = recordAndCapture("0", "-50");
+        assertLedger(saved, "0", "-50", "-50");
+    }
+
+    @Test
+    void recordAdminSuccess_purePrincipalDeduction_keepsPrincipalAndZeroGift() {
+        MemberRecharge saved = recordAndCapture("-30", "0");
+        assertLedger(saved, "-30", "0", "-30");
+    }
+
+    @Test
+    void recordAdminSuccess_mixedNegativeDeduction_keepsBothNegativeAndTotal() {
+        MemberRecharge saved = recordAndCapture("-30", "-20");
+        assertLedger(saved, "-30", "-20", "-50");
+    }
+
+    @Test
+    void recordAdminSuccess_positiveCreditWithNegativeGift_clampsGiftToZero() {
+        MemberRecharge saved = recordAndCapture("100", "-10");
+        assertLedger(saved, "100", "0", "100");
+    }
+
+    @Test
+    void recordAdminSuccess_negativePrincipalWithPositiveGift_rejectsAndDoesNotInsert() {
+        com.lanf.common.ApiException ex = org.junit.jupiter.api.Assertions.assertThrows(
+                com.lanf.common.ApiException.class,
+                () -> service.recordAdminSuccess(3, "openid-3", 7, 9, 88L,
+                        new BigDecimal("-30"), new BigDecimal("20"), "invalid"));
+        assertEquals("INVALID_RECHARGE_AMOUNTS", ex.getErrorCode());
+        verify(mapper, org.mockito.Mockito.never()).insert(any(MemberRecharge.class));
+    }
 }

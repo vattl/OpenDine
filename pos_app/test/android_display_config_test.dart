@@ -1,4 +1,4 @@
-import 'package:admin_panel_flutter/src/core/display_mode.dart';
+import 'package:pos_app/src/core/display_mode.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 

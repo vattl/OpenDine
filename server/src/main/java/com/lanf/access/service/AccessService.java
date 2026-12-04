@@ -714,14 +714,30 @@ public class AccessService {
         m.put("createdAt", a.getCreated_at());
         fillPerson(m, "operator", a.getOperator_id(), adminIndex);
         fillPerson(m, "authorizer", a.getAuthorizer_id(), adminIndex);
+        if (m.get("approvalNo") != null) {
+            m.put("approvalCode", m.get("approvalNo"));
+        }
+        if (a.getOperator_id() != null && a.getOperator_id() > 0) {
+            m.put("requesterId", a.getOperator_id());
+        }
+        if (m.get("operatorName") != null) {
+            m.put("requesterName", m.get("operatorName"));
+        }
+        if (a.getAuthorizer_id() != null && a.getAuthorizer_id() > 0) {
+            m.put("approverId", a.getAuthorizer_id());
+        }
+        if (m.get("authorizerName") != null) {
+            m.put("approverName", m.get("authorizerName"));
+        }
         return m;
     }
 
     private void fillPerson(Map<String, Object> m, String prefix, Integer adminId, Map<Integer, Admin> adminIndex) {
-        if (adminId == null) return;
+        if (adminId == null || adminId <= 0) return;
         Admin admin = adminIndex.get(adminId);
         if (admin == null) return;
-        String name = admin.getRealName() != null ? admin.getRealName() : admin.getUserName();
+        String realName = admin.getRealName() != null ? admin.getRealName().trim() : "";
+        String name = !realName.isEmpty() ? realName : admin.getUserName();
         m.put(prefix + "Name", name);
         m.put(prefix + "WorkNo", admin.getWorkNo());
     }

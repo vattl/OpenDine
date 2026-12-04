@@ -1,7 +1,6 @@
 # 合并到你项目的 application.yml 或作为 profile: zsq
+# 注意：各门店运力账号与密码请通过管理后台 PUT /admin/takeout/platforms/{id} 配置（AES-256-GCM 加密落库），勿在 YAML 中配置明文凭据
 zsq:
   api-base: https://zsq.wlhulian.com/api
-  username: 你的手机号
-  password: 你的密码
   role: merchant          # merchant | partner
   login-mode: password    # password | sms

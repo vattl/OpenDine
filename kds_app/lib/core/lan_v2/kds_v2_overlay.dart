@@ -246,20 +246,40 @@ List<KdsV2Line> applyOverlaysToLines(
   if (overlays.isEmpty) return lines.toList(growable: false);
 
   final overlaysByDetail = <int, List<KdsV2OptimisticOverlay>>{};
+  final overlaysByOrder = <int, List<KdsV2OptimisticOverlay>>{};
   for (final overlay in overlays) {
     final detailId = overlay.detailId;
     if (detailId != null && detailId > 0) {
       overlaysByDetail.putIfAbsent(detailId, () => []).add(overlay);
     }
+    for (final id in overlay.target.detailIds) {
+      if (id > 0 && id != detailId) {
+        overlaysByDetail.putIfAbsent(id, () => []).add(overlay);
+      }
+    }
+    final orderId = overlay.orderId;
+    if (detailId == null &&
+        overlay.target.detailIds.isEmpty &&
+        orderId != null &&
+        orderId > 0) {
+      overlaysByOrder.putIfAbsent(orderId, () => []).add(overlay);
+    }
   }
 
-  if (overlaysByDetail.isEmpty) return lines.toList(growable: false);
+  if (overlaysByDetail.isEmpty && overlaysByOrder.isEmpty) {
+    return lines.toList(growable: false);
+  }
 
   final result = <KdsV2Line>[];
 
   for (final line in lines) {
-    final lineOverlays = overlaysByDetail[line.detailId];
-    if (lineOverlays == null || lineOverlays.isEmpty) {
+    final detailOverlays = overlaysByDetail[line.detailId];
+    final orderOverlays = overlaysByOrder[line.orderId];
+    final lineOverlays = [
+      if (detailOverlays != null) ...detailOverlays,
+      if (orderOverlays != null) ...orderOverlays,
+    ];
+    if (lineOverlays.isEmpty) {
       result.add(line);
       continue;
     }
@@ -281,6 +301,7 @@ List<KdsV2Line> applyOverlaysToLines(
       final optimisticQueues = <String, KdsOverlayStatus>{};
       final optimisticCommandIds = <String, String>{};
 
+      var completedAtMs = _int(line.raw['completed_at_ms']);
       for (final o in lineOverlays) {
         final qty = (o.quantity != null && o.quantity! > 0)
             ? o.quantity!
@@ -303,8 +324,18 @@ List<KdsV2Line> applyOverlaysToLines(
               readyRemaining = (readyRemaining - qty).clamp(cookRemaining, activeQuantity);
               optimisticQueues['done'] = o.status;
               optimisticCommandIds['done'] = o.commandId;
+              final ts = o.createdAt.millisecondsSinceEpoch;
+              if (ts > completedAtMs) completedAtMs = ts;
               break;
           }
+        } else if (o.commandType == KdsV2CommandType.completeOrder) {
+          prepRemaining = 0;
+          cookRemaining = 0;
+          readyRemaining = 0;
+          optimisticQueues['done'] = o.status;
+          optimisticCommandIds['done'] = o.commandId;
+          final ts = o.createdAt.millisecondsSinceEpoch;
+          if (ts > completedAtMs) completedAtMs = ts;
         } else if (o.commandType == KdsV2CommandType.revokeItem) {
           switch (o.fromQueue) {
             case 'done':
@@ -330,6 +361,9 @@ List<KdsV2Line> applyOverlaysToLines(
       updatedRaw['prep_remaining'] = prepRemaining;
       updatedRaw['cook_remaining'] = cookRemaining;
       updatedRaw['ready_remaining'] = readyRemaining;
+      if (completedAtMs > 0) {
+        updatedRaw['completed_at_ms'] = completedAtMs;
+      }
 
       result.add(KdsV2Line(
         detailId: line.detailId,

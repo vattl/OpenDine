@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 abstract final class AppConfig {
-  static const productionApiBaseUrl = 'https://www.laofei.com.cn';
+  static const productionApiBaseUrl = 'https://api.opendine.example.com';
   static const debugApiBaseUrl = 'http://127.0.0.1:18080';
   static const environment = String.fromEnvironment(
     'APP_ENV',

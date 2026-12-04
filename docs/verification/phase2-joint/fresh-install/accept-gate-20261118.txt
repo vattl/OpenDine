@@ -1,0 +1,28 @@
+WORK GATE: FAIL
+- audit plan sub-gate failed: AUDIT PLAN GATE: BLOCKED
+- AUDIT_PLAN.md: Audit Execution Status must be PASS
+- AUDIT_PLAN.md: Remediation Cycle must be CLEAR
+- AUDIT_PLAN.md: Final Audit Decision must be APPROVED
+- AGENT_PLAN.md Aggregation Status must be PASS
+- execution discipline sub-gate failed: EXECUTION DISCIPLINE GATE: BLOCKED
+- T01: TDD status must be PASS
+- TDD_CYCLE_REPORT.md: TDD Decision must be PASS
+- TASK_AGENT_LEDGER.md: Task Agent Decision must be PASS
+- TDD_CYCLE_REPORT.md: path must be resolved
+- T01 Implementer Receipt: path must be resolved
+- T01: implementer Self Review must be PASS
+- T01: task-agent status must be PASS
+- T01 SPEC_COMPLIANCE review: path must be resolved
+- T01 CODE_QUALITY review: path must be resolved
+- T01: implementer, spec reviewer and quality reviewer must be distinct
+- workflow diagnosis sub-gate failed: WORKFLOW DIAGNOSIS GATE: BLOCKED
+- missing or empty WORKFLOW_DIAGNOSIS.md
+- Security Gate must be PASS for acceptance
+- Test Gate must be PASS for acceptance
+- Independent Review must be PASS for acceptance
+- Third Party Audit must be PASS for acceptance
+- Acceptance must be ACCEPTED for acceptance
+- SECURITY_AUDIT.md Security Decision must be APPROVED
+- SECURITY_AUDIT.md Secret Scan must be PASS or NOT_APPLICABLE
+- SECURITY_AUDIT.md SAST must be PASS or NOT_APPLICABLE
+- missing or empty acceptance evidence: ACCEPTANCE_REPORT.md

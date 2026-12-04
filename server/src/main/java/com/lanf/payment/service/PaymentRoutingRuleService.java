@@ -153,8 +153,10 @@ public class PaymentRoutingRuleService {
         String channel = body.get("channel") != null ? body.get("channel").toString() : PaymentChannels.WECHAT;
         double paidYuan = body.get("paidYuan") instanceof Number ? ((Number) body.get("paidYuan")).doubleValue() : 0.0;
         String diningType = body.get("diningType") != null ? body.get("diningType").toString() : "";
+        String platform = body.get("platform") != null ? body.get("platform").toString() : "";
 
         PaymentRoutingContext ctx = new PaymentRoutingContext(sid, paidYuan, diningType, null);
+        ctx.platform = platform;
 
         if (body.get("goodsItems") instanceof List) {
             @SuppressWarnings("unchecked")
@@ -183,6 +185,7 @@ public class PaymentRoutingRuleService {
         out.put("channel", channel);
         out.put("inputPaidYuan", paidYuan);
         out.put("inputDiningType", diningType);
+        out.put("inputPlatform", platform);
         out.put("inputGoodsCount", ctx.goodsItems.size());
         if (matchedRule != null) {
             out.put("matched", true);

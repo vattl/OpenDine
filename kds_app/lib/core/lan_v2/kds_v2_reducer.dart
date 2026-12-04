@@ -61,7 +61,7 @@ class KdsV2State {
   /// 代表“本次未能刷新”，显式离线（未连接）时快照仍可信，不阻断离线划菜；
   /// 仅“已连接但同步异常”（协议损坏/半连接）时锁定写入。
   bool get canMutate =>
-      lines.isNotEmpty && !loading && (error == null || !connected);
+      lines.isNotEmpty && !loading && !isStale && (error == null || !connected);
   factory KdsV2State.fromBootstrap(KdsV2Bootstrap value,
           {bool connected = false, int pendingSyncCount = 0}) =>
       KdsV2State(

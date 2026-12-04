@@ -1,13 +1,13 @@
 import 'dart:convert';
 
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/features/cashier_bills/data/real_cashier_bill_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_printing/data/unified_print_service.dart';
-import 'package:admin_panel_flutter/src/features/cashier_printing/domain/unified_print_models.dart';
-import 'package:admin_panel_flutter/src/features/cashier_shift/data/real_cashier_shift_repository.dart';
-import 'package:admin_panel_flutter/src/features/pos/data/real_pos_repository.dart';
-import 'package:admin_panel_flutter/src/features/pos/data/pos_repository.dart';
-import 'package:admin_panel_flutter/src/features/pos/domain/pos_models.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/features/cashier_bills/data/real_cashier_bill_repository.dart';
+import 'package:pos_app/src/features/cashier_printing/data/unified_print_service.dart';
+import 'package:pos_app/src/features/cashier_printing/domain/unified_print_models.dart';
+import 'package:pos_app/src/features/cashier_shift/data/real_cashier_shift_repository.dart';
+import 'package:pos_app/src/features/pos/data/real_pos_repository.dart';
+import 'package:pos_app/src/features/pos/data/pos_repository.dart';
+import 'package:pos_app/src/features/pos/domain/pos_models.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fake_http_transport.dart';

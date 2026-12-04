@@ -4,6 +4,9 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.lanf.entity.UserSubscribeQuota;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Result;
+import org.apache.ibatis.annotations.Results;
+import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
 /**
@@ -11,6 +14,24 @@ import org.apache.ibatis.annotations.Update;
  */
 @Mapper
 public interface UserSubscribeQuotaMapper extends BaseMapper<UserSubscribeQuota> {
+
+    /** 锁定本次结果对应的额度；无模板旧入口仅匹配历史空模板，不借用其他模板。 */
+    @Select("<script>SELECT * FROM t_user_subscribe_quota " +
+            "WHERE openid = #{openid} AND scene_code = #{sceneCode} " +
+            "<choose><when test=\"templateId != null and templateId != ''\">" +
+            "AND template_id = #{templateId}</when>" +
+            "<otherwise>AND (template_id IS NULL OR template_id = '')</otherwise></choose> " +
+            "FOR UPDATE</script>")
+    @Results({
+            @Result(column = "id", property = "id", id = true),
+            @Result(column = "openid", property = "openid"),
+            @Result(column = "scene_code", property = "scene_code"),
+            @Result(column = "template_id", property = "template_id"),
+            @Result(column = "available_quota", property = "available_quota")
+    })
+    UserSubscribeQuota selectForSendResult(@Param("openid") String openid,
+                                          @Param("sceneCode") String sceneCode,
+                                          @Param("templateId") String templateId);
 
     /**
      * 用户同意授权：若存在则可用额度+1、accept_count+1，更新 last_authorized_at
@@ -44,23 +65,48 @@ public interface UserSubscribeQuotaMapper extends BaseMapper<UserSubscribeQuota>
                      @Param("banStatus") int banStatus);
 
     /**
-     * 消耗一次额度：扣减1并更新 last_sent_at
+     * 无模板旧入口：仅消耗历史空模板额度，不影响同场景的具名模板
      */
     @Update("UPDATE t_user_subscribe_quota " +
             "SET available_quota = GREATEST(0, available_quota - 1), " +
             "last_sent_at = NOW(), " +
             "updated_at = NOW() " +
-            "WHERE openid = #{openid} AND scene_code = #{sceneCode} AND available_quota > 0")
+            "WHERE openid = #{openid} AND scene_code = #{sceneCode} " +
+            "AND (template_id IS NULL OR template_id = '') AND available_quota > 0")
     int decrementQuota(@Param("openid") String openid,
                        @Param("sceneCode") String sceneCode);
 
     /**
-     * 遇到 43101（额度不足或用户拒收）：校准配额归零
+     * 精确按模板消耗一次额度：扣减1并更新 last_sent_at
+     */
+    @Update("UPDATE t_user_subscribe_quota " +
+            "SET available_quota = GREATEST(0, available_quota - 1), " +
+            "last_sent_at = NOW(), " +
+            "updated_at = NOW() " +
+            "WHERE openid = #{openid} AND scene_code = #{sceneCode} AND template_id = #{templateId} AND available_quota > 0")
+    int decrementQuotaByTemplate(@Param("openid") String openid,
+                                 @Param("sceneCode") String sceneCode,
+                                 @Param("templateId") String templateId);
+
+    /**
+     * 无模板旧入口遇到 43101：仅校准历史空模板额度
      */
     @Update("UPDATE t_user_subscribe_quota " +
             "SET available_quota = 0, " +
             "updated_at = NOW() " +
-            "WHERE openid = #{openid} AND scene_code = #{sceneCode}")
+            "WHERE openid = #{openid} AND scene_code = #{sceneCode} " +
+            "AND (template_id IS NULL OR template_id = '')")
     int resetQuotaToZero(@Param("openid") String openid,
                          @Param("sceneCode") String sceneCode);
+
+    /**
+     * 精确按模板校准配额归零
+     */
+    @Update("UPDATE t_user_subscribe_quota " +
+            "SET available_quota = 0, " +
+            "updated_at = NOW() " +
+            "WHERE openid = #{openid} AND scene_code = #{sceneCode} AND template_id = #{templateId}")
+    int resetQuotaToZeroByTemplate(@Param("openid") String openid,
+                                   @Param("sceneCode") String sceneCode,
+                                   @Param("templateId") String templateId);
 }

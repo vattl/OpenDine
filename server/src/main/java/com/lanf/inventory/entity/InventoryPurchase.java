@@ -37,6 +37,8 @@ public class InventoryPurchase {
     /** 审核记录 JSON */
     private String audit_json;
 
+    private String command_key;
+    private String command_hash;
     private Integer created_by;
 
     private LocalDateTime created_at;

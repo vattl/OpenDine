@@ -51,8 +51,14 @@ class DashboardReport {
       ),
       successRechargeTotal: _double(
         businessDay['successRechargeTotal'] ??
+            businessDay['todayMemberRechargeTotal'] ??
+            businessDay['todayMemberRechargePrincipal'] ??
+            businessDay['todayMemberRechargeAmount'] ??
             businessDay['memberRechargeSuccessAmount'] ??
-            json['successRechargeTotal'],
+            json['successRechargeTotal'] ??
+            json['todayMemberRechargeTotal'] ??
+            json['todayMemberRechargePrincipal'] ??
+            json['todayMemberRechargeAmount'],
       ),
       pendingTakeoutCount: _int(
         businessDay['pendingTakeoutCount'] ?? json['pendingTakeoutCount'],

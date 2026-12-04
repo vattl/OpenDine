@@ -43,6 +43,11 @@
     <view class="save-wrap">
       <button class="save-btn" @click="save">保存</button>
     </view>
+    <inline-auth-sheet
+      ref="authSheet"
+      @login-success="loadUser"
+      @success="loadUser"
+    />
   </view>
 </template>
 
@@ -95,10 +100,11 @@ export default {
   methods: {
     staticUrl,
     loadUser() {
+      const isLogged = app && typeof app.isExplicitlyLoggedIn === 'function'
+        ? app.isExplicitlyLoggedIn()
+        : Boolean(app && app.globalData && app.globalData.isLogin && app.globalData.openid);
       const openid = app.globalData.openid;
-      if (!openid) {
-        wx.showToast({ title: '请先登录', icon: 'none' });
-        setTimeout(() => wx.navigateBack(), 1500);
+      if (!isLogged || !openid) {
         return;
       }
       const cached = app.globalData.userInfo;
@@ -136,6 +142,17 @@ export default {
       if (!avatarUrl) return;
       this.avatarLoadError = false;
       this.form.avatar = avatarUrl;
+      if (this.$refs.authSheet && typeof this.$refs.authSheet.runSubmitAuth === 'function') {
+        this.$refs.authSheet.runSubmitAuth(
+          () => this.uploadAvatar(avatarUrl),
+          {
+            loginTitle: '请先登录后上传头像',
+            phoneTitle: '绑定手机号同步会员资料',
+            skipPhoneText: '暂不绑定，继续上传头像',
+          }
+        );
+        return;
+      }
       this.uploadAvatar(avatarUrl);
     },
     onAvatarError() {
@@ -199,16 +216,27 @@ export default {
       });
     },
     save() {
-      const openid = app.globalData.openid;
-      if (!openid) {
-        wx.showToast({ title: '请先登录', icon: 'none' });
-        return;
-      }
       const name = (this.form.name || '').trim();
       if (name.length < 1 || name.length > 10) {
         wx.showToast({ title: '昵称长度为 1～10 个字符', icon: 'none' });
         return;
       }
+      if (this.$refs.authSheet && typeof this.$refs.authSheet.runSubmitAuth === 'function') {
+        this.$refs.authSheet.runSubmitAuth(
+          () => this._doSaveProfile(name),
+          {
+            loginTitle: '请先登录后保存资料',
+            phoneTitle: '绑定手机号同步会员权益',
+            skipPhoneText: '暂不绑定，继续保存资料',
+          }
+        );
+        return;
+      }
+      this._doSaveProfile(name);
+    },
+    _doSaveProfile(name) {
+      const openid = app.globalData.openid;
+      if (!openid) return;
       const payload = { openid, name: name };
       if (this.form.birthday && !this.initialBirthday) payload.birthday = this.form.birthday;
       wx.showLoading({ title: '保存中...', mask: true });

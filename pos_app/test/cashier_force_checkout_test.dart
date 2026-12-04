@@ -1,10 +1,10 @@
 import 'dart:convert';
 
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/features/pos/data/real_pos_repository.dart';
-import 'package:admin_panel_flutter/src/features/pos/domain/pos_models.dart';
-import 'package:admin_panel_flutter/src/features/pos/presentation/occupied_table_view.dart';
-import 'package:admin_panel_flutter/src/features/tables/domain/dining_table.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/features/pos/data/real_pos_repository.dart';
+import 'package:pos_app/src/features/pos/domain/pos_models.dart';
+import 'package:pos_app/src/features/pos/presentation/occupied_table_view.dart';
+import 'package:pos_app/src/features/tables/domain/dining_table.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -145,6 +145,68 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(forceCheckoutTapped, isTrue);
+    });
+
+    testWidgets('OccupiedTableView renders occupied-sync-wechat-button and triggers callback', (tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final table = DiningTable.fromJson({'number': 'A08', 'status': 1});
+
+      final order = PosOrder.fromJson({
+        'id': 1,
+        'order_no': 'ORD20261102224713115',
+        'table_number': 'A08',
+        'diners': 3,
+        'total': 188.0,
+      });
+
+      var syncWechatTapped = false;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OccupiedTableView(
+              workspace: PosWorkspace(
+                table: table,
+                categories: const [],
+                dishes: const [],
+                paymentMethods: const [],
+                currentOrder: order,
+              ),
+              busy: false,
+              onBack: () {},
+              onAddDishes: ([_]) {},
+              onMerge: () {},
+              onTransfer: ([_]) {},
+              onClear: () {},
+              onRefund: (_) {},
+              onGift: (_) {},
+              onDiscount: ([_]) {},
+              onForceCheckout: ([_]) {},
+              onSyncWechat: ([_]) {
+                syncWechatTapped = true;
+              },
+              onPrintReceipt: (_, [_]) {},
+              paymentMethods: const [],
+              onCheckout: (_) {},
+              onBalanceCheckout: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final syncBtn = find.byKey(const Key('occupied-sync-wechat-button'));
+      expect(syncBtn, findsOneWidget);
+      expect(find.text('微信对账'), findsOneWidget);
+
+      await tester.tap(syncBtn);
+      await tester.pumpAndSettle();
+
+      expect(syncWechatTapped, isTrue);
     });
   });
 }

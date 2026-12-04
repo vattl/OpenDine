@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../../core/admin_api_client.dart';
 
 import 'package:flutter/material.dart';
 
@@ -8,6 +9,7 @@ import '../../pos/presentation/pos_auth_dialog.dart';
 import '../../pos/presentation/pos_notice_dialog.dart';
 import '../data/table_repository.dart';
 import '../domain/dining_table.dart';
+import '../domain/payment_reminder.dart';
 import '../domain/takeout_dispatch_alert.dart';
 import '../domain/takeout_delivery.dart';
 import 'takeout_delivery_panel.dart';
@@ -26,7 +28,8 @@ Future<bool> showFulfillmentOrderDetail({
     String? reason,
     String? account,
     String? password,
-  })? onManualRefund,
+  })?
+  onManualRefund,
   void Function(String orderNo)? onNavigateToBillRefund,
   Stream<TakeoutDispatchAlert>? dispatchAlerts,
 }) async {
@@ -63,13 +66,10 @@ Future<bool> showFulfillmentOrderDetail({
     },
     transitionBuilder: (context, animation, secondaryAnimation, child) {
       return SlideTransition(
-        position: Tween<Offset>(
-          begin: const Offset(1, 0),
-          end: Offset.zero,
-        ).animate(CurvedAnimation(
-          parent: animation,
-          curve: Curves.easeOutCubic,
-        )),
+        position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
+            .animate(
+              CurvedAnimation(parent: animation, curve: Curves.easeOutCubic),
+            ),
         child: child,
       );
     },
@@ -101,7 +101,8 @@ class _FulfillmentOrderDetailPage extends StatefulWidget {
     String? reason,
     String? account,
     String? password,
-  })? onManualRefund;
+  })?
+  onManualRefund;
   final void Function(String orderNo)? onNavigateToBillRefund;
   final Stream<TakeoutDispatchAlert>? dispatchAlerts;
   final VoidCallback? onChanged;
@@ -121,6 +122,9 @@ class _FulfillmentOrderDetailPageState
   StreamSubscription<TakeoutDispatchAlert>? dispatchAlertSubscription;
   TakeoutDeliverySnapshot? liveDelivery;
   Object? liveDeliveryError;
+  PaymentReminderStatus? liveReminderStatus;
+  bool sendingReminder = false;
+  bool showFullPhone = false;
 
   @override
   void initState() {
@@ -157,13 +161,31 @@ class _FulfillmentOrderDetailPageState
         deliveryError = error;
       }
     }
+    delivery =
+        delivery?.preserveCancellationRead(liveDelivery) ??
+        (liveDelivery?.clientCancellationReadRequired == true
+            ? liveDelivery
+            : null);
     liveDelivery = delivery;
     liveDeliveryError = deliveryError;
+    PaymentReminderStatus? reminderStatus;
+    if (detail.order.status == FulfillmentStatus.pendingPayment &&
+        detail.order.orderNo.trim().isNotEmpty) {
+      try {
+        reminderStatus = await widget.repository.loadPaymentReminderStatus(
+          detail.order.orderNo,
+        );
+      } catch (_) {
+        reminderStatus = null;
+      }
+    }
+    liveReminderStatus = reminderStatus;
     if (mounted) _scheduleTrackingRefresh(order, delivery);
     return _FulfillmentDialogData(
       detail: detail,
       delivery: delivery,
       deliveryError: deliveryError,
+      reminderStatus: reminderStatus,
     );
   }
 
@@ -194,7 +216,7 @@ class _FulfillmentOrderDetailPageState
       if (!mounted) return;
       if (next != null) {
         setState(() {
-          liveDelivery = next;
+          liveDelivery = next.preserveCancellationRead(liveDelivery);
           liveDeliveryError = null;
         });
       }
@@ -207,7 +229,7 @@ class _FulfillmentOrderDetailPageState
   }
 
   Future<void> _update(FulfillmentOrder order, FulfillmentStatus status) async {
-    if (updating) return;
+    if (!widget.canUpdate || updating) return;
     setState(() => updating = true);
     try {
       await widget.repository.updateFulfillmentStatus(order, status);
@@ -236,9 +258,27 @@ class _FulfillmentOrderDetailPageState
     bool repeatCompleted = false,
   }) async {
     final repository = widget.repository;
-    if (updating || repository is! TakeoutDeliveryRepository) return;
+    if (!widget.canUpdate ||
+        updating ||
+        repository is! TakeoutDeliveryRepository)
+      return;
     setState(() => updating = true);
     try {
+      final read = await (repository as TakeoutDeliveryRepository)
+          .loadTakeoutDelivery(order);
+      if (!mounted) return;
+      final latest = read?.preserveCancellationRead(liveDelivery);
+      if ((latest == null &&
+              (redispatch || liveDelivery?.cancellation != null)) ||
+          latest?.cancellationPending == true ||
+          (redispatch && latest?.canRedispatch != true) ||
+          (!redispatch && latest != null && !latest.canInitialDispatch)) {
+        if (latest != null)
+          setState(
+            () => liveDelivery = latest.preserveCancellationRead(liveDelivery),
+          );
+        return;
+      }
       final delivery = await (repository as TakeoutDeliveryRepository)
           .dispatchTakeoutRider(order, redispatch: redispatch);
       changed = true;
@@ -268,18 +308,38 @@ class _FulfillmentOrderDetailPageState
 
   Future<void> _cancelDelivery(FulfillmentOrder order) async {
     final repository = widget.repository;
-    if (updating || repository is! TakeoutDeliveryRepository) return;
+    if (!widget.canUpdate ||
+        updating ||
+        repository is! TakeoutDeliveryRepository)
+      return;
     final confirmed = await showPosNotice(
       context,
       title: '取消配送订单',
-      message: '取消后骑手将停止配送，平台可能收取责任费用。确定取消当前配送订单吗？',
+      message: '确认向配送平台申请取消？提交后需等待平台确认；确认前骑手可能继续配送。平台可能收取责任费用。取消配送不会自动取消订单或退款。',
       tone: PosNoticeTone.warning,
       primaryLabel: '确认取消',
       secondaryLabel: '暂不取消',
     );
-    if (!mounted || !confirmed || updating) return;
+    if (!mounted ||
+        !confirmed ||
+        updating ||
+        !widget.canUpdate ||
+        liveDelivery?.canCancel != true)
+      return;
     setState(() => updating = true);
+    TakeoutDeliverySnapshot? before;
+    var submitted = false;
     try {
+      final latest = await (repository as TakeoutDeliveryRepository)
+          .loadTakeoutDelivery(order);
+      if (!mounted) return;
+      if (latest == null) throw StateError('未能核对配送状态，请先刷新');
+      final current = latest.preserveCancellationRead(liveDelivery);
+      setState(() => liveDelivery = current);
+      if (!current.canCancel) return;
+      before = current;
+      submitted = true;
+      setState(() => liveDelivery = current.requireCancellationRead());
       final delivery = await (repository as TakeoutDeliveryRepository)
           .cancelTakeoutDelivery(order);
       changed = true;
@@ -289,17 +349,37 @@ class _FulfillmentOrderDetailPageState
         liveDelivery = delivery;
         liveDeliveryError = null;
       });
-      _scheduleTrackingRefresh(order, delivery);
     } catch (error) {
+      if (!mounted) return;
+      final denied =
+          error is ApiException &&
+          (error.statusCode == 401 ||
+              error.statusCode == 403 ||
+              error.code == 401 ||
+              error.code == 403);
+      if (submitted && !denied) {
+        setState(() {
+          liveDelivery = (liveDelivery ?? before)?.requireCancellationRead();
+          liveDeliveryError = error;
+        });
+        await _refreshTrackingSilently(order);
+      } else if (denied && before != null) {
+        setState(() => liveDelivery = before);
+      }
       if (!mounted) return;
       await showPosNotice(
         context,
-        title: '取消配送失败',
-        message: '$error'.replaceFirst('Exception: ', ''),
-        tone: PosNoticeTone.error,
+        title: submitted && !denied ? '取消结果待确认' : '取消配送失败',
+        message: submitted && !denied
+            ? '请求响应未确认，请刷新配送状态。请勿重复申请或重新叫骑手。'
+            : '$error'.replaceFirst('Exception: ', ''),
+        tone: PosNoticeTone.warning,
       );
     } finally {
-      if (mounted) setState(() => updating = false);
+      if (mounted) {
+        setState(() => updating = false);
+        _scheduleTrackingRefresh(order, liveDelivery);
+      }
     }
   }
 
@@ -416,6 +496,84 @@ class _FulfillmentOrderDetailPageState
     }
   }
 
+  Future<void> _sendPaymentReminder(
+    FulfillmentOrderDetail detail,
+    PaymentReminderStatus status,
+  ) async {
+    if (updating || sendingReminder) return;
+    if (!status.templateConfigured) {
+      await showPosNotice(
+        context,
+        title: '待支付提醒模板未配置',
+        message: '请到「设置 → 通知模板」填写并启用 ORDER_UNPAID 场景模板后再发送。',
+        tone: PosNoticeTone.error,
+      );
+      return;
+    }
+    if (!status.hasSubscribeQuota) {
+      final contact = status.hasPhone
+          ? (showFullPhone ? status.fullPhone : status.maskedPhone)
+          : '未留手机号';
+      final tableTip = status.tableNumber.isNotEmpty
+          ? '（桌号 ${status.tableNumber}）'
+          : '';
+      await showPosNotice(
+        context,
+        title: '顾客未开启待支付提醒',
+        message: '微信不允许向未订阅顾客推送，请直接电话联系：$contact$tableTip。',
+        tone: PosNoticeTone.warning,
+      );
+      return;
+    }
+    final nextAttempt = status.sentCount + 1;
+    final confirmed = await showPosNotice(
+      context,
+      title: '向顾客发送待支付提醒？',
+      message:
+          '将通过微信服务通知提醒顾客完成订单 ${detail.order.orderNo}（¥${detail.order.amount.toStringAsFixed(2)}）的支付，点击消息直接进入订单支付页。\n'
+          '这是第 $nextAttempt 次催付，本单最多 ${status.maxCount} 次。',
+      tone: PosNoticeTone.info,
+      primaryLabel: '发送提醒',
+      secondaryLabel: '取消',
+    );
+    if (!mounted || !confirmed) return;
+
+    setState(() => sendingReminder = true);
+    try {
+      final result = await widget.repository.sendPaymentReminder(
+        detail.order.orderNo,
+      );
+      if (!mounted) return;
+      if (result.status != null) {
+        setState(() => liveReminderStatus = result.status);
+      } else {
+        final refreshed = await widget.repository.loadPaymentReminderStatus(
+          detail.order.orderNo,
+        );
+        if (mounted && refreshed != null) {
+          setState(() => liveReminderStatus = refreshed);
+        }
+      }
+      if (!mounted) return;
+      await showPosNotice(
+        context,
+        title: result.success ? '已发送待支付提醒' : '催付提醒未发送',
+        message: result.message,
+        tone: result.success ? PosNoticeTone.success : PosNoticeTone.warning,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      await showPosNotice(
+        context,
+        title: '发送催付提醒失败',
+        message: '$error'.replaceFirst('Exception: ', ''),
+        tone: PosNoticeTone.error,
+      );
+    } finally {
+      if (mounted) setState(() => sendingReminder = false);
+    }
+  }
+
   void _close() => Navigator.of(context).pop(changed);
 
   @override
@@ -430,19 +588,55 @@ class _FulfillmentOrderDetailPageState
         final detail = data?.detail;
         final delivery = liveDelivery;
         final deliveryError = liveDeliveryError;
+        final reminderStatus = liveReminderStatus ?? data?.reminderStatus;
         final actions = <Widget>[
           CashierActionButton(
             label: '关闭',
             variant: CashierActionButtonVariant.secondary,
-            onPressed: updating ? null : _close,
+            onPressed: (updating || sendingReminder) ? null : _close,
           ),
+          if (detail != null &&
+              !widget.canUpdate &&
+              detail.order.type == FulfillmentType.takeout)
+            CashierActionButton(
+              key: const Key('takeout-refresh-cancellation-button'),
+              label: '刷新配送状态',
+              onPressed: refreshingTracking
+                  ? null
+                  : () => _refreshTrackingSilently(detail.order),
+            ),
+          if (detail != null &&
+              widget.canUpdate &&
+              detail.order.status == FulfillmentStatus.pendingPayment &&
+              reminderStatus != null &&
+              reminderStatus.eligible)
+            CashierActionButton(
+              key: const Key('fulfillment-payment-reminder-button'),
+              label: sendingReminder
+                  ? '发送中'
+                  : reminderStatus.reachedMaxCount
+                  ? '已达上限 (${reminderStatus.sentCount}/${reminderStatus.maxCount})'
+                  : reminderStatus.inCooldown
+                  ? '${reminderStatus.nextAllowedAt.isNotEmpty ? reminderStatus.nextAllowedAt : '冷却中'} 可再次催付'
+                  : '催付提醒',
+              variant: CashierActionButtonVariant.secondary,
+              icon: Icons.notifications_active_outlined,
+              onPressed: (updating ||
+                      sendingReminder ||
+                      reminderStatus.reachedMaxCount ||
+                      reminderStatus.inCooldown)
+                  ? null
+                  : () => _sendPaymentReminder(detail, reminderStatus),
+            ),
           if (detail != null && widget.canUpdate)
             if (detail.order.status == FulfillmentStatus.pendingPayment &&
                 widget.onCheckout != null)
               CashierActionButton(
                 key: const Key('fulfillment-checkout-button'),
                 label: updating ? '结账中' : '结账',
-                onPressed: updating ? null : () => _checkout(detail),
+                onPressed: (updating || sendingReminder)
+                    ? null
+                    : () => _checkout(detail),
               )
             else
               ..._statusActions(
@@ -517,6 +711,10 @@ class _FulfillmentOrderDetailPageState
                     detail: detail!,
                     delivery: delivery,
                     deliveryError: deliveryError,
+                    reminderStatus: reminderStatus,
+                    showFullPhone: showFullPhone,
+                    onToggleFullPhone: () =>
+                        setState(() => showFullPhone = !showFullPhone),
                   ),
                 },
               ),
@@ -534,17 +732,11 @@ class _FulfillmentOrderDetailPageState
                       horizontal: 20,
                       vertical: 12,
                     ),
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      reverse: true,
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.end,
-                        mainAxisSize: MainAxisSize.min,
-                        children: actions
-                            .expand((action) => [const SizedBox(width: 12), action])
-                            .skip(1)
-                            .toList(),
-                      ),
+                    child: Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: 12,
+                      runSpacing: 10,
+                      children: actions,
                     ),
                   ),
                 ),
@@ -565,6 +757,24 @@ class _FulfillmentOrderDetailPageState
         (order.status == FulfillmentStatus.completed &&
             order.type != FulfillmentType.takeout)) {
       return const [];
+    }
+    if (order.type == FulfillmentType.takeout &&
+        delivery?.cancellation != null) {
+      return [
+        CashierActionButton(
+          key: const Key('takeout-refresh-cancellation-button'),
+          label: '刷新配送状态',
+          onPressed: updating ? null : () => _refreshTrackingSilently(order),
+        ),
+        if (delivery!.canRedispatch)
+          CashierActionButton(
+            key: const Key('takeout-dispatch-rider-button'),
+            label: '重新叫骑手',
+            onPressed: updating
+                ? null
+                : () => _dispatchRider(order, redispatch: true),
+          ),
+      ];
     }
     final receiving = order.receivingStatus.toLowerCase();
     if (receiving.isEmpty ||
@@ -592,7 +802,7 @@ class _FulfillmentOrderDetailPageState
             retryInitialDispatch ||
             (delivery == null
                 ? const {'', 'submitted', 'paid'}.contains(localStatus)
-                : delivery.delivery.zsqOpenOrderId <= 0 && !shouldRedispatch);
+                : delivery.canInitialDispatch);
         if (delivery?.canCancel == true) {
           return [
             CashierActionButton(
@@ -648,11 +858,17 @@ class _FulfillmentDetailBody extends StatelessWidget {
     required this.detail,
     this.delivery,
     this.deliveryError,
+    this.reminderStatus,
+    this.showFullPhone = false,
+    this.onToggleFullPhone,
   });
 
   final FulfillmentOrderDetail detail;
   final TakeoutDeliverySnapshot? delivery;
   final Object? deliveryError;
+  final PaymentReminderStatus? reminderStatus;
+  final bool showFullPhone;
+  final VoidCallback? onToggleFullPhone;
 
   @override
   Widget build(BuildContext context) {
@@ -664,46 +880,59 @@ class _FulfillmentDetailBody extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              _InfoTile(label: '取餐码', value: order.displayCode),
-              _InfoTile(
-                label: '订单编号',
-                value: order.orderNo.isEmpty ? '未返回' : order.orderNo,
-                width: 260,
-              ),
-              _InfoTile(
-                label: '订单状态',
-                value: order.type == FulfillmentType.takeout && delivery != null
-                    ? _deliveryOrderStatusLabel(delivery!)
-                    : _statusLabel(order.status),
-              ),
-              _InfoTile(
-                label: '接单状态',
-                value: order.type == FulfillmentType.takeout && delivery != null
-                    ? delivery!.receivingStatusLabel
-                    : _receivingStatusLabel(order.receivingStatus),
-              ),
-              _InfoTile(
-                label: '制作状态',
-                value: _kdsOrderStatusLabel(order.kdsOrderStatus),
-              ),
-              _InfoTile(
-                label: '应收金额',
-                value: '¥${order.amount.toStringAsFixed(2)}',
-                emphasis: true,
-              ),
-              if (detail.paymentMethod.isNotEmpty)
-                _InfoTile(label: '支付方式', value: detail.paymentMethod),
-              _InfoTile(
-                label: '订单备注',
-                value: effectiveRemark.isNotEmpty ? effectiveRemark : '无备注',
-                width: 260,
-              ),
-            ],
-          ),
+          if (delivery?.cancellation != null) ...[
+            DeliveryCancellationStatusPanel(
+              cancellation: delivery!.cancellation!,
+              snapshot: delivery!,
+              order: order,
+            ),
+            const SizedBox(height: 18),
+          ],
+          if (delivery?.cancellation == null)
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                _InfoTile(label: '取餐码', value: order.displayCode),
+                _InfoTile(
+                  label: '订单编号',
+                  value: order.orderNo.isEmpty ? '未返回' : order.orderNo,
+                  width: 260,
+                ),
+                _InfoTile(label: '订单状态', value: _statusLabel(order.status)),
+                _InfoTile(
+                  label: '接单状态',
+                  value:
+                      order.type == FulfillmentType.takeout && delivery != null
+                      ? delivery!.receivingStatusLabel
+                      : _receivingStatusLabel(order.receivingStatus),
+                ),
+                _InfoTile(
+                  label: '制作状态',
+                  value: _kdsOrderStatusLabel(order.kdsOrderStatus),
+                ),
+                _InfoTile(
+                  label: '应收金额',
+                  value: '¥${order.amount.toStringAsFixed(2)}',
+                  emphasis: true,
+                ),
+                if (detail.paymentMethod.isNotEmpty)
+                  _InfoTile(label: '支付方式', value: detail.paymentMethod),
+                _InfoTile(
+                  label: '订单备注',
+                  value: effectiveRemark.isNotEmpty ? effectiveRemark : '无备注',
+                  width: 260,
+                ),
+              ],
+            ),
+          if (reminderStatus != null && reminderStatus!.eligible) ...[
+            const SizedBox(height: 14),
+            _UnpaidCustomerContactCard(
+              status: reminderStatus!,
+              showFullPhone: showFullPhone,
+              onToggleFullPhone: onToggleFullPhone,
+            ),
+          ],
           if (effectiveRemark.isNotEmpty) ...[
             const SizedBox(height: 14),
             Container(
@@ -802,16 +1031,176 @@ class _FulfillmentDetailBody extends StatelessWidget {
   }
 }
 
+class _UnpaidCustomerContactCard extends StatelessWidget {
+  const _UnpaidCustomerContactCard({
+    required this.status,
+    required this.showFullPhone,
+    this.onToggleFullPhone,
+  });
+
+  final PaymentReminderStatus status;
+  final bool showFullPhone;
+  final VoidCallback? onToggleFullPhone;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.cashier;
+    final subscribed = status.hasSubscribeQuota;
+    final pillBg = subscribed
+        ? const Color(0xfffef3c7)
+        : const Color(0xfffee2e2);
+    final pillFg = subscribed
+        ? const Color(0xffb45309)
+        : const Color(0xffb91c1c);
+    final pillText = !status.templateConfigured
+        ? '模板未配置'
+        : (subscribed ? '已订阅待支付提醒' : '未订阅');
+
+    final phoneText = !status.hasPhone
+        ? '未留手机号'
+        : (showFullPhone && status.fullPhone.isNotEmpty
+              ? status.fullPhone
+              : status.maskedPhone);
+
+    final historyText = status.sentCount > 0
+        ? '${status.lastSentAt} 已催付 ${status.sentCount}/${status.maxCount} 次'
+              '${status.lastOperator.isNotEmpty ? '（${status.lastOperator}）' : ''}'
+              '${status.inCooldown && status.nextAllowedAt.isNotEmpty ? ' · 下次可催付：${status.nextAllowedAt}' : ''}'
+        : '尚未催付 · 每单最多催付 ${status.maxCount} 次，两次间隔 ≥ ${(status.cooldownSeconds / 60).round()} 分钟';
+
+    return Container(
+      key: const Key('fulfillment-unpaid-contact-card'),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xfffffbeb),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xfffcd34d)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.person_pin_circle_outlined,
+                size: 18,
+                color: Color(0xffb45309),
+              ),
+              const SizedBox(width: 6),
+              Text(
+                '顾客联系信息',
+                style: TextStyle(
+                  color: tokens.ink,
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                key: const Key('fulfillment-unpaid-subscribe-pill'),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                decoration: BoxDecoration(
+                  color: pillBg,
+                  borderRadius: BorderRadius.circular(999),
+                ),
+                child: Text(
+                  pillText,
+                  style: TextStyle(
+                    color: pillFg,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 20,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '手机号：',
+                    style: TextStyle(color: tokens.inkMuted, fontSize: 13),
+                  ),
+                  SelectableText(
+                    phoneText,
+                    style: TextStyle(
+                      color: tokens.ink,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (status.hasPhone &&
+                      status.fullPhone.isNotEmpty &&
+                      onToggleFullPhone != null) ...[
+                    const SizedBox(width: 6),
+                    InkWell(
+                      key: const Key('fulfillment-toggle-phone-button'),
+                      onTap: onToggleFullPhone,
+                      child: Text(
+                        showFullPhone ? '隐藏' : '显示完整',
+                        style: const TextStyle(
+                          color: Color(0xff2563eb),
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+              if (status.tableNumber.isNotEmpty)
+                Text(
+                  '桌号：${status.tableNumber}',
+                  style: TextStyle(color: tokens.ink, fontSize: 13),
+                ),
+              if (status.orderChannel.isNotEmpty)
+                Text(
+                  '渠道：${status.orderChannel}',
+                  style: TextStyle(color: tokens.ink, fontSize: 13),
+                ),
+              if (status.customerName.isNotEmpty)
+                Text(
+                  '顾客：${status.customerName}',
+                  style: TextStyle(color: tokens.ink, fontSize: 13),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.only(top: 8),
+            decoration: const BoxDecoration(
+              border: Border(top: BorderSide(color: Color(0xfffde68a))),
+            ),
+            child: Text(
+              historyText,
+              style: TextStyle(color: tokens.inkMuted, fontSize: 12),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _FulfillmentDialogData {
   const _FulfillmentDialogData({
     required this.detail,
     this.delivery,
     this.deliveryError,
+    this.reminderStatus,
   });
 
   final FulfillmentOrderDetail detail;
   final TakeoutDeliverySnapshot? delivery;
   final Object? deliveryError;
+  final PaymentReminderStatus? reminderStatus;
 }
 
 class _InfoTile extends StatelessWidget {
@@ -841,13 +1230,7 @@ class _InfoTile extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(
-            label,
-            style: TextStyle(
-              color: tokens.inkMuted,
-              fontSize: 13,
-            ),
-          ),
+          Text(label, style: TextStyle(color: tokens.inkMuted, fontSize: 13)),
           const SizedBox(height: 4),
           Text(
             value,
@@ -903,9 +1286,10 @@ class _DetailRow extends StatelessWidget {
       '制作中' => const Color(0xff1677ff),
       '待制作' => const Color(0xffd46b08),
       '已退菜' => const Color(0xffcf1322),
-      _ => line.productionStatusLabel.startsWith('已出')
-          ? const Color(0xff0958d9)
-          : (isDark ? context.cashier.inkMuted : const Color(0xff999999)),
+      _ =>
+        line.productionStatusLabel.startsWith('已出')
+            ? const Color(0xff0958d9)
+            : (isDark ? context.cashier.inkMuted : const Color(0xff999999)),
     };
     final defaultColor = isRefunded
         ? (isDark ? context.cashier.inkMuted : const Color(0xff999999))
@@ -917,12 +1301,45 @@ class _DetailRow extends StatelessWidget {
       child: Row(
         children: [
           _Cell('$index', flex: 1, color: defaultColor, decoration: decoration),
-          _Cell(line.name, flex: 4, bold: true, color: defaultColor, decoration: decoration),
-          _Cell(line.specification.isEmpty ? '-' : line.specification, flex: 3, color: defaultColor, decoration: decoration),
-          _Cell(line.productionStatusLabel, flex: 2, bold: true, color: statusColor, decoration: decoration),
-          _Cell('¥${line.unitPrice.toStringAsFixed(2)}', flex: 2, color: defaultColor, decoration: decoration),
-          _Cell('${line.quantity}', flex: 2, color: defaultColor, decoration: decoration),
-          _Cell('¥${line.totalPrice.toStringAsFixed(2)}', flex: 2, bold: true, color: defaultColor, decoration: decoration),
+          _Cell(
+            line.name,
+            flex: 4,
+            bold: true,
+            color: defaultColor,
+            decoration: decoration,
+          ),
+          _Cell(
+            line.specification.isEmpty ? '-' : line.specification,
+            flex: 3,
+            color: defaultColor,
+            decoration: decoration,
+          ),
+          _Cell(
+            line.productionStatusLabel,
+            flex: 2,
+            bold: true,
+            color: statusColor,
+            decoration: decoration,
+          ),
+          _Cell(
+            '¥${line.unitPrice.toStringAsFixed(2)}',
+            flex: 2,
+            color: defaultColor,
+            decoration: decoration,
+          ),
+          _Cell(
+            '${line.quantity}',
+            flex: 2,
+            color: defaultColor,
+            decoration: decoration,
+          ),
+          _Cell(
+            '¥${line.totalPrice.toStringAsFixed(2)}',
+            flex: 2,
+            bold: true,
+            color: defaultColor,
+            decoration: decoration,
+          ),
         ],
       ),
     );
@@ -971,28 +1388,6 @@ String _statusLabel(FulfillmentStatus status) => switch (status) {
   FulfillmentStatus.completed => '已完成',
 };
 
-String _deliveryOrderStatusLabel(TakeoutDeliverySnapshot snapshot) {
-  final phase = snapshot.effectivePhase;
-  if (phase == 'DELIVERED' ||
-      (!snapshot.hasAuthoritativeTrackingState &&
-          snapshot.delivery.dispatchStatus == 'completed')) {
-    return '已完成';
-  }
-  if (phase == 'TO_SHOP' ||
-      phase == 'TO_USER' ||
-      (!snapshot.hasAuthoritativeTrackingState &&
-          snapshot.delivery.dispatchStatus == 'delivering')) {
-    return '配送中';
-  }
-  if (phase == 'CANCELLED' ||
-      (!snapshot.hasAuthoritativeTrackingState &&
-          snapshot.delivery.dispatchStatus == 'cancelled')) {
-    return '已取消';
-  }
-  if (snapshot.canRedispatch) return '配送异常';
-  return '待配送';
-}
-
 String _receivingStatusLabel(String status) {
   final trimmed = status.trim().toLowerCase();
   return switch (trimmed) {
@@ -1029,10 +1424,7 @@ class _ManualRefundRequest {
 }
 
 class _ManualRefundDialog extends StatefulWidget {
-  const _ManualRefundDialog({
-    required this.orderNo,
-    required this.orderAmount,
-  });
+  const _ManualRefundDialog({required this.orderNo, required this.orderAmount});
 
   final String orderNo;
   final num orderAmount;
@@ -1064,10 +1456,12 @@ class _ManualRefundDialogState extends State<_ManualRefundDialog> {
       }
       amount = parsed;
     }
-    Navigator.of(context).pop(_ManualRefundRequest(
-      amount: amount,
-      reason: _reasonController.text.trim(),
-    ));
+    Navigator.of(context).pop(
+      _ManualRefundRequest(
+        amount: amount,
+        reason: _reasonController.text.trim(),
+      ),
+    );
   }
 
   @override
@@ -1088,7 +1482,9 @@ class _ManualRefundDialogState extends State<_ManualRefundDialog> {
             const SizedBox(height: 14),
             TextField(
               controller: _amountController,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
               decoration: InputDecoration(
                 labelText: '退款金额（元）',
                 hintText: '留空 = 退现金剩余全部',
@@ -1120,10 +1516,7 @@ class _ManualRefundDialogState extends State<_ManualRefundDialog> {
           onPressed: () => Navigator.of(context).pop(null),
           child: const Text('取消'),
         ),
-        FilledButton(
-          onPressed: _submit,
-          child: const Text('确认退款'),
-        ),
+        FilledButton(onPressed: _submit, child: const Text('确认退款')),
       ],
     );
   }
@@ -1142,7 +1535,8 @@ Future<void> showFulfillmentDispatchDialog({
     String? reason,
     String? account,
     String? password,
-  })? onManualRefund,
+  })?
+  onManualRefund,
   void Function(String orderNo)? onNavigateToBillRefund,
   Stream<TakeoutDispatchAlert>? dispatchAlerts,
 }) {
@@ -1182,7 +1576,8 @@ class _FulfillmentDispatchDialog extends StatefulWidget {
     String? reason,
     String? account,
     String? password,
-  })? onManualRefund;
+  })?
+  onManualRefund;
   final void Function(String orderNo)? onNavigateToBillRefund;
   final Stream<TakeoutDispatchAlert>? dispatchAlerts;
 
@@ -1214,7 +1609,9 @@ class _FulfillmentDispatchDialogState
   bool _loading = true;
   String? _error;
   List<FulfillmentOrder> _allOrders = const [];
+  final Map<int, TakeoutDeliverySnapshot> _deliverySnapshots = {};
   int _operatingOrderId = -1;
+  bool _cancelConfirmationOpen = false;
   _TypeFilter _typeFilter = _TypeFilter.all;
   _StatusFilter _statusFilter = _StatusFilter.all;
 
@@ -1228,10 +1625,31 @@ class _FulfillmentDispatchDialogState
     try {
       final overview = await widget.repository.loadTableOverview();
       if (!mounted) return;
-      final combined = [
-        ...overview.takeoutOrders,
-        ...overview.pickupOrders,
-      ];
+      final combined = [...overview.takeoutOrders, ...overview.pickupOrders];
+      final deliveryRepo = widget.repository;
+      if (deliveryRepo is TakeoutDeliveryRepository) {
+        final snapshots = await Future.wait(
+          overview.takeoutOrders.map((order) async {
+            try {
+              return MapEntry(
+                order.id,
+                await (deliveryRepo as TakeoutDeliveryRepository)
+                    .loadTakeoutDelivery(order),
+              );
+            } catch (_) {
+              return MapEntry<int, TakeoutDeliverySnapshot?>(order.id, null);
+            }
+          }),
+        );
+        if (!mounted) return;
+        for (final item in snapshots) {
+          if (item.value != null)
+            _deliverySnapshots[item.key] = item.value!.preserveCancellationRead(
+              _deliverySnapshots[item.key],
+            );
+        }
+      }
+
       // 活跃订单在前，其次按创建时间倒序排列
       combined.sort((a, b) {
         if (a.status.isActive != b.status.isActive) {
@@ -1290,11 +1708,21 @@ class _FulfillmentDispatchDialogState
   int get _completedCount =>
       _allOrders.where((o) => o.status == FulfillmentStatus.completed).length;
 
+  bool _canInitialDispatch(
+    FulfillmentOrder order,
+    TakeoutDeliverySnapshot? snapshot,
+  ) =>
+      order.type == FulfillmentType.takeout &&
+      order.status.isActive &&
+      snapshot != null &&
+      (order.status != FulfillmentStatus.delivering ||
+          snapshot.canRetryDispatch) &&
+      snapshot.canInitialDispatch;
+
   int get _pendingTakeoutRiderCount => _allOrders
-      .where((o) =>
-          o.type == FulfillmentType.takeout &&
-          o.status.isActive &&
-          o.status != FulfillmentStatus.delivering)
+      .where(
+        (order) => _canInitialDispatch(order, _deliverySnapshots[order.id]),
+      )
       .length;
 
   void _updateOrderInMemory(FulfillmentOrder updated) {
@@ -1305,36 +1733,59 @@ class _FulfillmentDispatchDialogState
   }
 
   /// 一键叫骑手
-  Future<void> _handleDispatchRider(FulfillmentOrder order) async {
-    if (_operatingOrderId >= 0) return;
+  Future<void> _handleDispatchRider(
+    FulfillmentOrder order, {
+    required bool redispatch,
+  }) async {
+    if (!widget.canUpdate || _operatingOrderId >= 0 || _cancelConfirmationOpen)
+      return;
     setState(() => _operatingOrderId = order.id);
     try {
       final repo = widget.repository;
-      final isDelivering = order.status == FulfillmentStatus.delivering;
-        if (repo is TakeoutDeliveryRepository) {
-        await (repo as TakeoutDeliveryRepository).dispatchTakeoutRider(
-          order,
-          redispatch: isDelivering,
+      if (repo is TakeoutDeliveryRepository) {
+        final deliveryRepo = repo as TakeoutDeliveryRepository;
+        final read = await deliveryRepo.loadTakeoutDelivery(order);
+        if (!mounted) return;
+        final latest = read?.preserveCancellationRead(
+          _deliverySnapshots[order.id],
         );
+        if (latest != null)
+          setState(() => _deliverySnapshots[order.id] = latest);
+        if (latest == null && _deliverySnapshots[order.id] != null)
+          throw StateError('未能核对配送状态，请先刷新');
+        if (latest?.cancellationPending == true ||
+            (redispatch && latest?.canRedispatch != true) ||
+            (!redispatch && latest != null && !latest.canInitialDispatch)) {
+          await _loadOrders();
+          return;
+        }
+        final dispatched = await deliveryRepo.dispatchTakeoutRider(
+          order,
+          redispatch: redispatch,
+        );
+        if (!mounted) return;
+        _deliverySnapshots[order.id] = dispatched;
       } else {
         await widget.repository.updateFulfillmentStatus(
           order,
           FulfillmentStatus.delivering,
         );
       }
-      _updateOrderInMemory(FulfillmentOrder(
-        id: order.id,
-        type: order.type,
-        status: FulfillmentStatus.delivering,
-        pickupCode: order.pickupCode,
-        orderNo: order.orderNo,
-        tableNumber: order.tableNumber,
-        amount: order.amount,
-        receivingStatus: order.receivingStatus,
-        kdsOrderStatus: order.kdsOrderStatus,
-        dispatchStatus: 'delivering',
-        createdAt: order.createdAt,
-      ));
+      _updateOrderInMemory(
+        FulfillmentOrder(
+          id: order.id,
+          type: order.type,
+          status: FulfillmentStatus.delivering,
+          pickupCode: order.pickupCode,
+          orderNo: order.orderNo,
+          tableNumber: order.tableNumber,
+          amount: order.amount,
+          receivingStatus: order.receivingStatus,
+          kdsOrderStatus: order.kdsOrderStatus,
+          dispatchStatus: 'delivering',
+          createdAt: order.createdAt,
+        ),
+      );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -1362,69 +1813,109 @@ class _FulfillmentDispatchDialogState
 
   /// 取消骑手配送
   Future<void> _handleCancelDelivery(FulfillmentOrder order) async {
-    if (_operatingOrderId >= 0) return;
-    final confirmed = await showPosNotice(
-      context,
-      title: '取消配送确认',
-      message: '确定要取消外卖单 [#${order.displayCode}] 的骑手配送吗？\n取消后可重新呼叫骑手。',
-      primaryLabel: '确认取消配送',
-      secondaryLabel: '暂不取消',
-      tone: PosNoticeTone.warning,
-    );
-    if (confirmed != true || !mounted) return;
-
-    setState(() => _operatingOrderId = order.id);
+    if (!widget.canUpdate || _operatingOrderId >= 0 || _cancelConfirmationOpen)
+      return;
+    final repo = widget.repository;
+    if (repo is! TakeoutDeliveryRepository) return;
+    _cancelConfirmationOpen = true;
+    var submitted = false;
+    TakeoutDeliverySnapshot? before;
     try {
-      final repo = widget.repository;
-      if (repo is TakeoutDeliveryRepository) {
-        await (repo as TakeoutDeliveryRepository).cancelTakeoutDelivery(order);
-      } else {
-        await widget.repository.updateFulfillmentStatus(
-          order,
-          FulfillmentStatus.waiting,
-        );
+      final initial = await (repo as TakeoutDeliveryRepository)
+          .loadTakeoutDelivery(order);
+      if (!mounted) return;
+      if (initial == null) throw StateError('未能核对配送状态，请先刷新');
+      final current = initial.preserveCancellationRead(
+        _deliverySnapshots[order.id],
+      );
+      _deliverySnapshots[order.id] = current;
+      if (!current.canCancel) {
+        setState(() {});
+        return;
       }
-      _updateOrderInMemory(FulfillmentOrder(
-        id: order.id,
-        type: order.type,
-        status: FulfillmentStatus.waiting,
-        pickupCode: order.pickupCode,
-        orderNo: order.orderNo,
-        tableNumber: order.tableNumber,
-        amount: order.amount,
-        receivingStatus: order.receivingStatus,
-        kdsOrderStatus: order.kdsOrderStatus,
-        dispatchStatus: 'cancelled',
-        createdAt: order.createdAt,
-      ));
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('已取消外卖配送订单！[#${order.displayCode}]'),
-            backgroundColor: const Color(0xFFDC2626),
-          ),
-        );
+      final confirmed = await showPosNotice(
+        context,
+        title: '取消配送确认',
+        message:
+            '确定要申请取消外卖单 [#${order.displayCode}] 的骑手配送吗？提交后需等待平台确认，确认前骑手可能继续配送。平台可能收取责任费用。取消配送不会自动取消订单或退款。',
+        primaryLabel: '确认取消配送',
+        secondaryLabel: '暂不取消',
+        tone: PosNoticeTone.warning,
+      );
+      if (!mounted || !confirmed || !widget.canUpdate) return;
+      final latest = await (repo as TakeoutDeliveryRepository)
+          .loadTakeoutDelivery(order);
+      if (!mounted) return;
+      if (latest == null) throw StateError('未能核对配送状态，请先刷新');
+      final checked = latest.preserveCancellationRead(
+        _deliverySnapshots[order.id],
+      );
+      _deliverySnapshots[order.id] = checked;
+      if (!checked.canCancel) {
+        setState(() {});
+        return;
       }
+      before = checked;
+      submitted = true;
+      setState(() => _operatingOrderId = order.id);
+      _deliverySnapshots[order.id] = checked.requireCancellationRead();
+      final snapshot = await (repo as TakeoutDeliveryRepository)
+          .cancelTakeoutDelivery(order);
+      _deliverySnapshots[order.id] = snapshot;
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(SnackBar(content: Text(snapshot.receivingStatusLabel)));
       await _loadOrders();
-    } catch (e) {
-      if (mounted) {
-        await showPosNotice(
-          context,
-          title: '取消配送失败',
-          message: e.toString().replaceFirst('Exception: ', ''),
-          tone: PosNoticeTone.error,
-        );
+    } catch (error) {
+      if (!mounted) return;
+      final denied =
+          error is ApiException &&
+          (error.statusCode == 401 ||
+              error.statusCode == 403 ||
+              error.code == 401 ||
+              error.code == 403);
+      if (submitted && !denied) {
+        _deliverySnapshots[order.id] =
+            (before ??
+                    const TakeoutDeliverySnapshot(
+                      delivery: TakeoutDeliveryInfo(),
+                    ))
+                .requireCancellationRead();
+        await _loadOrders();
+      } else if (denied && before != null) {
+        _deliverySnapshots[order.id] = before;
       }
+      if (!mounted) return;
+      setState(() => _operatingOrderId = -1);
+      await showPosNotice(
+        context,
+        title: submitted && !denied ? '取消结果待确认' : '取消配送失败',
+        message: submitted && !denied
+            ? '请求响应未确认，请刷新配送状态。请勿重复申请或重新叫骑手。'
+            : '$error'.replaceFirst('Exception: ', ''),
+        tone: PosNoticeTone.warning,
+      );
     } finally {
-      if (mounted) {
-        setState(() => _operatingOrderId = -1);
-      }
+      _cancelConfirmationOpen = false;
+      if (mounted) setState(() => _operatingOrderId = -1);
     }
   }
 
   /// 快捷完成外卖配送
   Future<void> _handleCompleteTakeout(FulfillmentOrder order) async {
-    if (_operatingOrderId >= 0) return;
+    if (!widget.canUpdate || _operatingOrderId >= 0 || _cancelConfirmationOpen)
+      return;
+    final repo = widget.repository;
+    if (repo is TakeoutDeliveryRepository) {
+      final latest = await (repo as TakeoutDeliveryRepository)
+          .loadTakeoutDelivery(order);
+      if (!mounted) return;
+      if (latest?.cancellationPending == true) {
+        await showPosNotice(context, title: '取消结果待确认', message: '请先查询配送状态。');
+        return;
+      }
+    }
     final confirmed = await showPosNotice(
       context,
       title: '完成配送确认',
@@ -1437,23 +1928,31 @@ class _FulfillmentDispatchDialogState
 
     setState(() => _operatingOrderId = order.id);
     try {
+      if (repo is TakeoutDeliveryRepository) {
+        final latest = await (repo as TakeoutDeliveryRepository)
+            .loadTakeoutDelivery(order);
+        if (!mounted) return;
+        if (latest == null || latest.cancellation != null) return;
+      }
       await widget.repository.updateFulfillmentStatus(
         order,
         FulfillmentStatus.completed,
       );
-      _updateOrderInMemory(FulfillmentOrder(
-        id: order.id,
-        type: order.type,
-        status: FulfillmentStatus.completed,
-        pickupCode: order.pickupCode,
-        orderNo: order.orderNo,
-        tableNumber: order.tableNumber,
-        amount: order.amount,
-        receivingStatus: order.receivingStatus,
-        kdsOrderStatus: order.kdsOrderStatus,
-        dispatchStatus: 'completed',
-        createdAt: order.createdAt,
-      ));
+      _updateOrderInMemory(
+        FulfillmentOrder(
+          id: order.id,
+          type: order.type,
+          status: FulfillmentStatus.completed,
+          pickupCode: order.pickupCode,
+          orderNo: order.orderNo,
+          tableNumber: order.tableNumber,
+          amount: order.amount,
+          receivingStatus: order.receivingStatus,
+          kdsOrderStatus: order.kdsOrderStatus,
+          dispatchStatus: 'completed',
+          createdAt: order.createdAt,
+        ),
+      );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -1481,14 +1980,15 @@ class _FulfillmentDispatchDialogState
 
   /// 一键呼叫所有待配骑手
   Future<void> _handleBatchDispatchRiders() async {
+    if (!widget.canUpdate || _operatingOrderId >= 0 || _cancelConfirmationOpen)
+      return;
     final pendingOrders = _allOrders
-        .where((o) =>
-            o.type == FulfillmentType.takeout &&
-            o.status.isActive &&
-            o.status != FulfillmentStatus.delivering)
+        .where(
+          (order) => _canInitialDispatch(order, _deliverySnapshots[order.id]),
+        )
         .toList();
     if (pendingOrders.isEmpty) return;
-    if (_operatingOrderId >= 0) return;
+    if (_operatingOrderId >= 0 || _cancelConfirmationOpen) return;
     setState(() => _operatingOrderId = 999999);
     int successCount = 0;
     try {
@@ -1496,7 +1996,19 @@ class _FulfillmentDispatchDialogState
       for (final order in pendingOrders) {
         try {
           if (repo is TakeoutDeliveryRepository) {
-            await (repo as TakeoutDeliveryRepository).dispatchTakeoutRider(order);
+            final latest = await (repo as TakeoutDeliveryRepository)
+                .loadTakeoutDelivery(order);
+            if (!mounted) return;
+            if (latest != null)
+              _deliverySnapshots[order.id] = latest.preserveCancellationRead(
+                _deliverySnapshots[order.id],
+              );
+            if (!_canInitialDispatch(order, _deliverySnapshots[order.id]) ||
+                latest == null)
+              continue;
+            await (repo as TakeoutDeliveryRepository).dispatchTakeoutRider(
+              order,
+            );
           } else {
             await widget.repository.updateFulfillmentStatus(
               order,
@@ -1524,7 +2036,7 @@ class _FulfillmentDispatchDialogState
 
   /// 自提提醒
   Future<void> _handlePickupRemind(FulfillmentOrder order) async {
-    if (_operatingOrderId >= 0) return;
+    if (_operatingOrderId >= 0 || _cancelConfirmationOpen) return;
     setState(() => _operatingOrderId = order.id);
     try {
       final receiving = order.receivingStatus.toLowerCase();
@@ -1563,7 +2075,7 @@ class _FulfillmentDispatchDialogState
 
   /// 完成自提取餐
   Future<void> _handlePickupComplete(FulfillmentOrder order) async {
-    if (_operatingOrderId >= 0) return;
+    if (_operatingOrderId >= 0 || _cancelConfirmationOpen) return;
     setState(() => _operatingOrderId = order.id);
     try {
       await widget.repository.updateFulfillmentStatus(
@@ -1594,7 +2106,8 @@ class _FulfillmentDispatchDialogState
 
   /// 接单出票
   Future<void> _handleAcceptOrder(FulfillmentOrder order) async {
-    if (_operatingOrderId >= 0) return;
+    if (!widget.canUpdate || _operatingOrderId >= 0 || _cancelConfirmationOpen)
+      return;
     setState(() => _operatingOrderId = order.id);
     try {
       await widget.repository.updateFulfillmentStatus(
@@ -1678,9 +2191,8 @@ class _FulfillmentDispatchDialogState
   Widget _buildStatusBadge(FulfillmentOrder order, CashierTokens tokens) {
     final isTakeout = order.type == FulfillmentType.takeout;
     final receiving = order.receivingStatus.toLowerCase();
-    final isPendingReceipt = receiving.isEmpty ||
-        receiving == 'mis_order' ||
-        receiving == 'pending';
+    final isPendingReceipt =
+        receiving.isEmpty || receiving == 'mis_order' || receiving == 'pending';
 
     String label;
     Color bg;
@@ -1688,9 +2200,12 @@ class _FulfillmentDispatchDialogState
     IconData icon;
 
     final dispatchLower = order.dispatchStatus.toLowerCase();
-    final isFailed = dispatchLower == 'failed' || dispatchLower == 'dispatch_failed';
-    final isCancelled = dispatchLower == 'cancelled' || dispatchLower == 'rider_cancelled';
-    final isDeliveryActive = !isFailed &&
+    final isFailed =
+        dispatchLower == 'failed' || dispatchLower == 'dispatch_failed';
+    final isCancelled =
+        dispatchLower == 'cancelled' || dispatchLower == 'rider_cancelled';
+    final isDeliveryActive =
+        !isFailed &&
         !isCancelled &&
         (order.status == FulfillmentStatus.delivering ||
             const {
@@ -1780,11 +2295,46 @@ class _FulfillmentDispatchDialogState
   ) {
     final isTakeout = order.type == FulfillmentType.takeout;
     final receiving = order.receivingStatus.toLowerCase();
-    final isPendingReceipt = receiving.isEmpty ||
-        receiving == 'mis_order' ||
-        receiving == 'pending';
+    final isPendingReceipt =
+        receiving.isEmpty || receiving == 'mis_order' || receiving == 'pending';
     final isCompleted = order.status == FulfillmentStatus.completed;
 
+    final cancellation = _deliverySnapshots[order.id]?.cancellation;
+    if (isTakeout && cancellation != null) {
+      return SizedBox(
+        width: 280,
+        child: Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(cancellation.statusLabel),
+            OutlinedButton(
+              onPressed: isBusy ? null : () => _openOrderDetail(order),
+              child: const Text('详情'),
+            ),
+            FilledButton(
+              onPressed: isBusy ? null : _loadOrders,
+              child: const Text('刷新配送状态'),
+            ),
+            OutlinedButton(
+              key: Key('btn-dispatch-rider-${order.id}'),
+              onPressed:
+                  !widget.canUpdate || isBusy || !cancellation.canRedispatch
+                  ? null
+                  : () => _handleDispatchRider(order, redispatch: true),
+              child: const Text('重新叫骑手'),
+            ),
+          ],
+        ),
+      );
+    }
+    if (!widget.canUpdate) {
+      return OutlinedButton(
+        onPressed: isBusy ? null : () => _openOrderDetail(order),
+        child: const Text('详情'),
+      );
+    }
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -1811,7 +2361,10 @@ class _FulfillmentDispatchDialogState
               key: Key('btn-accept-order-${order.id}'),
               onPressed: isBusy ? null : () => _handleAcceptOrder(order),
               style: OutlinedButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 8,
+                ),
                 side: BorderSide(color: tokens.border),
                 foregroundColor: tokens.ink,
                 shape: RoundedRectangleBorder(
@@ -1828,25 +2381,30 @@ class _FulfillmentDispatchDialogState
 
           // 根据外卖状态动态展示不同操作按钮
           if (isCompleted)
-            Text(
-              '已结单',
-              style: TextStyle(color: tokens.inkMuted, fontSize: 12),
-            )
+            Text('已结单', style: TextStyle(color: tokens.inkMuted, fontSize: 12))
           else ...[
             () {
               final dispatchLower = order.dispatchStatus.toLowerCase();
-              final isFailed = dispatchLower == 'failed' || dispatchLower == 'dispatch_failed';
-              final isCancelled = dispatchLower == 'cancelled' || dispatchLower == 'rider_cancelled';
-              final isDeliveryActive = !isFailed &&
-                  !isCancelled &&
-                  (order.status == FulfillmentStatus.delivering ||
-                      const {
-                        'dispatched',
-                        'delivering',
-                        'waiting_rider',
-                        'to_shop',
-                        'to_user',
-                      }.contains(dispatchLower));
+              final isFailed =
+                  dispatchLower == 'failed' ||
+                  dispatchLower == 'dispatch_failed';
+              final isCancelled =
+                  dispatchLower == 'cancelled' ||
+                  dispatchLower == 'rider_cancelled';
+              final knownDelivery = _deliverySnapshots[order.id];
+              final isDeliveryActive = knownDelivery != null
+                  ? !knownDelivery.canInitialDispatch &&
+                        !knownDelivery.canRedispatch
+                  : !isFailed &&
+                        !isCancelled &&
+                        (order.status == FulfillmentStatus.delivering ||
+                            const {
+                              'dispatched',
+                              'delivering',
+                              'waiting_rider',
+                              'to_shop',
+                              'to_user',
+                            }.contains(dispatchLower));
 
               if (isDeliveryActive) {
                 // 已叫骑手/配送中 -> 变成【取消配送】按钮，并辅以【完成配送】
@@ -1855,7 +2413,9 @@ class _FulfillmentDispatchDialogState
                   children: [
                     FilledButton.icon(
                       key: Key('btn-cancel-delivery-${order.id}'),
-                      onPressed: isBusy ? null : () => _handleCancelDelivery(order),
+                      onPressed: isBusy
+                          ? null
+                          : () => _handleCancelDelivery(order),
                       icon: isBusy && _operatingOrderId == order.id
                           ? const SizedBox(
                               width: 14,
@@ -1888,7 +2448,9 @@ class _FulfillmentDispatchDialogState
                     const SizedBox(width: 8),
                     OutlinedButton(
                       key: Key('btn-complete-delivery-${order.id}'),
-                      onPressed: isBusy ? null : () => _handleCompleteTakeout(order),
+                      onPressed: isBusy
+                          ? null
+                          : () => _handleCompleteTakeout(order),
                       style: OutlinedButton.styleFrom(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 10,
@@ -1902,7 +2464,10 @@ class _FulfillmentDispatchDialogState
                       ),
                       child: const Text(
                         '完成配送',
-                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
                     ),
                   ],
@@ -1910,10 +2475,16 @@ class _FulfillmentDispatchDialogState
               }
 
               // 未叫骑手 / 配送取消 / 配送失败 -> 呼叫骑手
-              final shouldRedispatch = isFailed || isCancelled;
+              final shouldRedispatch =
+                  knownDelivery?.canRedispatch ?? isCancelled;
               return FilledButton.icon(
                 key: Key('btn-dispatch-rider-${order.id}'),
-                onPressed: isBusy ? null : () => _handleDispatchRider(order),
+                onPressed: isBusy
+                    ? null
+                    : () => _handleDispatchRider(
+                        order,
+                        redispatch: shouldRedispatch,
+                      ),
                 icon: isBusy && _operatingOrderId == order.id
                     ? const SizedBox(
                         width: 14,
@@ -1964,10 +2535,7 @@ class _FulfillmentDispatchDialogState
                   : const Icon(Icons.notifications_active_rounded, size: 15),
               label: const Text(
                 '自提提醒',
-                style: TextStyle(
-                  fontSize: 12.5,
-                  fontWeight: FontWeight.w700,
-                ),
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
               ),
               style: FilledButton.styleFrom(
                 backgroundColor: const Color(0xFF059669),
@@ -2003,10 +2571,7 @@ class _FulfillmentDispatchDialogState
               ),
             ),
           ] else
-            Text(
-              '已取餐',
-              style: TextStyle(color: tokens.inkMuted, fontSize: 12),
-            ),
+            Text('已取餐', style: TextStyle(color: tokens.inkMuted, fontSize: 12)),
         ],
       ],
     );
@@ -2072,7 +2637,9 @@ class _FulfillmentDispatchDialogState
                       onSelected: (_) => setState(() => _typeFilter = f),
                       labelStyle: TextStyle(
                         fontSize: 12,
-                        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                        fontWeight: selected
+                            ? FontWeight.w700
+                            : FontWeight.w500,
                         color: selected ? tokens.btnPrimaryInk : tokens.ink,
                       ),
                       selectedColor: tokens.btnPrimaryBg,
@@ -2100,7 +2667,9 @@ class _FulfillmentDispatchDialogState
                       onSelected: (_) => setState(() => _statusFilter = f),
                       labelStyle: TextStyle(
                         fontSize: 12,
-                        fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                        fontWeight: selected
+                            ? FontWeight.w700
+                            : FontWeight.w500,
                         color: selected ? tokens.btnPrimaryInk : tokens.ink,
                       ),
                       selectedColor: tokens.btnPrimaryBg,
@@ -2118,7 +2687,7 @@ class _FulfillmentDispatchDialogState
                   children: [
                     if (_pendingTakeoutRiderCount > 0) ...[
                       FilledButton.icon(
-                        onPressed: _operatingOrderId >= 0
+                        onPressed: !widget.canUpdate || _operatingOrderId >= 0
                             ? null
                             : _handleBatchDispatchRiders,
                         icon: const Icon(Icons.rocket_launch_rounded, size: 14),
@@ -2219,10 +2788,7 @@ class _FulfillmentDispatchDialogState
     bool isBusy,
   ) {
     return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 14,
-        vertical: 12,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
         color: tokens.subtle,
         borderRadius: BorderRadius.circular(8),
@@ -2266,10 +2832,7 @@ class _FulfillmentDispatchDialogState
                   children: [
                     Text(
                       '单号: ${order.orderNo.isEmpty ? "未生成" : order.orderNo}',
-                      style: TextStyle(
-                        color: tokens.inkMuted,
-                        fontSize: 12.5,
-                      ),
+                      style: TextStyle(color: tokens.inkMuted, fontSize: 12.5),
                     ),
                     if (order.createdAt != null) ...[
                       const SizedBox(width: 12),
@@ -2338,3 +2901,144 @@ class _FulfillmentDispatchDialogState
   }
 }
 
+class DeliveryCancellationStatusPanel extends StatelessWidget {
+  const DeliveryCancellationStatusPanel({
+    super.key,
+    required this.cancellation,
+    required this.snapshot,
+    required this.order,
+  });
+  final DeliveryCancellation cancellation;
+  final TakeoutDeliverySnapshot snapshot;
+  final FulfillmentOrder order;
+  @override
+  Widget build(BuildContext context) {
+    final confirmed = cancellation.isConfirmed;
+    final facts = snapshot.orderFacts;
+    final deliveryLabel = confirmed
+        ? '平台确认：配送已取消'
+        : switch (snapshot.effectivePhase) {
+            'WAITING_RIDER' => '最近确认：等待骑手接单',
+            'TO_SHOP' => '最近确认：骑手取货中',
+            'TO_USER' => '最近确认：骑手配送中',
+            'DELIVERED' => '最近确认：配送已完成',
+            _ => '等待平台核对',
+          };
+    final values = <(String, String)>[
+      ('配送状态', deliveryLabel),
+      ('取消请求', cancellation.statusLabel),
+      (
+        '订单 / 支付',
+        facts == null
+            ? '订单及支付状态未返回'
+            : '${facts.orderLabel} / ${facts.paymentLabel}',
+      ),
+      ('退款', facts?.refundLabel ?? '未返回退款结果'),
+      ('平台责任费', cancellation.feeLabel),
+      (
+        '最近查询',
+        cancellation.lastQueryAt.isEmpty ? '尚未查询' : cancellation.lastQueryAt,
+      ),
+    ];
+    return Container(
+      key: const Key('delivery-cancellation-status-panel'),
+      padding: const EdgeInsets.all(22),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xffd8dfe8)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            '外卖订单 #${order.displayCode}',
+            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 22),
+          Container(
+            padding: const EdgeInsets.all(18),
+            decoration: BoxDecoration(
+              color: confirmed
+                  ? const Color(0xffeef8f1)
+                  : const Color(0xfffff7e7),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: confirmed
+                    ? const Color(0xffb8d8c3)
+                    : const Color(0xffead3a1),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  cancellation.statusLabel,
+                  style: const TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  cancellation.explanation,
+                  style: const TextStyle(fontSize: 14, height: 1.65),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 22),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final width = (constraints.maxWidth - 18) / 2;
+              return Wrap(
+                spacing: 18,
+                runSpacing: 18,
+                children: values
+                    .map(
+                      (fact) => SizedBox(
+                        width: width,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              fact.$1,
+                              style: const TextStyle(
+                                fontSize: 13,
+                                color: Color(0xff64748b),
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            Text(
+                              fact.$2,
+                              style: const TextStyle(
+                                fontSize: 14,
+                                height: 1.65,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                    .toList(),
+              );
+            },
+          ),
+          const SizedBox(height: 22),
+          Container(
+            padding: const EdgeInsets.all(14),
+            color: const Color(0xfff4f5f7),
+            child: const Text(
+              '取消配送不会自动取消餐品订单，也不会自动退款。责任费仅在平台返回可靠结果后记录。',
+              style: TextStyle(fontSize: 14, height: 1.65),
+            ),
+          ),
+          if (cancellation.reconciliationNote.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Text(cancellation.reconciliationNote),
+          ],
+        ],
+      ),
+    );
+  }
+}

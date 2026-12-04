@@ -12,6 +12,7 @@ import com.lanf.entity.R;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.web.bind.annotation.*;
 
+import javax.servlet.http.HttpServletRequest;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -70,7 +71,18 @@ public class AiSmartDiningController {
      * 3. 创建多人就餐协同会话
      */
     @PostMapping("/dining-sessions")
-    public R createDiningSession(@RequestBody CreateDiningSessionDTO dto) {
+    public R createDiningSession(@RequestBody CreateDiningSessionDTO dto, HttpServletRequest request) {
+        if (dto != null && dto.getShop_id() == null && dto.getStore_id() == null && request != null) {
+            String headerShopId = request.getHeader("X-Shop-Id");
+            if (headerShopId != null && !headerShopId.trim().isEmpty()) {
+                try {
+                    int parsed = Integer.parseInt(headerShopId.trim());
+                    if (parsed > 0) {
+                        dto.setShop_id(parsed);
+                    }
+                } catch (NumberFormatException ignored) { }
+            }
+        }
         DiningSession session = sessionService.createSession(dto);
         List<DiningSessionMember> members = sessionService.getSessionMembers(session.getSession_id());
         Map<String, Object> res = new HashMap<>();
@@ -131,7 +143,7 @@ public class AiSmartDiningController {
     @PostMapping("/order-drafts")
     public R createOrderDraft(@RequestBody CreateOrderDraftDTO dto) {
         OrderDraft draft = draftService.createDraft(dto);
-        return R.ok().put("data", draft);
+        return R.ok().put("data", draft.customerView());
     }
 
     /**
@@ -140,7 +152,7 @@ public class AiSmartDiningController {
     @PostMapping("/order-drafts/{draftId}:validate")
     public R validateOrderDraft(@PathVariable("draftId") String draftId) {
         OrderDraft draft = draftService.validateDraft(draftId);
-        return R.ok().put("data", draft);
+        return R.ok().put("data", draft.customerView());
     }
 
     /**
@@ -154,6 +166,9 @@ public class AiSmartDiningController {
         res.put("order_no", order.getOrder_no());
         res.put("sett_amount", order.getSett_amount());
         res.put("transac_status", order.getTransac_status());
+        res.put("table_number", order.getTable_number());
+        res.put("shop_id", order.getShop_id());
+        res.put("dineInOrTakeOut", order.getDineInOrTakeOut());
         return R.ok().put("data", res);
     }
 

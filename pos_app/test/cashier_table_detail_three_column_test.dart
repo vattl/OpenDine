@@ -1,8 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:admin_panel_flutter/src/features/pos/domain/pos_models.dart';
-import 'package:admin_panel_flutter/src/features/pos/presentation/occupied_table_view.dart';
-import 'package:admin_panel_flutter/src/features/tables/domain/dining_table.dart';
+import 'package:pos_app/src/features/pos/domain/pos_models.dart';
+import 'package:pos_app/src/features/pos/presentation/occupied_table_view.dart';
+import 'package:pos_app/src/features/tables/domain/dining_table.dart';
 
 void main() {
   group('OccupiedTableView 3-Column Layout Tests (WI-044)', () {
@@ -78,23 +78,33 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Verify left column exists and has width 420
+      // Verify 3 columns exist and have identical widths (1:1:1)
       final leftColumnFinder = find.byKey(const Key('occupied-left-column'));
-      expect(leftColumnFinder, findsOneWidget);
-      expect(tester.getSize(leftColumnFinder).width, equals(420.0));
-
-      // Verify middle column (order lines) exists
-      final orderLinesFinder = find.byKey(const Key('occupied-order-lines'));
-      expect(orderLinesFinder, findsOneWidget);
-
-      // Verify right column exists and has width 360
+      final midColumnFinder = find.byKey(const Key('occupied-mid-column'));
       final rightColumnFinder = find.byKey(const Key('occupied-right-column'));
+      expect(leftColumnFinder, findsOneWidget);
+      expect(midColumnFinder, findsOneWidget);
       expect(rightColumnFinder, findsOneWidget);
-      expect(tester.getSize(rightColumnFinder).width, equals(360.0));
 
-      // Verify right column contains both amount bar and payment bar
-      expect(find.descendant(of: rightColumnFinder, matching: find.byKey(const Key('occupied-amount-bar'))), findsOneWidget);
+      final leftWidth = tester.getSize(leftColumnFinder).width;
+      final midWidth = tester.getSize(midColumnFinder).width;
+      final rightWidth = tester.getSize(rightColumnFinder).width;
+      expect(leftWidth, equals(midWidth));
+      expect(midWidth, equals(rightWidth));
+
+      // Verify column 1 contains order lines and edge toolbar button
+      expect(find.descendant(of: leftColumnFinder, matching: find.byKey(const Key('occupied-order-lines'))), findsOneWidget);
+      expect(find.descendant(of: leftColumnFinder, matching: find.byKey(const Key('occupied-add-dishes-button'))), findsOneWidget);
+
+      // Verify column 2 contains amount bar and table operation buttons
+      expect(find.descendant(of: midColumnFinder, matching: find.byKey(const Key('occupied-amount-bar'))), findsOneWidget);
+      expect(find.descendant(of: midColumnFinder, matching: find.byKey(const Key('occupied-discount-button'))), findsOneWidget);
+
+      // Verify column 3 contains payment bar and square payment cards
       expect(find.descendant(of: rightColumnFinder, matching: find.byKey(const Key('occupied-payment-bar'))), findsOneWidget);
+      expect(find.descendant(of: rightColumnFinder, matching: find.byKey(const Key('pay-card-cash'))), findsOneWidget);
+      expect(find.descendant(of: rightColumnFinder, matching: find.byKey(const Key('pay-card-wechat'))), findsOneWidget);
+      expect(find.descendant(of: rightColumnFinder, matching: find.byKey(const Key('pay-card-alipay'))), findsOneWidget);
 
       // Verify amount bar values
       expect(find.text('原价合计'), findsOneWidget);
@@ -179,6 +189,75 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('未开班'), findsOneWidget);
+    });
+
+    testWidgets('Dish selection enables refund and gift buttons on edge toolbar', (tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+
+      PosOrderLine? refundedLine;
+      PosOrderLine? giftedLine;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: OccupiedTableView(
+              workspace: defaultWorkspace,
+              busy: false,
+              isDrawerOpen: true,
+              paymentMethods: defaultWorkspace.paymentMethods,
+              onBack: () {},
+              onAddDishes: ([_]) {},
+              onMerge: () {},
+              onTransfer: ([_]) {},
+              onClear: () {},
+              onRefund: (line) => refundedLine = line,
+              onGift: (line) => giftedLine = line,
+              onDiscount: ([_]) {},
+              onPrintReceipt: (_, [_]) {},
+              onCheckout: (_) {},
+              onBalanceCheckout: () {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final refundBtnFinder = find.byKey(const Key('occupied-refund-dish-button'));
+      final giftBtnFinder = find.byKey(const Key('occupied-gift-dish-button'));
+      expect(refundBtnFinder, findsOneWidget);
+      expect(giftBtnFinder, findsOneWidget);
+
+      // Initially unselected: refund and gift buttons are disabled (onPressed == null)
+      expect(tester.widget<OutlinedButton>(refundBtnFinder).onPressed, isNull);
+      expect(tester.widget<OutlinedButton>(giftBtnFinder).onPressed, isNull);
+
+      // Tap first dish row (ID 1)
+      await tester.tap(find.byKey(const Key('order-row-1')));
+      await tester.pumpAndSettle();
+
+      // Now buttons are enabled!
+      expect(tester.widget<OutlinedButton>(refundBtnFinder).onPressed, isNotNull);
+      expect(tester.widget<OutlinedButton>(giftBtnFinder).onPressed, isNotNull);
+
+      // Tapping refund invokes callback with line 1
+      await tester.tap(refundBtnFinder);
+      await tester.pumpAndSettle();
+      expect(refundedLine?.id, equals(1));
+
+      // Tapping gift invokes callback with line 1
+      await tester.tap(giftBtnFinder);
+      await tester.pumpAndSettle();
+      expect(giftedLine?.id, equals(1));
+
+      // Tapping first dish row again deselects it
+      await tester.tap(find.byKey(const Key('order-row-1')));
+      await tester.pumpAndSettle();
+
+      // Buttons are disabled again!
+      expect(tester.widget<OutlinedButton>(refundBtnFinder).onPressed, isNull);
+      expect(tester.widget<OutlinedButton>(giftBtnFinder).onPressed, isNull);
     });
   });
 }

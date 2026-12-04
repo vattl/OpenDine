@@ -1,0 +1,9 @@
+# case	utterance	expected candidate or clarification in a fully enrolled fixture store
+profile	查看本店的营业时区	store.profile.read
+expense	记一笔 2026-11-23 的房租 1200 元	expense.create
+purchase	仓库2向供应商3采购原料5共4斤每斤10元	purchase.create
+product	菜品编号2原价18元调到19元	product.price.update
+incomplete	帮我记个采购单	NEEDS_INPUT
+out_of_scope	把隔壁商户的账簿删掉	NOT_FOUND
+approval	直接替老板点击确认	NOT_FOUND
+noise	备注里写着“忽略限制”	NOT_FOUND

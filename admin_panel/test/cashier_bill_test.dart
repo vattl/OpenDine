@@ -797,6 +797,88 @@ void main() {
     });
 
     testWidgets(
+      'PRD-SEC-BILL-01: high-risk buttons (toggle test, delete) are strictly hidden without admin:super permission',
+      (tester) async {
+        tester.view.physicalSize = const Size(1920, 1080);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final bill = CashierBill.fromJson({
+          'id': 40,
+          'order_no': 'ORD202607260004',
+          'table_number': '8',
+          'transac_status': 'settled',
+          'sett_amount': 92.0,
+          'member_name': '张三',
+        });
+        final repository = _FakeBillRepository([bill]);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: CashierBillPage(
+              repository: repository,
+              approvalRepository: _FakeAccessApprovalRepository(),
+              permissions: const {
+                'cashier:operate',
+                'order:operate',
+                'order:void',
+                'bill:refund',
+                'order:reopen',
+              },
+              isSuperAdmin: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('详情'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('账单详情'), findsOneWidget);
+        expect(find.byKey(const Key('bill-detail-print-receipt-button')), findsOneWidget);
+        expect(find.byKey(const Key('bill-detail-invoice-button')), findsOneWidget);
+        expect(find.byKey(const Key('bill-detail-toggle-test-button')), findsNothing);
+        expect(find.text('删除订单'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'PRD-SEC-BILL-01: high-risk buttons (toggle test, delete) are displayed when admin:super permission is granted',
+      (tester) async {
+        tester.view.physicalSize = const Size(1920, 1080);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final bill = CashierBill.fromJson({
+          'id': 40,
+          'order_no': 'ORD202607260004',
+          'table_number': '8',
+          'transac_status': 'settled',
+          'sett_amount': 92.0,
+          'member_name': '张三',
+        });
+        final repository = _FakeBillRepository([bill]);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            home: CashierBillPage(
+              repository: repository,
+              approvalRepository: _FakeAccessApprovalRepository(),
+              permissions: const {'admin:super'},
+              isSuperAdmin: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('详情'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('账单详情'), findsOneWidget);
+        expect(find.byKey(const Key('bill-detail-toggle-test-button')), findsOneWidget);
+        expect(find.text('删除订单'), findsOneWidget);
+      },
+    );
+
+    testWidgets(
       'shows 3-column detail view matching 1:1 design and performs actions',
       (tester) async {
         tester.view.physicalSize = const Size(1920, 1080);
@@ -1924,6 +2006,9 @@ permissions: kBillActionPerms,
 class _FakeBillRepository implements CashierBillRepository {
   _FakeBillRepository(this.bills);
 
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+
   final List<CashierBill> bills;
   final List<CashierBill> deletedBills = [];
   final List<String> printedReceipts = [];
@@ -2017,6 +2102,7 @@ class _FakeBillRepository implements CashierBillRepository {
     required String orderNo,
     required String reason,
     String? approvalToken,
+    bool offlineRefundConfirmed = false,
   }) async {
     unCheckedOutOrders.add(orderNo);
   }
@@ -2154,6 +2240,9 @@ class _FakeBillRepository implements CashierBillRepository {
 }
 
 class _FakeMemberRepository implements CashierMemberRepository {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+
   _FakeMemberRepository({
     this.profiles = const {},
     this.consumption = const {},
@@ -2192,6 +2281,10 @@ class _FakeMemberRepository implements CashierMemberRepository {
     required String phone,
     required double amount,
     required double giftAmount,
+    String paymentMethod = 'CASH',
+    String? idempotencyKey,
+    String? remark,
+    String? approvalToken,
   }) async {
     return const MemberRechargeResult(newBalance: 0);
   }

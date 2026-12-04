@@ -94,7 +94,27 @@ class KdsV2BoardNotifier extends Notifier<KdsV2State> {
   int _snapshotMinute = 0;
   final Map<String, int> _optimisticAdvanceCounts = {};
   final Map<String, DateTime> _countDriftLoggedAt = {};
+  final Map<int, KdsActiveChannel> _lineSourceChannels = {};
+  final Map<int, String> _lineRevisionSignatures = {};
   final List<_PendingSyncCommand> _outboxQueue = [];
+
+  /// 返回指定菜品明细最近一次送达/更新时的来源通道（局域网或云端）。
+  KdsActiveChannel? sourceChannelForDetail(int detailId) =>
+      _lineSourceChannels[detailId];
+
+  void _recordLineSourceChannels(KdsV2State next) {
+    final active = _transport?.activeChannel ??
+        ref.read(sessionProvider).activeChannel;
+    for (final line in next.lines) {
+      final sig =
+          '${line.raw['local_revision'] ?? ''}:${line.raw['order_revision'] ?? ''}:${line.slices.map((s) => '${s.queue}:${s.quantity}').join(',')}';
+      if (_lineRevisionSignatures[line.detailId] != sig ||
+          !_lineSourceChannels.containsKey(line.detailId)) {
+        _lineRevisionSignatures[line.detailId] = sig;
+        _lineSourceChannels[line.detailId] = active;
+      }
+    }
+  }
   final List<KdsV2OptimisticOverlay> _overlays = [];
   bool _allChannelsUnavailable = false;
   late final KdsKeyedCommandScheduler _scheduler = KdsKeyedCommandScheduler(
@@ -119,16 +139,33 @@ class KdsV2BoardNotifier extends Notifier<KdsV2State> {
   /// 旧的，不支持合并/全部撤回）。页面通过 ValueListenableBuilder 监听。
   final ValueNotifier<KdsAdvanceUndoBatch?> undoBatch = ValueNotifier(null);
 
-  /// 后厨退菜声光强提醒数据源。
+  static const Duration _refundAlertAutoDismissDuration = Duration(seconds: 15);
+
+  /// 后厨退菜声光强提醒数据源（每条 15 秒后自动消失，也可手动点「我知道了」提前关闭）。
   final ValueNotifier<List<KdsRefundAlertItem>> refundAlerts =
       ValueNotifier(const []);
+  final Map<String, Timer> _refundAlertTimers = {};
+
+  void _pushRefundAlert(KdsRefundAlertItem alertItem) {
+    refundAlerts.value = [alertItem, ...refundAlerts.value];
+    _refundAlertTimers.remove(alertItem.id)?.cancel();
+    _refundAlertTimers[alertItem.id] = Timer(
+      _refundAlertAutoDismissDuration,
+      () => dismissRefundAlert(alertItem.id),
+    );
+  }
 
   void dismissRefundAlert(String id) {
+    _refundAlertTimers.remove(id)?.cancel();
     refundAlerts.value =
         refundAlerts.value.where((item) => item.id != id).toList();
   }
 
   void clearRefundAlerts() {
+    for (final timer in _refundAlertTimers.values) {
+      timer.cancel();
+    }
+    _refundAlertTimers.clear();
     refundAlerts.value = const [];
   }
   KdsBoardSnapshotStore? _snapshotStore;
@@ -330,9 +367,55 @@ class KdsV2BoardNotifier extends Notifier<KdsV2State> {
         // checking the original key here would suppress every post-failover
         // state update even though this is still the active controller.
         if (identical(_controller, controller)) {
+          _recordLineSourceChannels(next);
           _logQueueCountDrift(next);
           state = _visibleState(next);
           if (next.lines.isNotEmpty) _scheduleSnapshotSave(controller);
+        }
+      },
+      onBeforeEnvelopeApplied: (previousState, event) {
+        // 退菜强提醒：必须在 reducer 删除活动明细前读取 previousState.lines
+        if (identical(_controller, controller)) {
+          for (final patch in event.patches) {
+            final isRefundedStatus =
+                patch.line?.raw['line_status'] == 'refunded' ||
+                    patch.line?.raw['status'] == 'refunded';
+            final prevLine = previousState.lines
+                .where((line) => line.detailId == patch.detailId)
+                .firstOrNull;
+            final isFullRefund = patch.removed || isRefundedStatus;
+            final reducedQty = (!isFullRefund &&
+                    patch.line != null &&
+                    prevLine != null &&
+                    patch.line!.quantity < prevLine.quantity)
+                ? (prevLine.quantity - patch.line!.quantity)
+                : 0;
+            if ((isFullRefund || reducedQty > 0) &&
+                prevLine != null &&
+                prevLine.slices
+                    .any((s) => s.queue != 'done' && s.quantity > 0)) {
+              final raw = prevLine.raw;
+              final tableNum = raw['table_number']?.toString().trim();
+              final pickupCode = raw['pickup_code']?.toString().trim();
+              final tableOrCode = (tableNum != null && tableNum.isNotEmpty)
+                  ? '$tableNum号桌'
+                  : (pickupCode != null && pickupCode.isNotEmpty
+                      ? '取餐码 $pickupCode'
+                      : '');
+              final alertItem = KdsRefundAlertItem(
+                id: '${patch.detailId}_${DateTime.now().millisecondsSinceEpoch}',
+                tableOrPickupCode: tableOrCode,
+                dishName: prevLine.dishName,
+                quantity: isFullRefund ? prevLine.quantity : reducedQty,
+                unit: raw['unit']?.toString() ?? '份',
+                occurredAt: DateTime.now(),
+              );
+              _pushRefundAlert(alertItem);
+              unawaited(
+                  SystemSound.play(SystemSoundType.alert).catchError((_) {}));
+              HapticFeedback.heavyImpact();
+            }
+          }
         }
       },
       onEnvelopeApplied: (event) {
@@ -356,43 +439,6 @@ class KdsV2BoardNotifier extends Notifier<KdsV2State> {
         if (anyRushed && identical(_controller, controller)) {
           unawaited(SystemSound.play(SystemSoundType.alert).catchError((_) {}));
           HapticFeedback.mediumImpact();
-        }
-
-        // 退菜强提醒：当有明细被标记为 refunded 或活动明细被 removed 时，触发强报警
-        if (identical(_controller, controller)) {
-          for (final patch in event.patches) {
-            final isRefundedStatus =
-                patch.line?.raw['line_status'] == 'refunded' ||
-                    patch.line?.raw['status'] == 'refunded';
-            if (patch.removed || isRefundedStatus) {
-              final prevLine = state.lines
-                  .where((line) => line.detailId == patch.detailId)
-                  .firstOrNull;
-              if (prevLine != null &&
-                  prevLine.slices.any((s) => s.queue != 'done' && s.quantity > 0)) {
-                final raw = prevLine.raw;
-                final tableNum = raw['table_number']?.toString().trim();
-                final pickupCode = raw['pickup_code']?.toString().trim();
-                final tableOrCode = (tableNum != null && tableNum.isNotEmpty)
-                    ? '$tableNum号桌'
-                    : (pickupCode != null && pickupCode.isNotEmpty
-                        ? '取餐码 $pickupCode'
-                        : '');
-                final alertItem = KdsRefundAlertItem(
-                  id: '${patch.detailId}_${DateTime.now().millisecondsSinceEpoch}',
-                  tableOrPickupCode: tableOrCode,
-                  dishName: prevLine.dishName,
-                  quantity: prevLine.quantity,
-                  unit: raw['unit']?.toString() ?? '份',
-                  occurredAt: DateTime.now(),
-                );
-                refundAlerts.value = [alertItem, ...refundAlerts.value];
-                unawaited(
-                    SystemSound.play(SystemSoundType.alert).catchError((_) {}));
-                HapticFeedback.heavyImpact();
-              }
-            }
-          }
         }
       },
       onBootstrapApplied: () {
@@ -469,6 +515,33 @@ class KdsV2BoardNotifier extends Notifier<KdsV2State> {
         pendingEvents.clear();
         for (final event in batch) {
           _lastEventAtMs = DateTime.now().millisecondsSinceEpoch;
+          if (event.type == 'offline_sync_completed') {
+            KdsFileLogger.info('[OFFLINE] 收到收银端离线补录完成通知，触发离线划菜重放与全量对齐');
+            unawaited(_flushOutbox(controller, key));
+            unawaited(controller.start(force: true).catchError((_) {}));
+            continue;
+          }
+          if (event.raw['degraded_mode'] == true) {
+            final rawPatches = event.raw['patches'];
+            if (rawPatches is List) {
+              final patches = <KdsV2Patch>[];
+              for (final item in rawPatches) {
+                if (item is Map) {
+                  try {
+                    patches.add(
+                      KdsV2Patch.fromJson(Map<String, dynamic>.from(item)),
+                    );
+                  } catch (e) {
+                    KdsFileLogger.warn('[OFFLINE] 忽略格式异常的降级明细: $e');
+                  }
+                }
+              }
+              if (patches.isNotEmpty) {
+                controller.applyDegradedPatches(patches);
+              }
+            }
+            continue;
+          }
           if (event.type == 'dish_flags_changed') {
             final payload = event.payload ?? event.raw;
             final rawDetailId = payload['detail_id'] ?? payload['detailId'];
@@ -476,12 +549,14 @@ class KdsV2BoardNotifier extends Notifier<KdsV2State> {
                 ? rawDetailId.toInt()
                 : int.tryParse('$rawDetailId') ?? 0;
             final rawHoldFlag = payload['hold_flag'] ?? payload['holdFlag'];
-            final holdFlag = rawHoldFlag is num
-                ? rawHoldFlag.toInt()
-                : int.tryParse('$rawHoldFlag') ?? 0;
-            if (detailId > 0) {
-              controller.updateDishFlags(detailId: detailId, holdFlag: holdFlag);
-              continue;
+            if (detailId > 0 && rawHoldFlag != null) {
+              final holdFlag = rawHoldFlag is num
+                  ? rawHoldFlag.toInt()
+                  : int.tryParse('$rawHoldFlag');
+              if (holdFlag != null) {
+                controller.updateDishFlags(detailId: detailId, holdFlag: holdFlag);
+                continue;
+              }
             }
           }
           try {
@@ -503,9 +578,11 @@ class KdsV2BoardNotifier extends Notifier<KdsV2State> {
       starting = false;
     }
     if (_sessionKey != key || !identical(_controller, controller)) return;
-    if (!_allChannelsUnavailable) {
+    if (!_allChannelsUnavailable && !controller.state.isStale) {
       _scheduler.resume();
       controller.setConnected(true);
+    } else if (controller.state.isStale) {
+      _scheduler.pause();
     }
     _startFallbackPoll(controller, key);
     if (ws.isConnected) {
@@ -556,6 +633,33 @@ class KdsV2BoardNotifier extends Notifier<KdsV2State> {
         return;
       }
       _lastEventAtMs = DateTime.now().millisecondsSinceEpoch;
+      if (event.type == 'offline_sync_completed') {
+        KdsFileLogger.info('[OFFLINE] 收到收银端离线补录完成通知，触发离线划菜重放与全量对齐');
+        unawaited(_flushOutbox(controller, key));
+        unawaited(controller.start(force: true).catchError((_) {}));
+        return;
+      }
+      if (event.raw['degraded_mode'] == true) {
+        final rawPatches = event.raw['patches'];
+        if (rawPatches is List) {
+          final patches = <KdsV2Patch>[];
+          for (final item in rawPatches) {
+            if (item is Map) {
+              try {
+                patches.add(
+                  KdsV2Patch.fromJson(Map<String, dynamic>.from(item)),
+                );
+              } catch (e) {
+                KdsFileLogger.warn('[OFFLINE] 忽略格式异常的降级明细: $e');
+              }
+            }
+          }
+          if (patches.isNotEmpty) {
+            controller.applyDegradedPatches(patches);
+          }
+        }
+        return;
+      }
       if (event.type == 'dish_flags_changed') {
         final payload = event.payload ?? event.raw;
         final rawDetailId = payload['detail_id'] ?? payload['detailId'];
@@ -563,12 +667,14 @@ class KdsV2BoardNotifier extends Notifier<KdsV2State> {
             ? rawDetailId.toInt()
             : int.tryParse('$rawDetailId') ?? 0;
         final rawHoldFlag = payload['hold_flag'] ?? payload['holdFlag'];
-        final holdFlag = rawHoldFlag is num
-            ? rawHoldFlag.toInt()
-            : int.tryParse('$rawHoldFlag') ?? 0;
-        if (detailId > 0) {
-          controller.updateDishFlags(detailId: detailId, holdFlag: holdFlag);
-          return;
+        if (detailId > 0 && rawHoldFlag != null) {
+          final holdFlag = rawHoldFlag is num
+              ? rawHoldFlag.toInt()
+              : int.tryParse('$rawHoldFlag');
+          if (holdFlag != null) {
+            controller.updateDishFlags(detailId: detailId, holdFlag: holdFlag);
+            return;
+          }
         }
       }
       try {
@@ -775,10 +881,37 @@ class KdsV2BoardNotifier extends Notifier<KdsV2State> {
     if (!identical(_controller, controller) || _sessionKey != key) {
       throw StateError('KDS session changed before command dispatch');
     }
+    if (controller.state.isStale) {
+      throw StateError('当前为离线缓存只读视图，禁止写入操作');
+    }
+    var effectiveTarget = target;
+    if (target.clientLineUuid == null || target.clientLineUuid!.isEmpty) {
+      final candidateIds = <int>{
+        if (target.detailId != null && target.detailId! > 0) target.detailId!,
+        ...target.detailIds.where((id) => id > 0),
+      };
+      if (candidateIds.isNotEmpty) {
+        for (final line in controller.state.lines) {
+          if (candidateIds.contains(line.detailId)) {
+            final uuid = '${line.raw['client_line_uuid'] ?? ''}'.trim();
+            if (uuid.isNotEmpty) {
+              effectiveTarget = KdsV2CommandTarget(
+                orderId: target.orderId,
+                detailId: target.detailId,
+                detailIds: target.detailIds,
+                fromQueue: target.fromQueue,
+                clientLineUuid: uuid,
+              );
+              break;
+            }
+          }
+        }
+      }
+    }
     final command = KdsV2Command(
       commandId: const Uuid().v4(),
       type: type,
-      target: target,
+      target: effectiveTarget,
       quantity: quantity,
       expectedRevision: expectedRevision,
       remark: remark,
@@ -1049,6 +1182,76 @@ class KdsV2BoardNotifier extends Notifier<KdsV2State> {
         ? _lineQueues(controller, undoDetailId)
         : const <String, int>{};
 
+    // KDS-CA-2.0: 针对离线容灾单（带 client_line_uuid）的划菜操作，走云端离线重放对齐端点。
+    final clientLineUuid = record.command.target.clientLineUuid?.trim() ?? '';
+    if (clientLineUuid.isNotEmpty) {
+      final transport = _transport;
+      if (transport == null) {
+        return const KdsCommandExecutionResult(
+          outcome: KdsCommandExecutionOutcome.networkFailure,
+          errorMessage: 'transport is null',
+        );
+      }
+      try {
+        final replayResp = await transport.replayOfflineCommands([
+          {
+            'command_id': record.command.commandId,
+            'client_line_uuid': clientLineUuid,
+            'type': record.command.type.wireName,
+            'from_queue': record.command.target.fromQueue,
+            'quantity': record.command.quantity ?? 1,
+          },
+        ]);
+        final results = replayResp['results'];
+        String status = 'PENDING_ORDER_SYNC';
+        if (results is List && results.isNotEmpty && results.first is Map) {
+          status = '${(results.first as Map)['status'] ?? 'PENDING_ORDER_SYNC'}'
+              .toUpperCase();
+        }
+        if (status == 'APPLIED' || status == 'CONFLICT') {
+          KdsFileLogger.info(
+              '[OFFLINE] 离线划菜重放完成 cmd=${record.command.commandId} uuid=$clientLineUuid status=$status');
+          _removeOverlayAndOutbox(record.id);
+          unawaited(controller.start(force: true).catchError((_) {}));
+          return KdsCommandExecutionResult(
+            outcome: status == 'APPLIED'
+                ? KdsCommandExecutionOutcome.success
+                : KdsCommandExecutionOutcome.conflict,
+          );
+        }
+        // PENDING_ORDER_SYNC：收银端尚未把该离线单补录到云端，保留在 Outbox 稍后重试
+        final pendingAgain = sendingRecord.copyWith(
+          status: KdsOutboxStatus.pending,
+          requiresResolution: false,
+          lastError: '等待收银端补录离线单至云端',
+        );
+        _syncOverlayWithOutbox(pendingAgain);
+        unawaited(_updateOutbox(pendingAgain));
+        final idx = _outboxQueue.indexWhere((c) => c.id == record.id);
+        if (idx >= 0) _outboxQueue[idx] = pendingAgain;
+        return KdsCommandExecutionResult(
+          outcome: KdsCommandExecutionOutcome.networkFailure,
+          errorMessage: 'pending order sync',
+          nextRecord: pendingAgain,
+        );
+      } catch (error) {
+        final pendingAgain = sendingRecord.copyWith(
+          status: KdsOutboxStatus.pending,
+          requiresResolution: false,
+          lastError: '$error',
+        );
+        _syncOverlayWithOutbox(pendingAgain);
+        unawaited(_updateOutbox(pendingAgain));
+        final idx = _outboxQueue.indexWhere((c) => c.id == record.id);
+        if (idx >= 0) _outboxQueue[idx] = pendingAgain;
+        return KdsCommandExecutionResult(
+          outcome: KdsCommandExecutionOutcome.networkFailure,
+          errorMessage: '$error',
+          nextRecord: pendingAgain,
+        );
+      }
+    }
+
     try {
       await controller.command(record.command);
       KdsFileLogger.info(
@@ -1112,6 +1315,26 @@ class KdsV2BoardNotifier extends Notifier<KdsV2State> {
           errorMessage: error.message,
         );
       }
+    } on StateError catch (e) {
+      // Disconnected / read-only / STALE guard fired before any HTTP request was sent:
+      // keep record pending and pause scheduler instead of marking UNKNOWN resolution loop.
+      final pendingAgain = sendingRecord.copyWith(
+        status: KdsOutboxStatus.pending,
+        lastError: '$e',
+        requiresResolution: false,
+      );
+      _syncOverlayWithOutbox(pendingAgain);
+      unawaited(_updateOutbox(pendingAgain));
+      final idx = _outboxQueue.indexWhere((c) => c.id == record.id);
+      if (idx >= 0) _outboxQueue[idx] = pendingAgain;
+      _scheduler.pause();
+      KdsFileLogger.warn(
+          '[OP] ${record.command.type.wireName} cmd=${record.command.commandId} 只读/断连拦截，保持 pending 等待恢复: $e');
+      return KdsCommandExecutionResult(
+        outcome: KdsCommandExecutionOutcome.networkFailure,
+        errorMessage: '$e',
+        nextRecord: pendingAgain,
+      );
     } catch (e) {
       final failed = sendingRecord.copyWith(
         status: KdsOutboxStatus.unknown,
@@ -1317,7 +1540,13 @@ class KdsV2BoardNotifier extends Notifier<KdsV2State> {
     _snapshotSaveTimer?.cancel();
     _eventSub?.cancel();
     _connectedSub?.cancel();
+    undoBatch.dispose();
+    unawaited(_outboxStore?.close().catchError((_) {}));
     channelSwitchSuggestion.dispose();
+    for (final timer in _refundAlertTimers.values) {
+      timer.cancel();
+    }
+    _refundAlertTimers.clear();
     refundAlerts.dispose();
   }
 }

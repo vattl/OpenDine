@@ -19,7 +19,7 @@ import com.lanf.service.ITakeoutZsqIntegrationService;
 import com.lanf.util.AdminShopRequest;
 import com.lanf.util.OrderListTimeRangeResolver;
 import com.lanf.util.ShopBusinessWindowResolver;
-import com.lanf.util.TakeoutZsqDispatchRecovery;
+import com.lanf.integration.remote.dto.ZsqCancelResult;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.util.StringUtils;
@@ -36,7 +36,7 @@ import java.util.Map;
  * 运营端外卖：门店开关与费用、配送单列表、履约状态。
  */
 @RestController
-@RequestMapping("/admin/takeout")
+@RequestMapping({"/admin/takeout", "/cashier/takeout"})
 public class AdminTakeoutController {
 
     @Autowired
@@ -85,7 +85,16 @@ public class AdminTakeoutController {
      * - startTime / start_time（可选，格式 yyyy-MM-dd HH:mm:ss 或 yyyy-MM-dd）
      * - endTime / end_time（可选，格式同上）
      */
-    @PostMapping("/delivery/list")
+    @GetMapping({"/delivery/list", "/deliveries"})
+    public R deliveryListFromQuery(@RequestParam(defaultValue = "1") int pageNum,
+            @RequestParam(defaultValue = "20") int pageSize, @RequestParam Map<String, String> query) {
+        Map<String, Object> filters = new java.util.HashMap<>(query);
+        filters.put("pageNum", pageNum);
+        filters.put("pageSize", pageSize);
+        return deliveryList(filters);
+    }
+
+    @PostMapping({"/delivery/list", "/deliveries"})
     public R deliveryList(@RequestBody(required = false) Map<String, Object> body) {
         Integer sid = AdminShopRequest.getResolvedShopId(httpServletRequest);
         if (sid == null) {
@@ -220,20 +229,7 @@ public class AdminTakeoutController {
         }
         String statusNorm = status.toLowerCase();
         if ("cancelled".equals(statusNorm)) {
-            if (!takeoutDeliveryService.markDeliveryCancelled(orderId, sid, "运营取消配送")) {
-                return R.error("更新失败（订单不存在、非外卖或门店不一致）");
-            }
-            try {
-                takeoutZsqIntegrationService.cancelZsqForOrder(orderId, "运营取消配送", false);
-            } catch (Exception ex) {
-                // 本地已取消，真省钱远端失败不阻断
-            }
-            TakeoutDelivery d = takeoutDeliveryService.getByOrderId(orderId);
-            if (d != null) {
-                TakeoutZsqDispatchRecovery.finalizeOperatorCancel(d);
-                takeoutDeliveryService.updateById(d);
-            }
-            return okWithOrderAndDelivery(orderId, d);
+            return cancelDelivery(orderId,sid);
         }
         if (!takeoutDeliveryService.updateDispatchStatus(orderId, status, sid)) {
             return R.error("更新失败（订单不存在、非外卖或门店不一致）");
@@ -242,6 +238,28 @@ public class AdminTakeoutController {
             eventPublisher.publishEvent(new TakeoutOrderAcceptedEvent(orderId));
         }
         return okWithOrderAndDelivery(orderId);
+    }
+
+    private R cancelDelivery(int orderId, Integer sid) {
+        try {
+            if (sid == null) return R.error("请指定门店");
+            Order order = requireWaimaiOrder(orderId, sid);
+            if (!sid.equals(order.getShop_id())) return R.error("订单不属于当前门店");
+            TakeoutDelivery delivery = takeoutDeliveryService.getByOrderId(orderId);
+            if (delivery == null) return R.error("配送单不存在");
+            if (delivery.getZsq_open_order_id() == null) {
+                if (!takeoutDeliveryService.markDeliveryCancelled(orderId, sid, "运营取消配送")) {
+                    return R.error("配送关联已变更，请刷新");
+                }
+                return okWithOrderAndDelivery(orderId);
+            }
+            ZsqCancelResult result = takeoutZsqIntegrationService.cancelZsqForOrder(orderId, "运营取消配送", false);
+            if (result.getOperationId() == null) return R.error(409, "配送关联已变更，请刷新");
+            if (!result.isSuccess()) return R.error(409, result.getMessage()).put("cancellation", result);
+            return okWithOrderAndDelivery(orderId).put("cancellation", result);
+        } catch (RuntimeException e) {
+            return R.error(e.getMessage());
+        }
     }
 
     /**

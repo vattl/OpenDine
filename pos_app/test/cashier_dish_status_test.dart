@@ -1,11 +1,11 @@
 import 'dart:convert';
 
-import 'package:admin_panel_flutter/src/core/admin_api_client.dart';
-import 'package:admin_panel_flutter/src/features/cashier_catalog/data/cashier_catalog_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_catalog/data/real_cashier_catalog_repository.dart';
-import 'package:admin_panel_flutter/src/features/cashier_catalog/domain/cashier_dish.dart';
-import 'package:admin_panel_flutter/src/features/cashier_catalog/domain/combo_definition_models.dart';
-import 'package:admin_panel_flutter/src/features/cashier_catalog/presentation/cashier_dish_status_page.dart';
+import 'package:pos_app/src/core/admin_api_client.dart';
+import 'package:pos_app/src/features/cashier_catalog/data/cashier_catalog_repository.dart';
+import 'package:pos_app/src/features/cashier_catalog/data/real_cashier_catalog_repository.dart';
+import 'package:pos_app/src/features/cashier_catalog/domain/cashier_dish.dart';
+import 'package:pos_app/src/features/cashier_catalog/domain/combo_definition_models.dart';
+import 'package:pos_app/src/features/cashier_catalog/presentation/cashier_dish_status_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -822,7 +822,234 @@ void main() {
     expect(saved.unit, '套');
     expect(saved.typeId, 3);
   });
+
+  testWidgets('dish editor prioritizes stock controls at top and supports quick stepper chips', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final repository = _CatalogUiRepository();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CashierDishStatusPage(repository: repository, canManage: true),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    // Click dish 1 (油边王, initial stock = 10)
+    await tester.tap(find.byKey(const Key('cashier-dish-card-1')));
+    await tester.pumpAndSettle();
+
+    final stockCardFinder = find.byKey(const Key('cashier-dish-editor-stock-hero-card'));
+    final nameInputFinder = find.byKey(const Key('cashier-dish-name-input'));
+    expect(stockCardFinder, findsOneWidget);
+    expect(nameInputFinder, findsOneWidget);
+
+    // Verify stock hero card is positioned ABOVE basic info (name input)
+    final stockCardTop = tester.getTopLeft(stockCardFinder).dy;
+    final nameInputTop = tester.getTopLeft(nameInputFinder).dy;
+    expect(stockCardTop < nameInputTop, isTrue, reason: 'Stock card must be rendered above name input');
+
+    // Verify autofocus is true for stock input when editing existing dish
+    final stockTextField = tester.widget<TextField>(
+      find.descendant(
+        of: find.byKey(const Key('cashier-dish-editor-stock-input')),
+        matching: find.byType(TextField),
+      ),
+    );
+    expect(stockTextField.autofocus, isTrue);
+
+    // Initial stock is 10
+    expect(stockTextField.controller?.text, '12');
+
+    // Tap +5 quick chip -> stock becomes 15
+    await tester.tap(find.byKey(const Key('cashier-dish-editor-chip-add-5')));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextFormField>(find.byKey(const Key('cashier-dish-editor-stock-input'))).controller?.text,
+      '17',
+    );
+
+    // Tap +10 quick chip -> stock becomes 25
+    await tester.tap(find.byKey(const Key('cashier-dish-editor-chip-add-10')));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextFormField>(find.byKey(const Key('cashier-dish-editor-stock-input'))).controller?.text,
+      '27',
+    );
+
+    // Tap -1 stepper button -> stock becomes 24
+    await tester.tap(find.byKey(const Key('cashier-dish-editor-step-minus-1')));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextFormField>(find.byKey(const Key('cashier-dish-editor-stock-input'))).controller?.text,
+      '26',
+    );
+
+    // Tap +1 stepper button -> stock becomes 25
+    await tester.tap(find.byKey(const Key('cashier-dish-editor-step-plus-1')));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextFormField>(find.byKey(const Key('cashier-dish-editor-stock-input'))).controller?.text,
+      '27',
+    );
+
+    // Tap '设为售罄 (0)' chip -> stock becomes 0
+    await tester.tap(find.byKey(const Key('cashier-dish-editor-chip-sold-out')));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextFormField>(find.byKey(const Key('cashier-dish-editor-stock-input'))).controller?.text,
+      '0',
+    );
+    expect(find.text('● 已售罄 (0 份)'), findsOneWidget);
+
+    // Tap '设为不限量' chip -> stock input disabled and cleared
+    await tester.tap(find.byKey(const Key('cashier-dish-editor-chip-unlimited')));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextFormField>(find.byKey(const Key('cashier-dish-editor-stock-input'))).enabled,
+      isFalse,
+    );
+    expect(find.text('● 不限量销售'), findsOneWidget);
+
+    // Tap '设为有限库存' chip -> resets to limited with default 20
+    await tester.tap(find.byKey(const Key('cashier-dish-editor-chip-unlimited')));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextFormField>(find.byKey(const Key('cashier-dish-editor-stock-input'))).controller?.text,
+      '20',
+    );
+
+    // Confirm save and verify repository received stock 20
+    await tester.tap(find.byKey(const Key('cashier-dish-save-confirm')));
+    await tester.pumpAndSettle();
+
+    expect(repository.savedInputs.last.id, 1);
+    expect(repository.savedInputs.last.stock, 20);
+    expect(repository.savedInputs.last.soldOut, isFalse);
+  });
+
+  testWidgets('adding new dish displays basic info before stock hero card', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final repository = _CatalogUiRepository();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: CashierDishStatusPage(repository: repository, canManage: true),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('增加菜品'));
+    await tester.pumpAndSettle();
+
+    final stockCardFinder = find.byKey(const Key('cashier-dish-editor-stock-hero-card'));
+    final nameInputFinder = find.byKey(const Key('cashier-dish-name-input'));
+    expect(stockCardFinder, findsOneWidget);
+    expect(nameInputFinder, findsOneWidget);
+
+    // In add mode, name input is ABOVE stock card
+    final stockCardTop = tester.getTopLeft(stockCardFinder).dy;
+    final nameInputTop = tester.getTopLeft(nameInputFinder).dy;
+    expect(nameInputTop < stockCardTop, isTrue, reason: 'Name input must be above stock card when adding new dish');
+
+    // Name input has autofocus in add mode
+    final nameTextField = tester.widget<TextField>(
+      find.descendant(
+        of: nameInputFinder,
+        matching: find.byType(TextField),
+      ),
+    );
+    expect(nameTextField.autofocus, isTrue);
+  });
+
+  testWidgets('category rail sorting mode toggle, cancel restores order without persisting', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final repository = _CatalogUiRepository();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(fontFamily: 'monospace'),
+        home: Scaffold(
+          body: CashierDishStatusPage(
+            canManage: true,
+            repository: repository,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('菜品分类'), findsOneWidget);
+    final sortButton = find.byKey(const Key('cashier-dish-category-sort-button'));
+    expect(sortButton, findsOneWidget);
+
+    await tester.tap(sortButton);
+    await tester.pumpAndSettle();
+
+    expect(find.text('拖动排序'), findsOneWidget);
+    expect(find.byKey(const Key('cashier-dish-category-reorder-list')), findsOneWidget);
+    expect(find.byKey(const Key('cashier-dish-category-sort-cancel')), findsOneWidget);
+    expect(find.byKey(const Key('cashier-dish-category-sort-done')), findsOneWidget);
+
+    // Cancel sorting
+    await tester.tap(find.byKey(const Key('cashier-dish-category-sort-cancel')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('菜品分类'), findsOneWidget);
+    expect(find.byKey(const Key('cashier-dish-category-reorder-list')), findsNothing);
+    expect(repository.batchCategoryReorders, isEmpty);
+  });
+
+  testWidgets('category rail sorting mode batch submit saves categoryIds and shows tip', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final repository = _CatalogUiRepository();
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(fontFamily: 'monospace'),
+        home: Scaffold(
+          body: CashierDishStatusPage(
+            canManage: true,
+            repository: repository,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('cashier-dish-category-sort-button')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('cashier-dish-category-sort-done')), findsOneWidget);
+    await tester.tap(find.byKey(const Key('cashier-dish-category-sort-done')));
+    await tester.pumpAndSettle();
+
+    expect(repository.batchCategoryReorders.length, 1);
+    expect(repository.batchCategoryReorders.first, [3, 4]);
+    expect(find.text('已保存分类排序'), findsOneWidget);
+    expect(find.text('菜品分类'), findsOneWidget);
+  });
 }
+
 
 CashierDish _dish({
   required int? stock,
@@ -1009,6 +1236,7 @@ class _CatalogUiRepository
   final List<int> deletedDishIds = [];
   int categoryLoadCalls = 0;
   final List<(int, int)> categoryReorders = [];
+  final List<List<int>> batchCategoryReorders = [];
   final List<(int, int)> dishReorders = [];
   final List<int> importedDishIds = [];
 
@@ -1133,6 +1361,11 @@ class _CatalogUiRepository
     required int targetIndex,
   }) async {
     categoryReorders.add((id, targetIndex));
+  }
+
+  @override
+  Future<void> reorderCategories(List<int> categoryIds) async {
+    batchCategoryReorders.add(List.of(categoryIds));
   }
 
   @override

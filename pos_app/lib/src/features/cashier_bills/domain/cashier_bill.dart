@@ -310,6 +310,7 @@ class CashierBill {
     this.isDailySettled = false,
     this.revision,
     this.numberOfDiners,
+    this.isTest = false,
   });
 
   final int id;
@@ -348,6 +349,7 @@ class CashierBill {
   final String openid;
   final int? revision;
   final int? numberOfDiners;
+  final bool isTest;
 
   /// 订单是否已退款
   bool get isRefunded => status == CashierBillStatus.refunded;
@@ -363,6 +365,105 @@ class CashierBill {
             channel.code.toLowerCase() == 'cash' ||
             channel.label.contains('现金'),
       );
+
+  /// 订单是否包含线下实收（收款码或现金）——用于反结账人工退款核销强确认（WI-090）。
+  bool get hasOfflineChannels {
+    if (hasCashChannel) return true;
+    final method = paymentMethod.trim();
+    if (method.contains('收款码') ||
+        method.contains('现金') ||
+        method.toLowerCase().contains('offline') ||
+        method.toLowerCase().contains('qr')) {
+      return true;
+    }
+    return paymentChannels.any((channel) {
+      final code = channel.code.toLowerCase();
+      final label = channel.label;
+      return code.contains('offline') ||
+          code == 'cash' ||
+          code.contains('qr') ||
+          label.contains('收款码') ||
+          label.contains('现金');
+    });
+  }
+
+  /// 订单线下实收总额（微信收款码、支付宝收款码、现金）
+  double get offlineAmount {
+    double total = 0.0;
+    for (final channel in paymentChannels) {
+      final code = channel.code.toLowerCase();
+      final label = channel.label;
+      if (code.contains('offline') ||
+          code == 'cash' ||
+          code.contains('qr') ||
+          label.contains('收款码') ||
+          label.contains('现金')) {
+        total += channel.amount;
+      }
+    }
+    if (total == 0.0 && hasOfflineChannels) {
+      if (cashTender > 0) total += cashTender;
+      if (total == 0.0 && (paymentMethod.contains('收款码') || paymentMethod.contains('现金'))) {
+        total = paidAmount > 0 ? paidAmount : payableAmount;
+      }
+    }
+    return total;
+  }
+
+  /// 订单线上微信支付实收总额（渠道包含 wechat 且具备线上单号）
+  double get onlineWechatAmount {
+    if (!hasOnlineWechat) return 0.0;
+    for (final channel in paymentChannels) {
+      final code = channel.code.toLowerCase();
+      if ((code == 'wechat' || code == 'online_wechat') && !channel.label.contains('收款码')) {
+        return channel.amount;
+      }
+    }
+    if (paymentMethod.contains('微信支付') && !paymentMethod.contains('收款码')) {
+      return paidAmount > 0 ? paidAmount : payableAmount;
+    }
+    return 0.0;
+  }
+
+  /// 是否包含线上微信支付（具有非占位的微信支付单号）
+  bool get hasOnlineWechat {
+    final hasTxId = transactionId.trim().isNotEmpty &&
+        !transactionId.startsWith('OFFLINE_') &&
+        !transactionId.startsWith('BAL_') &&
+        !transactionId.startsWith('CASHIER_');
+    if (hasTxId) return true;
+    final method = paymentMethod.toLowerCase();
+    if ((method.contains('微信支付') || method == 'wechat') && !method.contains('收款码')) {
+      return true;
+    }
+    return paymentChannels.any((c) =>
+        (c.code.toLowerCase() == 'wechat' || c.code.toLowerCase() == 'online_wechat') &&
+        !c.label.contains('收款码'));
+  }
+
+  /// 订单会员钱包余额支付实收总额（余额及赠送金）
+  double get memberBalanceAmount {
+    double total = 0.0;
+    for (final channel in paymentChannels) {
+      final code = channel.code.toLowerCase();
+      if (code == 'balance' || code == 'gift' || channel.label.contains('余额') || channel.label.contains('赠送')) {
+        total += channel.amount;
+      }
+    }
+    if (total == 0.0 && (paymentMethod.contains('余额') || paymentMethod.contains('会员'))) {
+      total = paidAmount > 0 ? paidAmount : payableAmount;
+    }
+    return total;
+  }
+
+  /// 是否包含会员钱包余额支付
+  bool get hasMemberBalance =>
+      memberBalanceAmount > 0 ||
+      paymentChannels.any((c) =>
+          c.code.toLowerCase() == 'balance' ||
+          c.code.toLowerCase() == 'gift' ||
+          c.label.contains('余额')) ||
+      paymentMethod.contains('余额');
   final String payOpenid;
   final bool isDailySettled;
 
@@ -408,6 +509,7 @@ class CashierBill {
     bool? isDailySettled,
     int? revision,
     int? numberOfDiners,
+    bool? isTest,
   }) {
     return CashierBill(
       id: id ?? this.id,
@@ -448,6 +550,7 @@ class CashierBill {
       isDailySettled: isDailySettled ?? this.isDailySettled,
       revision: revision ?? this.revision,
       numberOfDiners: numberOfDiners ?? this.numberOfDiners,
+      isTest: isTest ?? this.isTest,
     );
   }
 
@@ -609,12 +712,20 @@ class CashierBill {
           ])
         : _text(user['name'] ?? user['nickname']);
 
+    final deliveryRaw = json['delivery'] ?? json['takeout_delivery'];
+    final deliveryMap = deliveryRaw is Map
+        ? deliveryRaw.cast<String, Object?>()
+        : const <String, Object?>{};
     final memberPhoneText = _firstNonEmptyText(json, const [
       'member_phone',
       'memberPhone',
       'phone',
       'telephone',
       'user_phone',
+      'reservation_contact_phone',
+      'reservationContactPhone',
+      'receiver_phone',
+      'receiverPhone',
     ]).isNotEmpty
         ? _firstNonEmptyText(json, const [
             'member_phone',
@@ -622,8 +733,17 @@ class CashierBill {
             'phone',
             'telephone',
             'user_phone',
+            'reservation_contact_phone',
+            'reservationContactPhone',
+            'receiver_phone',
+            'receiverPhone',
           ])
-        : _text(user['phone']);
+        : _firstNonEmptyText(user, const ['phone', 'telephone']).isNotEmpty
+            ? _firstNonEmptyText(user, const ['phone', 'telephone'])
+            : _firstNonEmptyText(
+                deliveryMap,
+                const ['receiver_phone', 'receiverPhone', 'phone'],
+              );
 
     final memberBalanceVal = _money(
       _first(json, const [
@@ -784,6 +904,9 @@ class CashierBill {
           'people',
         ]),
       ),
+      isTest: _first(json, const ['is_test', 'isTest']) == 1 ||
+          _first(json, const ['is_test', 'isTest']) == true ||
+          _first(json, const ['is_test', 'isTest']) == '1',
     );
   }
 }
@@ -809,10 +932,12 @@ List<CashierPaymentChannel> _paymentChannels(Map<String, Object?> json) {
 
   final isWechatQr = methodText.contains('微信收款码') ||
       methodText.toLowerCase().contains('offline_wechat_qr') ||
-      methodText.toLowerCase().contains('wechat_qr');
+      methodText.toLowerCase().contains('wechat_qr') ||
+      (split['offline_wechat_qr'] != null && _money(split['offline_wechat_qr']) > 0);
   final isAlipayQr = methodText.contains('支付宝收款码') ||
       methodText.toLowerCase().contains('offline_alipay_qr') ||
-      methodText.toLowerCase().contains('alipay_qr');
+      methodText.toLowerCase().contains('alipay_qr') ||
+      (split['offline_alipay_qr'] != null && _money(split['offline_alipay_qr']) > 0);
 
   final wechatLabel = isWechatQr ? '微信收款码' : '微信支付';
   final alipayLabel = isAlipayQr ? '支付宝收款码' : '支付宝';

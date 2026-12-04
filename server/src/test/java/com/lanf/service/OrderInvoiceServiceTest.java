@@ -42,6 +42,12 @@ class OrderInvoiceServiceTest {
         ReflectionTestUtils.setField(invoiceService, "restTemplate", restTemplate);
         ReflectionTestUtils.setField(invoiceService, "objectMapper", objectMapper);
         ReflectionTestUtils.setField(invoiceService, "orderService", orderService);
+        when(orderService.getOne(any())).thenAnswer(i->{
+            com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<Order> q=i.getArgument(0);q.getSqlSegment();
+            Order o=new Order();o.setOrder_no(String.valueOf(q.getParamNameValuePairs().values().iterator().next()));
+            o.setShop_id(1);o.setSett_amount(1000d);o.setPay_time(new Date());o.setTransac_status("success");return o;
+        });
+        when(invoiceMapper.selectList(any())).thenReturn(Collections.emptyList());
     }
 
     @Test
@@ -53,6 +59,7 @@ class OrderInvoiceServiceTest {
         order.setSett_amount(100.00);
         order.setTransac_status("unsettled");
 
+        doReturn(order).when(orderService).getOne(any());
         R result = invoiceService.createInvoiceQrcode(order, 100.00, 0.06, 9);
         assertEquals(400, result.get("code"));
         assertTrue(String.valueOf(result.get("msg")).contains("未支付订单不可开具发票"));
@@ -69,6 +76,7 @@ class OrderInvoiceServiceTest {
         order.setTransac_status("success");
         order.setPay_time(new Date());
 
+        doReturn(order).when(orderService).getOne(any());
         R result = invoiceService.createInvoiceQrcode(order, 200.00, 0.06, 9);
         assertEquals(400, result.get("code"));
         assertTrue(String.valueOf(result.get("msg")).contains("开票金额超出剩余可开票金额"));
@@ -95,6 +103,7 @@ class OrderInvoiceServiceTest {
             return 1;
         });
 
+        doReturn(order).when(orderService).getOne(any());
         R result = invoiceService.createInvoiceQrcode(order, 88.00, 0.06, 9);
         assertEquals(200, result.get("code"));
 
@@ -119,7 +128,7 @@ class OrderInvoiceServiceTest {
         order.setPay_time(new Date());
 
         OrderInvoice existingInvoice = OrderInvoice.builder()
-                .id(1L)
+                .id(1L).shop_id(1).invoice_amount(new BigDecimal("66.00"))
                 .order_no("ORD-TEST-003")
                 .invoice_amount(new BigDecimal("100.00"))
                 .invoice_status(OrderInvoice.STATUS_SUCCESS)
@@ -127,6 +136,7 @@ class OrderInvoiceServiceTest {
 
         when(invoiceMapper.selectList(any())).thenReturn(Collections.singletonList(existingInvoice));
 
+        doReturn(order).when(orderService).getOne(any());
         R result = invoiceService.createInvoiceQrcode(order, 50.00, 0.06, 9);
         assertEquals(400, result.get("code"));
         assertTrue(String.valueOf(result.get("msg")).contains("无可开票余额"));
@@ -156,7 +166,7 @@ class OrderInvoiceServiceTest {
         String realHash = OrderInvoiceServiceImpl.sha256Hex(realToken);
 
         OrderInvoice invoice = OrderInvoice.builder()
-                .id(10L)
+                .id(10L).shop_id(1).invoice_amount(new BigDecimal("66.00"))
                 .order_no("ORD-TEST-005")
                 .token_hash(realHash)
                 .token_expire_at(new Date(System.currentTimeMillis() + 3600000L))
@@ -177,7 +187,7 @@ class OrderInvoiceServiceTest {
         String tokenHash = OrderInvoiceServiceImpl.sha256Hex(token);
 
         OrderInvoice invoice = OrderInvoice.builder()
-                .id(11L)
+                .id(11L).shop_id(1).invoice_amount(new BigDecimal("66.00"))
                 .order_no("ORD-TEST-006")
                 .token_hash(tokenHash)
                 .token_expire_at(new Date(System.currentTimeMillis() - 10000L)) // 已过期
@@ -197,7 +207,7 @@ class OrderInvoiceServiceTest {
         String tokenHash = OrderInvoiceServiceImpl.sha256Hex(token);
 
         OrderInvoice invoice = OrderInvoice.builder()
-                .id(12L)
+                .id(12L).shop_id(1).invoice_amount(new BigDecimal("66.00"))
                 .order_no("ORD-TEST-007")
                 .token_hash(tokenHash)
                 .token_expire_at(new Date(System.currentTimeMillis() + 3600000L))
@@ -229,7 +239,7 @@ class OrderInvoiceServiceTest {
         String tokenHash = OrderInvoiceServiceImpl.sha256Hex(token);
 
         OrderInvoice invoice = OrderInvoice.builder()
-                .id(13L)
+                .id(13L).shop_id(1).invoice_amount(new BigDecimal("66.00"))
                 .order_no("ORD-TEST-008")
                 .token_hash(tokenHash)
                 .token_expire_at(new Date(System.currentTimeMillis() + 3600000L))
@@ -261,7 +271,7 @@ class OrderInvoiceServiceTest {
         String tokenHash = OrderInvoiceServiceImpl.sha256Hex(token);
 
         OrderInvoice invoice = OrderInvoice.builder()
-                .id(14L)
+                .id(14L).shop_id(1).invoice_amount(new BigDecimal("66.00"))
                 .order_no("ORD-TEST-009")
                 .token_hash(tokenHash)
                 .token_expire_at(new Date(System.currentTimeMillis() + 3600000L))
@@ -283,7 +293,7 @@ class OrderInvoiceServiceTest {
     @Test
     void issueInvoice_pendingScan_rejectedByStateMachine() {
         OrderInvoice invoice = OrderInvoice.builder()
-                .id(15L)
+                .id(15L).shop_id(1).invoice_amount(new BigDecimal("66.00"))
                 .order_no("ORD-TEST-010")
                 .invoice_status(OrderInvoice.STATUS_PENDING_SCAN)
                 .build();
@@ -298,7 +308,7 @@ class OrderInvoiceServiceTest {
     @Test
     void issueInvoice_titleSubmitted_success() {
         OrderInvoice invoice = OrderInvoice.builder()
-                .id(16L)
+                .id(16L).shop_id(1).invoice_amount(new BigDecimal("66.00"))
                 .order_no("ORD-TEST-011")
                 .invoice_status(OrderInvoice.STATUS_TITLE_SUBMITTED)
                 .build();
@@ -312,7 +322,7 @@ class OrderInvoiceServiceTest {
         assertEquals("20261028001", invoice.getFapiao_number());
         assertEquals("011002200111", invoice.getFapiao_code());
         assertEquals("https://download.pdf", invoice.getFapiao_file_url());
-        verify(invoiceMapper).updateById(invoice);
+        verify(invoiceMapper, times(2)).updateById(invoice);
     }
 
     @Test
@@ -327,7 +337,7 @@ class OrderInvoiceServiceTest {
     @Test
     void rejectInvoice_titleSubmitted_success() {
         OrderInvoice invoice = OrderInvoice.builder()
-                .id(20L)
+                .id(20L).shop_id(1).invoice_amount(new BigDecimal("66.00"))
                 .order_no("ORD-REJECT-001")
                 .invoice_status(OrderInvoice.STATUS_TITLE_SUBMITTED)
                 .build();
@@ -346,7 +356,7 @@ class OrderInvoiceServiceTest {
     @Test
     void rejectInvoice_alreadySuccess_forbidden() {
         OrderInvoice invoice = OrderInvoice.builder()
-                .id(21L)
+                .id(21L).shop_id(1).invoice_amount(new BigDecimal("66.00"))
                 .order_no("ORD-REJECT-002")
                 .invoice_status(OrderInvoice.STATUS_SUCCESS)
                 .build();
@@ -361,7 +371,7 @@ class OrderInvoiceServiceTest {
     @Test
     void rejectInvoice_pendingScan_forbidden() {
         OrderInvoice invoice = OrderInvoice.builder()
-                .id(22L)
+                .id(22L).shop_id(1).invoice_amount(new BigDecimal("66.00"))
                 .order_no("ORD-REJECT-003")
                 .invoice_status(OrderInvoice.STATUS_PENDING_SCAN)
                 .build();
@@ -376,7 +386,7 @@ class OrderInvoiceServiceTest {
     @Test
     void issueInvoice_rejectedState_forbidden() {
         OrderInvoice invoice = OrderInvoice.builder()
-                .id(23L)
+                .id(23L).shop_id(1).invoice_amount(new BigDecimal("66.00"))
                 .order_no("ORD-ISSUE-REJ")
                 .invoice_status(OrderInvoice.STATUS_REJECTED)
                 .build();
@@ -391,7 +401,7 @@ class OrderInvoiceServiceTest {
     @Test
     void issueInvoice_emptyFileUrl_success() {
         OrderInvoice invoice = OrderInvoice.builder()
-                .id(24L)
+                .id(24L).shop_id(1).invoice_amount(new BigDecimal("66.00"))
                 .order_no("ORD-ISSUE-NOURL")
                 .invoice_status(OrderInvoice.STATUS_TITLE_SUBMITTED)
                 .build();
@@ -412,7 +422,7 @@ class OrderInvoiceServiceTest {
         Date future = new Date(System.currentTimeMillis() + 3600_000L);
 
         OrderInvoice invoice = OrderInvoice.builder()
-                .id(25L)
+                .id(25L).shop_id(1).invoice_amount(new BigDecimal("66.00"))
                 .order_no("ORD-RESUBMIT-001")
                 .token_hash(tokenHash)
                 .token_expire_at(future)
@@ -440,7 +450,7 @@ class OrderInvoiceServiceTest {
         Date future = new Date(System.currentTimeMillis() + 3600_000L);
 
         OrderInvoice invoice = OrderInvoice.builder()
-                .id(26L)
+                .id(26L).shop_id(1).invoice_amount(new BigDecimal("66.00"))
                 .order_no("ORD-QUERY-REJ")
                 .token_hash(tokenHash)
                 .token_expire_at(future)
@@ -463,8 +473,8 @@ class OrderInvoiceServiceTest {
         com.baomidou.mybatisplus.extension.plugins.pagination.Page<OrderInvoice> mockPage =
                 new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 10);
         List<OrderInvoice> list = Arrays.asList(
-                OrderInvoice.builder().id(1L).order_no("ORD-PAGE-1").invoice_status(OrderInvoice.STATUS_TITLE_SUBMITTED).build(),
-                OrderInvoice.builder().id(2L).order_no("ORD-PAGE-2").invoice_status(OrderInvoice.STATUS_SUCCESS).build()
+                OrderInvoice.builder().id(1L).shop_id(1).invoice_amount(new BigDecimal("66.00")).order_no("ORD-PAGE-1").invoice_status(OrderInvoice.STATUS_TITLE_SUBMITTED).build(),
+                OrderInvoice.builder().id(2L).shop_id(1).invoice_amount(new BigDecimal("66.00")).order_no("ORD-PAGE-2").invoice_status(OrderInvoice.STATUS_SUCCESS).build()
         );
         mockPage.setRecords(list);
         mockPage.setTotal(2);
@@ -506,7 +516,7 @@ class OrderInvoiceServiceTest {
         com.baomidou.mybatisplus.extension.plugins.pagination.Page<OrderInvoice> mockPage =
                 new com.baomidou.mybatisplus.extension.plugins.pagination.Page<>(1, 10);
         OrderInvoice inv = OrderInvoice.builder()
-                .id(1L)
+                .id(1L).shop_id(1).invoice_amount(new BigDecimal("66.00"))
                 .order_no("ORD-TAX-001")
                 .shop_id(1)
                 .invoice_status(OrderInvoice.STATUS_TITLE_SUBMITTED)
@@ -538,7 +548,7 @@ class OrderInvoiceServiceTest {
     @Test
     void insertInvoiceToWechatCard_noCredential_gracefullyMarksFailed() {
         OrderInvoice inv = OrderInvoice.builder()
-                .id(30L)
+                .id(30L).shop_id(1).invoice_amount(new BigDecimal("66.00"))
                 .order_no("ORD-CARD-NOCRED")
                 .invoice_status(OrderInvoice.STATUS_SUCCESS)
                 .fapiao_number("24110008")
@@ -557,7 +567,7 @@ class OrderInvoiceServiceTest {
     @Test
     void insertInvoiceToWechatCard_unissuedInvoice_rejected() {
         OrderInvoice inv = OrderInvoice.builder()
-                .id(31L)
+                .id(31L).shop_id(1).invoice_amount(new BigDecimal("66.00"))
                 .order_no("ORD-CARD-UNISSUED")
                 .invoice_status(OrderInvoice.STATUS_TITLE_SUBMITTED)
                 .fapiao_number("24110009")

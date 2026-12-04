@@ -13,6 +13,13 @@ import com.lanf.service.IAdminService;
 import com.lanf.service.IPaymentService;
 import com.lanf.service.IShiftService;
 import com.lanf.service.IMemberRechargeService;
+import com.lanf.entity.DailyCloseSnapshot;
+import com.lanf.entity.Shop;
+import com.lanf.mapper.DailyCloseSnapshotMapper;
+import com.lanf.service.IShopService;
+import com.lanf.util.ShopBusinessWindowResolver;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import com.lanf.service.MemberRechargeSummary;
 import com.lanf.service.PaymentLedgerService;
 import com.lanf.util.AdminNameResolver;
@@ -29,7 +36,7 @@ import java.util.*;
  * 收银员交班与钱箱会话状态机（开班/交班/盲盘/差额审批/现金动作）
  */
 @RestController
-@RequestMapping("/cashier/shift")
+@RequestMapping({"/cashier/shift", "/admin/shift"})
 public class CashierShiftController {
 
     @Autowired
@@ -44,6 +51,10 @@ public class CashierShiftController {
     private IAdminService adminService;
     @Autowired(required = false)
     private IMemberRechargeService memberRechargeService;
+    @Autowired(required = false)
+    private IShopService shopService;
+    @Autowired(required = false)
+    private DailyCloseSnapshotMapper dailyCloseSnapshotMapper;
     @Autowired
     private HttpServletRequest request;
 
@@ -179,6 +190,28 @@ public class CashierShiftController {
         }
 
         String opName = AdminNameResolver.resolveDisplayName(adminId, adminService);
+
+        boolean dailySettled = false;
+        boolean canDailyClose = false;
+        String bDay = null;
+        if (shopService != null) {
+            Shop shop = shopService.getById(shopId);
+            if (shop != null) {
+                LocalDate opDay = ShopBusinessWindowResolver.operationalBusinessDay(shop);
+                bDay = opDay.toString();
+                if (dailyCloseSnapshotMapper != null) {
+                    Integer count = dailyCloseSnapshotMapper.selectCount(new QueryWrapper<DailyCloseSnapshot>()
+                            .eq("shop_id", shopId)
+                            .eq("business_day", bDay)
+                            .eq("state", DailyCloseSnapshot.STATE_CLOSED));
+                    dailySettled = (count != null && count > 0);
+                }
+                ShopBusinessWindowResolver.DailyCloseWindowCheck windowCheck =
+                        ShopBusinessWindowResolver.validateDailyCloseWindow(shop, opDay, LocalDateTime.now());
+                canDailyClose = windowCheck.isAllowed();
+            }
+        }
+
         if (current != null) {
             Object[] stats = shiftStats(current);
             current.setOrder_count((Integer) stats[0]);
@@ -196,7 +229,11 @@ public class CashierShiftController {
                     .put("report", report)
                     .put("trace_id", traceId())
                     .put("business_no", drawerSessionId)
-                    .put("server_time", serverTime());
+                    .put("server_time", serverTime())
+                    .put("daily_settled", dailySettled)
+                    .put("needs_daily_close", !dailySettled)
+                    .put("can_daily_close", canDailyClose)
+                    .put("business_day", bDay);
         }
 
         return R.ok()
@@ -205,7 +242,11 @@ public class CashierShiftController {
                 .put("report", report)
                 .put("trace_id", traceId())
                 .put("business_no", drawerSessionId)
-                .put("server_time", serverTime());
+                .put("server_time", serverTime())
+                .put("daily_settled", dailySettled)
+                .put("needs_daily_close", !dailySettled)
+                .put("can_daily_close", canDailyClose)
+                .put("business_day", bDay);
     }
 
     @GetMapping("/current")

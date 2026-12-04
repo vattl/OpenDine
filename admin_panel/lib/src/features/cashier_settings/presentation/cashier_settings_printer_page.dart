@@ -671,12 +671,14 @@ class _CashierSettingsPrinterPageState
                 ),
                 const SizedBox(height: 20),
 
-                // 设备方块卡片网格
+                // 设备方块卡片网格（宽屏自适应 1~4 列铺满）
                 LayoutBuilder(
                   builder: (context, constraints) {
-                    final crossAxisCount = constraints.maxWidth >= 1100
+                    final crossAxisCount = constraints.maxWidth >= 1480
+                        ? 4
+                        : constraints.maxWidth >= 1040
                         ? 3
-                        : constraints.maxWidth >= 680
+                        : constraints.maxWidth >= 660
                         ? 2
                         : 1;
                     return GridView.builder(
@@ -686,7 +688,7 @@ class _CashierSettingsPrinterPageState
                         crossAxisCount: crossAxisCount,
                         crossAxisSpacing: 18,
                         mainAxisSpacing: 18,
-                        childAspectRatio: 1.32,
+                        mainAxisExtent: 256,
                       ),
                       itemCount: devices.length + 1,
                       itemBuilder: (context, index) {
@@ -944,7 +946,7 @@ class _CashierSettingsPrinterPageState
 
         // 编辑卡片
         Container(
-          constraints: const BoxConstraints(maxWidth: 880),
+          width: double.infinity,
           padding: const EdgeInsets.all(24),
           decoration: BoxDecoration(
             color: context.cashier.surface,
@@ -960,274 +962,287 @@ class _CashierSettingsPrinterPageState
               ),
             ],
           ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // 设备名称
-              _buildLabel('设备名称 (如 前台小票机 / 后厨烧烤出单机)'),
-              const SizedBox(height: 6),
-              _buildInputBox(
-                controller: _nameController,
-                hint: '请输入打印机名称',
-                onChanged: (_) => _markDirty(),
-              ),
-              const SizedBox(height: 16),
-
-              // 打印机商家
-              _buildLabel('打印机商家'),
-              const SizedBox(height: 6),
-              _buildDropdownContainer(
-                value: _vendor,
-                items: const ['飞鹅云', '易联云', '映美云', '佳博', '芯烨', '本地局域网/USB'],
-                onChanged: (val) {
-                  if (val != null) {
-                    setState(() => _vendor = val);
-                    _markDirty();
-                  }
-                },
-              ),
-              const SizedBox(height: 4),
-              _buildHelpText('选择云打印服务商或硬件品牌，参数表单按商家自适应切换'),
-              const SizedBox(height: 16),
-
-              // 所属门店
-              _buildLabel('所属门店'),
-              const SizedBox(height: 6),
-              // 所属门店
-              _buildLabel('所属门店 (留空则默认关联当前登录门店)'),
-              const SizedBox(height: 6),
-              _buildInputBox(
-                controller: _shopController,
-                hint: '请输入所属门店名称或留空',
-                onChanged: (_) => _markDirty(),
-              ),
-              const SizedBox(height: 4),
-              _buildHelpText('按门店读取并保存打印参数；出票时按订单门店自动路由'),
-              const SizedBox(height: 16),
-
-              // 连接方式
-              _buildLabel('连接方式'),
-              const SizedBox(height: 6),
-              _buildDropdownContainer(
-                value: _transport,
-                items: const ['CLOUD', 'LAN', 'USB', 'BLUETOOTH'],
-                itemLabels: const {
-                  'CLOUD': '云打印 (Cloud API)',
-                  'LAN': '局域网网口 (LAN / IP)',
-                  'USB': 'USB 直连',
-                  'BLUETOOTH': '蓝牙 (BLE)',
-                },
-                onChanged: (val) {
-                  if (val != null) {
-                    setState(() => _transport = val);
-                    _markDirty();
-                  }
-                },
-              ),
-              const SizedBox(height: 16),
-
-              // 按连接方式切换表单字段
-              if (_transport == 'CLOUD') ...[
-                _buildLabel('接口地址 (API URL)'),
-                const SizedBox(height: 6),
-                _buildInputBox(
-                  controller: _apiUrlController,
-                  hint: '默认 http://api.feieyun.cn/Api/Open/',
-                  onChanged: (_) => _markDirty(),
-                ),
-                const SizedBox(height: 16),
-
-                _buildLabel('云平台开发者账号 (user / appId)'),
-                const SizedBox(height: 6),
-                _buildInputBox(
-                  controller: _userController,
-                  hint: '请输入开发者账号 / appId',
-                  onChanged: (_) => _markDirty(),
-                ),
-                const SizedBox(height: 16),
-
-                _buildLabel('云平台开发者密钥 (ukey / appSecret)'),
-                const SizedBox(height: 6),
-                _buildInputBox(
-                  controller: _ukeyController,
-                  hint: '输入开放平台密钥',
-                  obscureText: true,
-                  onChanged: (_) => _markDirty(),
-                ),
-                const SizedBox(height: 16),
-
-                _buildLabel('打印机 SN / 终端编号'),
-                const SizedBox(height: 6),
-                _buildInputBox(
-                  controller: _snController,
-                  hint: '打印机机身底部 9 位 SN 码',
-                  onChanged: (_) => _markDirty(),
-                ),
-                const SizedBox(height: 16),
-              ] else if (_transport == 'LAN') ...[
-                _buildLabel('打印机局域网 IP 地址'),
-                const SizedBox(height: 6),
-                _buildInputBox(
-                  controller: _ipController,
-                  hint: '例如 192.168.1.100',
-                  onChanged: (_) => _markDirty(),
-                ),
-                const SizedBox(height: 16),
-
-                _buildLabel('端口号 (默认 9100)'),
-                const SizedBox(height: 6),
-                _buildInputBox(
-                  controller: _portController,
-                  hint: '9100',
-                  onChanged: (_) => _markDirty(),
-                ),
-                const SizedBox(height: 16),
-              ],
-
-              // 打印规格与参数
-              const Divider(height: 32),
-              const Text(
-                '出票规格与硬件偏好',
-                style: TextStyle(
-                  color: Color(0xFF2C2C2E),
-                  fontSize: 16,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 16),
-
-              Row(
+          child: LayoutBuilder(
+            builder: (context, editConstraints) {
+              final isWide = editConstraints.maxWidth >= 900;
+              final leftPane = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _buildLabel('纸张规格'),
-                        const SizedBox(height: 6),
-                        _buildDropdownContainer(
-                          value: _paperSize,
-                          items: const ['80mm', '58mm', '76mm'],
-                          onChanged: (val) {
-                            if (val != null) {
-                              setState(() => _paperSize = val);
-                              _markDirty();
-                            }
-                          },
-                        ),
-                      ],
+                  const Text(
+                    '设备连接与鉴权参数',
+                    style: TextStyle(
+                      color: Color(0xFF2C2C2E),
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
-                  const SizedBox(width: 16),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        _buildLabel('打印联数'),
-                        const SizedBox(height: 6),
-                        _buildDropdownContainer(
-                          value: '$_copies 联',
-                          items: const ['1 联', '2 联', '3 联', '4 联'],
-                          onChanged: (val) {
-                            if (val != null) {
-                              setState(
-                                () => _copies = int.tryParse(val[0]) ?? 1,
-                              );
-                              _markDirty();
-                            }
-                          },
-                        ),
-                      ],
-                    ),
+                  const SizedBox(height: 16),
+                  _buildLabel('设备名称 (如 前台小票机 / 后厨烧烤出单机)'),
+                  const SizedBox(height: 6),
+                  _buildInputBox(
+                    controller: _nameController,
+                    hint: '请输入打印机名称',
+                    onChanged: (_) => _markDirty(),
                   ),
+                  const SizedBox(height: 16),
+                  _buildLabel('打印机商家'),
+                  const SizedBox(height: 6),
+                  _buildDropdownContainer(
+                    value: _vendor,
+                    items: const ['飞鹅云', '易联云', '映美云', '佳博', '芯烨', '本地局域网/USB'],
+                    onChanged: (val) {
+                      if (val != null) {
+                        setState(() => _vendor = val);
+                        _markDirty();
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 4),
+                  _buildHelpText('选择云打印服务商或硬件品牌，参数表单按商家自适应切换'),
+                  const SizedBox(height: 16),
+                  _buildLabel('所属门店 (留空则默认关联当前登录门店)'),
+                  const SizedBox(height: 6),
+                  _buildInputBox(
+                    controller: _shopController,
+                    hint: '请输入所属门店名称或留空',
+                    onChanged: (_) => _markDirty(),
+                  ),
+                  const SizedBox(height: 4),
+                  _buildHelpText('按门店读取并保存打印参数；出票时按订单门店自动路由'),
+                  const SizedBox(height: 16),
+                  _buildLabel('连接方式'),
+                  const SizedBox(height: 6),
+                  _buildDropdownContainer(
+                    value: _transport,
+                    items: const ['CLOUD', 'LAN', 'USB', 'BLUETOOTH'],
+                    itemLabels: const {
+                      'CLOUD': '云打印 (Cloud API)',
+                      'LAN': '局域网网口 (LAN / IP)',
+                      'USB': 'USB 直连',
+                      'BLUETOOTH': '蓝牙 (BLE)',
+                    },
+                    onChanged: (val) {
+                      if (val != null) {
+                        setState(() => _transport = val);
+                        _markDirty();
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  if (_transport == 'CLOUD') ...[
+                    _buildLabel('接口地址 (API URL)'),
+                    const SizedBox(height: 6),
+                    _buildInputBox(
+                      controller: _apiUrlController,
+                      hint: '默认 http://api.feieyun.cn/Api/Open/',
+                      onChanged: (_) => _markDirty(),
+                    ),
+                    const SizedBox(height: 16),
+                    _buildLabel('云平台开发者账号 (user / appId)'),
+                    const SizedBox(height: 6),
+                    _buildInputBox(
+                      controller: _userController,
+                      hint: '请输入开发者账号 / appId',
+                      onChanged: (_) => _markDirty(),
+                    ),
+                    const SizedBox(height: 16),
+                    _buildLabel('云平台开发者密钥 (ukey / appSecret)'),
+                    const SizedBox(height: 6),
+                    _buildInputBox(
+                      controller: _ukeyController,
+                      hint: '输入开放平台密钥',
+                      obscureText: true,
+                      onChanged: (_) => _markDirty(),
+                    ),
+                    const SizedBox(height: 16),
+                    _buildLabel('打印机 SN / 终端编号'),
+                    const SizedBox(height: 6),
+                    _buildInputBox(
+                      controller: _snController,
+                      hint: '打印机机身底部 9 位 SN 码',
+                      onChanged: (_) => _markDirty(),
+                    ),
+                  ] else if (_transport == 'LAN') ...[
+                    _buildLabel('打印机局域网 IP 地址'),
+                    const SizedBox(height: 6),
+                    _buildInputBox(
+                      controller: _ipController,
+                      hint: '例如 192.168.1.100',
+                      onChanged: (_) => _markDirty(),
+                    ),
+                    const SizedBox(height: 16),
+                    _buildLabel('端口号 (默认 9100)'),
+                    const SizedBox(height: 6),
+                    _buildInputBox(
+                      controller: _portController,
+                      hint: '9100',
+                      onChanged: (_) => _markDirty(),
+                    ),
+                  ],
                 ],
-              ),
-              const SizedBox(height: 20),
+              );
 
-              // 支持打印票据类型配置
-              _buildLabel('支持打印票据类型 (勾选此打印机负责打印的单据)'),
-              const SizedBox(height: 8),
-              _buildTicketTypeSelector(),
-              const SizedBox(height: 20),
-
-              // 开关选项
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('自动切刀'),
-                subtitle: Text(
-                  '出票完毕后触发自动裁切',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: context.cashier.inkMuted,
-                  ),
-                ),
-                value: _autoCut,
-                onChanged: (v) {
-                  setState(() => _autoCut = v);
-                  _markDirty();
-                },
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('出票蜂鸣提醒'),
-                subtitle: Text(
-                  '来单出票时触发打印机蜂鸣音响',
-                  style: TextStyle(
-                    fontSize: 12,
-                    color: context.cashier.inkMuted,
-                  ),
-                ),
-                value: _beeper,
-                onChanged: (v) {
-                  setState(() => _beeper = v);
-                  _markDirty();
-                },
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('启用此打印机'),
-                value: _enabled,
-                onChanged: (v) {
-                  setState(() => _enabled = v);
-                  _markDirty();
-                },
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('设为默认打印机'),
-                value: _isDefault,
-                onChanged: (v) {
-                  setState(() => _isDefault = v);
-                  _markDirty();
-                },
-              ),
-              const SizedBox(height: 28),
-
-              // 底部按钮组
-              Row(
+              final rightPane = Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  SizedBox(
-                    width: 160,
-                    height: 45,
-                    child: FilledButton(
-                      onPressed: _saving ? null : _saveCurrentDevice,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFFD84949),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(8),
+                  const Text(
+                    '出票规格与硬件偏好',
+                    style: TextStyle(
+                      color: Color(0xFF2C2C2E),
+                      fontSize: 16,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _buildLabel('纸张规格'),
+                            const SizedBox(height: 6),
+                            _buildDropdownContainer(
+                              value: _paperSize,
+                              items: const ['80mm', '58mm', '76mm'],
+                              onChanged: (val) {
+                                if (val != null) {
+                                  setState(() => _paperSize = val);
+                                  _markDirty();
+                                }
+                              },
+                            ),
+                          ],
                         ),
                       ),
-                      child: _saving
-                          ? const SizedBox(
-                              width: 18,
-                              height: 18,
-                              child: CircularProgressIndicator(
-                                strokeWidth: 2,
-                                color: Colors.white,
-                              ),
-                            )
-                          : const Text(
-                              '保存配置',
-                              style: TextStyle(
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _buildLabel('打印联数'),
+                            const SizedBox(height: 6),
+                            _buildDropdownContainer(
+                              value: '$_copies 联',
+                              items: const ['1 联', '2 联', '3 联', '4 联'],
+                              onChanged: (val) {
+                                if (val != null) {
+                                  setState(
+                                    () => _copies = int.tryParse(val[0]) ?? 1,
+                                  );
+                                  _markDirty();
+                                }
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+                  _buildLabel('支持打印票据类型 (勾选此打印机负责打印的单据)'),
+                  const SizedBox(height: 8),
+                  _buildTicketTypeSelector(),
+                  const SizedBox(height: 20),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('自动切刀'),
+                    subtitle: Text(
+                      '出票完毕后触发自动裁切',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: context.cashier.inkMuted,
+                      ),
+                    ),
+                    value: _autoCut,
+                    onChanged: (v) {
+                      setState(() => _autoCut = v);
+                      _markDirty();
+                    },
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('出票蜂鸣提醒'),
+                    subtitle: Text(
+                      '来单出票时触发打印机蜂鸣音响',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: context.cashier.inkMuted,
+                      ),
+                    ),
+                    value: _beeper,
+                    onChanged: (v) {
+                      setState(() => _beeper = v);
+                      _markDirty();
+                    },
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('启用此打印机'),
+                    value: _enabled,
+                    onChanged: (v) {
+                      setState(() => _enabled = v);
+                      _markDirty();
+                    },
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('设为默认打印机'),
+                    value: _isDefault,
+                    onChanged: (v) {
+                      setState(() => _isDefault = v);
+                      _markDirty();
+                    },
+                  ),
+                ],
+              );
+
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (isWide)
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(child: leftPane),
+                        const SizedBox(width: 32),
+                        Expanded(child: rightPane),
+                      ],
+                    )
+                  else ...[
+                    leftPane,
+                    const Divider(height: 32),
+                    rightPane,
+                  ],
+                  const SizedBox(height: 28),
+                  const Divider(height: 1),
+                  const SizedBox(height: 16),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      SizedBox(
+                        width: 160,
+                        height: 45,
+                        child: FilledButton(
+                          onPressed: _saving ? null : _saveCurrentDevice,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFFD84949),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                          ),
+                          child: _saving
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : const Text(
+                                  '保存配置',
+                                  style: TextStyle(
                                 color: Colors.white,
                                 fontSize: 15,
                                 fontWeight: FontWeight.w600,
@@ -1260,6 +1275,8 @@ class _CashierSettingsPrinterPageState
                 ],
               ),
             ],
+          );
+            },
           ),
         ),
       ],
@@ -1857,55 +1874,66 @@ class _CashierSettingsPrinterPageState
               ),
             ),
           ],
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              SizedBox(
-                width: 250,
-                child: _dropdown<int>(
-                  '打印设备',
-                  rule.deviceId,
-                  '请选择当前门店设备',
-                  data.devices
-                      .map(
-                        (device) => DropdownMenuItem(
-                          value: device.id,
-                          child: Text(device.name),
-                        ),
-                      )
-                      .toList(),
-                  (value) => _updateRule(index, rule.copyWith(deviceId: value)),
-                ),
-              ),
-              SizedBox(
-                width: 280,
-                child: _dropdown<String>(
-                  '小票模板',
-                  rule.templateCode,
-                  '请选择后端小票模板',
-                  templateItems,
-                  (value) =>
-                      _updateRule(index, rule.copyWith(templateCode: value)),
-                ),
-              ),
-              SizedBox(
-                width: 150,
-                child: _dropdown<int>(
-                  '打印份数',
-                  rule.copies,
-                  '份数',
-                  List.generate(
-                    9,
-                    (item) => DropdownMenuItem(
-                      value: item + 1,
-                      child: Text('${item + 1} 份'),
-                    ),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final deviceField = _dropdown<int>(
+                '打印设备',
+                rule.deviceId,
+                '请选择当前门店设备',
+                data.devices
+                    .map(
+                      (device) => DropdownMenuItem(
+                        value: device.id,
+                        child: Text(device.name),
+                      ),
+                    )
+                    .toList(),
+                (value) => _updateRule(index, rule.copyWith(deviceId: value)),
+              );
+              final templateField = _dropdown<String>(
+                '小票模板',
+                rule.templateCode,
+                '请选择后端小票模板',
+                templateItems,
+                (value) =>
+                    _updateRule(index, rule.copyWith(templateCode: value)),
+              );
+              final copiesField = _dropdown<int>(
+                '打印份数',
+                rule.copies,
+                '份数',
+                List.generate(
+                  9,
+                  (item) => DropdownMenuItem(
+                    value: item + 1,
+                    child: Text('${item + 1} 份'),
                   ),
-                  (value) => _updateRule(index, rule.copyWith(copies: value)),
                 ),
-              ),
-            ],
+                (value) => _updateRule(index, rule.copyWith(copies: value)),
+              );
+
+              if (constraints.maxWidth >= 780) {
+                return Row(
+                  children: [
+                    Expanded(flex: 4, child: deviceField),
+                    const SizedBox(width: 12),
+                    Expanded(flex: 5, child: templateField),
+                    const SizedBox(width: 12),
+                    Expanded(flex: 2, child: copiesField),
+                  ],
+                );
+              }
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  deviceField,
+                  const SizedBox(height: 12),
+                  templateField,
+                  const SizedBox(height: 12),
+                  copiesField,
+                ],
+              );
+            },
           ),
           if (selectedTemplateIsUnavailable)
             const Padding(
@@ -2294,12 +2322,30 @@ class _CashierSettingsPrinterPageState
                   final templates = snapshot.data ?? const [];
 
                   if (templates.isNotEmpty) {
-                    return Wrap(
-                      spacing: 16,
-                      runSpacing: 16,
-                      children: templates
-                          .map((tpl) => _buildPrintingTemplateCard(tpl))
-                          .toList(),
+                    return LayoutBuilder(
+                      builder: (context, constraints) {
+                        final cols = constraints.maxWidth >= 1420
+                            ? 4
+                            : constraints.maxWidth >= 1020
+                            ? 3
+                            : constraints.maxWidth >= 660
+                            ? 2
+                            : 1;
+                        final cardWidth =
+                            (constraints.maxWidth - 16 * (cols - 1)) / cols;
+                        return Wrap(
+                          spacing: 16,
+                          runSpacing: 16,
+                          children: templates
+                              .map(
+                                (tpl) => _buildPrintingTemplateCard(
+                                  tpl,
+                                  width: cardWidth,
+                                ),
+                              )
+                              .toList(),
+                        );
+                      },
                     );
                   }
 
@@ -2367,7 +2413,10 @@ class _CashierSettingsPrinterPageState
     );
   }
 
-  Widget _buildPrintingTemplateCard(PrintingTemplate template) {
+  Widget _buildPrintingTemplateCard(
+    PrintingTemplate template, {
+    double width = 370,
+  }) {
     final isKitchen =
         template.scenario == 'KITCHEN' || template.scenario == 'EXPEDITE';
     final cardColor = isKitchen
@@ -2375,7 +2424,7 @@ class _CashierSettingsPrinterPageState
         : const Color(0xFF2563EB);
 
     return Container(
-      width: 370,
+      width: width,
       padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
         color: const Color(0xFFF9FAFB),
@@ -2773,12 +2822,23 @@ class _CashierSettingsPrinterPageState
                       ),
                     )
                   else
-                    Wrap(
-                      spacing: 14,
-                      runSpacing: 14,
-                      children: devices.map((dev) {
-                        return Container(
-                          width: 360,
+                    LayoutBuilder(
+                      builder: (context, constraints) {
+                        final cols = constraints.maxWidth >= 1420
+                            ? 4
+                            : constraints.maxWidth >= 1020
+                            ? 3
+                            : constraints.maxWidth >= 660
+                            ? 2
+                            : 1;
+                        final cardWidth =
+                            (constraints.maxWidth - 14 * (cols - 1)) / cols;
+                        return Wrap(
+                          spacing: 14,
+                          runSpacing: 14,
+                          children: devices.map((dev) {
+                            return Container(
+                              width: cardWidth,
                           padding: const EdgeInsets.all(16),
                           decoration: BoxDecoration(
                             color: const Color(0xFFF9FAFB),
@@ -3001,7 +3061,9 @@ class _CashierSettingsPrinterPageState
                             ],
                           ),
                         );
-                      }).toList(),
+                          }).toList(),
+                        );
+                      },
                     ),
                 ],
               ),

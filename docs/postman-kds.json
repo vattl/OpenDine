@@ -5,7 +5,7 @@
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    { "key": "baseUrl", "value": "https://www.laofei.com.cn" },
+    { "key": "baseUrl", "value": "https://api.opendine.example.com" },
     { "key": "shopId", "value": "1" },
     { "key": "deviceCode", "value": "KDS-MEAT-01" },
     { "key": "screenTag", "value": "meat_grill" },

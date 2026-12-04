@@ -40,6 +40,9 @@ public class SubscribeSceneTemplate implements Serializable {
     /** 场景说明 */
     private String remark;
 
+    /** 排序与调度优先级（数值越大优先级越高） */
+    private Integer priority;
+
     @JsonSerialize(using = CustomDateTimeSerializer.class)
     private Date created_at;
 

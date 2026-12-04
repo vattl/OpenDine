@@ -68,4 +68,14 @@ public class OrderPaymentBridgeImpl implements OrderPaymentBridge {
     public String generateRechargeOrderNo() {
         return orderController.paymentGenerateRechargeOrderNo();
     }
+
+    @Override
+    public boolean lockReservationStockOnPaid(Order order) {
+        return orderController.lockReservationStockOnPaid(order);
+    }
+
+    @Override
+    public boolean releaseReservationStockIfLocked(Order order) {
+        return orderController.releaseReservationStockIfLocked(order);
+    }
 }

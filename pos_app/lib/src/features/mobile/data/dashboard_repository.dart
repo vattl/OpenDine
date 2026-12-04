@@ -1,19 +1,15 @@
 import '../../../core/admin_api_client.dart';
 import '../../../core/api_contract.dart';
+import '../../reports/data/report_repository.dart';
 
-/// 首页仪表盘数据门面：**单一数据源** `GET /admin/report/dashboard`。
-///
-/// 服务端聚合口径（server/docs/openapi.yaml `/admin/report/dashboard`）：
-/// 最近已完成结算日窗口的营收/订单/退款/优惠/未收/渠道实收/会员充值，
-/// 以及周·月·新客复购率与注册人数，一次请求全部返回；首页不再调用其它分析端点。
+/// 首页仪表盘读取授权门店的当前营业班次简报。
 class MobileDashboardRepository {
   const MobileDashboardRepository(this.client);
 
   final AdminApiClient client;
 
-  /// 首页仪表盘：`GET /admin/report/dashboard`（携带当前门店 X-Shop-Id）。
   Future<DashboardSummary> loadDashboardSummary() async {
-    final data = await client.get(reportDashboardEndpoint);
+    final data = await loadShopOperationalDashboard(client);
     return DashboardSummary.fromJson(data);
   }
 
@@ -129,18 +125,18 @@ class DashboardSummary {
   final List<PayChannel> payChannels;
 
   /// 周复购率（默认本周周一～周日）。
-  final RepurchaseReport weeklyRepurchase;
+  final RepurchaseReport? weeklyRepurchase;
 
   /// 月复购率（默认本月）。
-  final RepurchaseReport monthlyRepurchase;
+  final RepurchaseReport? monthlyRepurchase;
 
   /// 新客复购率（本月 1 日～今日，窗口 N 天）。
-  final NewCustomerRepurchase newCustomerRepurchase;
+  final NewCustomerRepurchase? newCustomerRepurchase;
 
   /// 注册人数（近7天/本月/上月）。
-  final RegisterStats register;
+  final RegisterStats? register;
 
-  /// 最近已完成结算日的窗口文案，数据缺失时为 null。
+  /// 当前活动营业班次窗口文案，数据缺失时为 null。
   String? get settlementWindowLabel {
     final s = bizStart;
     final e = bizEnd;
@@ -149,13 +145,13 @@ class DashboardSummary {
     final fmt = (DateTime d) =>
         '${d.hour.toString().padLeft(2, '0')}:${d.minute.toString().padLeft(2, '0')}';
     return crossDay
-        ? '最近已完成结算日 · ${fmt(s)}～次日 ${fmt(e)}'
-        : '最近已完成结算日 · ${fmt(s)}～${fmt(e)}';
+        ? '当前营业班次 · ${fmt(s)}～次日 ${fmt(e)}'
+        : '当前营业班次 · ${fmt(s)}～${fmt(e)}';
   }
 
   factory DashboardSummary.fromJson(Object? data) {
     final map = data is Map ? data.cast<String, Object?>() : const <String, Object?>{};
-    final bizRaw = map['businessDay'];
+    final bizRaw = map['businessDay'] ?? map['business_day'];
     final biz =
         bizRaw is Map ? bizRaw.cast<String, Object?>() : const <String, Object?>{};
     double d(Object? v) => v is num ? v.toDouble() : double.tryParse('$v') ?? 0;
@@ -171,6 +167,11 @@ class DashboardSummary {
     final revenue = d(biz['todayRevenue'] ?? biz['businessRevenueNet']);
     final paid = i(biz['todayPaidOrderCount']);
     final channelsRaw = biz['revenueByPayChannel'];
+    final unavailable = map['unavailable'];
+    bool hasShopMetric(String key) =>
+        map['shopId'] != null &&
+        map[key] is Map &&
+        !(unavailable is List && unavailable.contains(key));
     return DashboardSummary(
       revenue: revenue,
       orderCount: i(biz['todayOrderCount']),
@@ -191,11 +192,14 @@ class DashboardSummary {
               .map((e) => PayChannel.fromJson(e.cast<String, Object?>()))
               .toList()
           : const [],
-      weeklyRepurchase: RepurchaseReport.fromJson(map['weeklyRepurchase']),
-      monthlyRepurchase: RepurchaseReport.fromJson(map['monthlyRepurchase']),
-      newCustomerRepurchase:
-          NewCustomerRepurchase.fromJson(map['newCustomerRepurchase']),
-      register: RegisterStats.fromJson(map['register']),
+      weeklyRepurchase: hasShopMetric('weeklyRepurchase')
+          ? RepurchaseReport.fromJson(map['weeklyRepurchase']) : null,
+      monthlyRepurchase: hasShopMetric('monthlyRepurchase')
+          ? RepurchaseReport.fromJson(map['monthlyRepurchase']) : null,
+      newCustomerRepurchase: hasShopMetric('newCustomerRepurchase')
+          ? NewCustomerRepurchase.fromJson(map['newCustomerRepurchase']) : null,
+      register: hasShopMetric('register')
+          ? RegisterStats.fromJson(map['register']) : null,
     );
   }
 }

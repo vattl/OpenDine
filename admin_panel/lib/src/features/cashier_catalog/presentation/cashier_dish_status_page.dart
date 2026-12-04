@@ -207,6 +207,7 @@ class _CashierDishStatusPageState extends State<CashierDishStatusPage>
           sorting: dish.sorting,
           quantity: dish.quantity,
           servingDurationMinutes: dish.servingDurationMinutes,
+          recommendTag: dish.recommendTag,
         ),
       );
       if (!mounted) return;
@@ -244,6 +245,7 @@ class _CashierDishStatusPageState extends State<CashierDishStatusPage>
           sorting: dish.sorting,
           quantity: dish.quantity,
           servingDurationMinutes: dish.servingDurationMinutes,
+          recommendTag: dish.recommendTag,
         ),
       );
       if (!mounted) return;
@@ -2111,6 +2113,7 @@ class _DishEditorDialogState extends State<_DishEditorDialog> {
   late final TextEditingController _unitController;
   late final TextEditingController _stockController;
   late final TextEditingController _servingDurationController;
+  late final TextEditingController _recommendTagController;
   late final DishSpecificationEditorController _specificationController;
   int? _typeId;
   late bool _onSale;
@@ -2139,6 +2142,9 @@ class _DishEditorDialogState extends State<_DishEditorDialog> {
     );
     _servingDurationController = TextEditingController(
       text: '${dish?.servingDurationMinutes ?? 10}',
+    );
+    _recommendTagController = TextEditingController(
+      text: dish?.recommendTag ?? '',
     );
     _typeId = _initialCategoryId(dish);
     _onSale = dish?.onSale ?? true;
@@ -2339,6 +2345,7 @@ class _DishEditorDialogState extends State<_DishEditorDialog> {
     _specificationController.dispose();
     _stockController.dispose();
     _servingDurationController.dispose();
+    _recommendTagController.dispose();
     super.dispose();
   }
 
@@ -2572,6 +2579,51 @@ class _DishEditorDialogState extends State<_DishEditorDialog> {
             ],
           ),
           const SizedBox(height: 14),
+          TextFormField(
+            key: const Key('cashier-dish-recommend-tag-input'),
+            controller: _recommendTagController,
+            maxLength: 32,
+            onChanged: (_) => setState(() {}),
+            decoration: InputDecoration(
+              labelText: '小程序推荐标签（选填）',
+              hintText: '如：店长推荐、招牌必点；留空则不出现在推荐栏',
+              border: const OutlineInputBorder(),
+              isDense: true,
+              counterText: '',
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 11,
+              ),
+              suffixIcon: _recommendTagController.text.trim().isNotEmpty
+                  ? IconButton(
+                      tooltip: '清除推荐标签',
+                      icon: const Icon(Icons.close, size: 18),
+                      onPressed: () {
+                        setState(() => _recommendTagController.clear());
+                      },
+                    )
+                  : null,
+            ),
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: const ['店长推荐', '招牌必点', '人气热销', '新品尝鲜']
+                .map(
+                  (preset) => ChoiceChip(
+                    label: Text(preset, style: const TextStyle(fontSize: 12)),
+                    selected: _recommendTagController.text.trim() == preset,
+                    onSelected: (selected) {
+                      setState(() {
+                        _recommendTagController.text = selected ? preset : '';
+                      });
+                    },
+                  ),
+                )
+                .toList(),
+          ),
+          const SizedBox(height: 14),
           const _GroupTitle('AI 配餐画像'),
           Container(
             padding: const EdgeInsets.all(12),
@@ -2661,6 +2713,7 @@ class _DishEditorDialogState extends State<_DishEditorDialog> {
           sorting: dish?.sorting ?? 0,
           quantity: dish?.quantity ?? 0,
           servingDurationMinutes: int.parse(_servingDurationController.text),
+          recommendTag: _recommendTagController.text.trim(),
         ),
       ),
     );

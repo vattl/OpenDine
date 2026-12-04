@@ -258,6 +258,9 @@ public class PaymentNinefoldService {
             m.put("eligibleDiningTypes", types);
             m.put("dineInOnly", types.size() == 1 && "堂食".equals(types.get(0)));
             m.put("supportedDiningTypes", SUPPORTED_CANONICAL);
+            Instant serverTime = Instant.now();
+            m.put("serverTime", serverTime.toString());
+            m.put("serverTimestamp", serverTime.toEpochMilli());
             return m;
         }
     }

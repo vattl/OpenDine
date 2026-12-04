@@ -48,6 +48,37 @@ function parseMinutesFromText(text) {
   return m2 ? Number(m2[1]) : null;
 }
 
+/** Current cancellation belongs to the delivery batch returned by the server. */
+export function resolveTakeoutCancellation(delivery, order) {
+  const value = (delivery || {}).cancellation || (order || {}).takeout_cancellation;
+  return value && typeof value === "object" ? value : null;
+}
+
+/** Only a higher server dispatch attempt can supersede a confirmed operation. */
+export function acceptTakeoutSnapshot(currentDelivery, incomingDelivery, currentOrder, incomingOrder) {
+  const current = currentDelivery || {};
+  const incoming = incomingDelivery || {};
+  if (currentOrder && incomingOrder && currentOrder.order_no && incomingOrder.order_no &&
+      currentOrder.order_no !== incomingOrder.order_no) return false;
+  const attempt = value => Number(value.zsq_dispatch_attempts ?? value.zsqDispatchAttempts ?? 0);
+  const oldAttempt = attempt(current);
+  const newAttempt = attempt(incoming);
+  if (newAttempt < oldAttempt) return false;
+  if (newAttempt > oldAttempt) return true;
+  const oldId = current.zsq_open_order_id ?? current.zsqOpenOrderId;
+  const newId = incoming.zsq_open_order_id ?? incoming.zsqOpenOrderId;
+  if (oldId && newId && String(oldId) !== String(newId)) return false;
+  const oldOperation = resolveTakeoutCancellation(current, currentOrder);
+  const newOperation = resolveTakeoutCancellation(incoming, incomingOrder);
+  if (!oldOperation) return true;
+  if (!newOperation) return false;
+  if (oldOperation.operationId && oldOperation.operationId !== newOperation.operationId) return false;
+  if (oldOperation.cancellationState === "CONFIRMED" && newOperation.cancellationState !== "CONFIRMED") return false;
+  const oldTime = new Date(oldOperation.lastQueryAt).getTime();
+  const newTime = new Date(newOperation.lastQueryAt).getTime();
+  return !Number.isFinite(oldTime) || !Number.isFinite(newTime) || newTime >= oldTime;
+}
+
 /** 履约状态：优先 tracking.dispatchStatus（v1.2.57），其次订单/配送扩展 */
 export function resolveTakeoutDispatchStatus(tracking, delivery, order) {
   const tr = tracking && typeof tracking === "object" ? tracking : {};
@@ -71,6 +102,8 @@ export function shouldPollTakeoutRiderTracking(delivery, order, tracking) {
   const o = order || {};
   if (trimStr(o.transac_status).toLowerCase() !== "success") return false;
 
+  const cancellation = resolveTakeoutCancellation(delivery, order);
+  if (cancellation) return cancellation.cancellationState !== "CONFIRMED";
   const tr = tracking && typeof tracking === "object" ? tracking : {};
   const phase = trimStr(tr.phase).toUpperCase();
   if (phase === "DELIVERED" || phase === "CANCELLED") return false;
@@ -82,6 +115,7 @@ export function shouldPollTakeoutRiderTracking(delivery, order, tracking) {
 
 /** 外卖配送是否已完结（地图可收起，取餐码区展示已完成提示） */
 export function isTakeoutDeliveryCompleted(tracking, delivery, order) {
+  if (resolveTakeoutCancellation(delivery, order)) return false;
   const tr = tracking && typeof tracking === "object" ? tracking : {};
   const phase = trimStr(tr.phase).toUpperCase();
   if (phase === "DELIVERED") return true;
@@ -134,8 +168,10 @@ export function buildRiderDeliveryHero(tracking, delivery) {
   const computed = tr.computedEta && typeof tr.computedEta === "object" ? tr.computedEta : {};
   const platform = tr.platformEta && typeof tr.platformEta === "object" ? tr.platformEta : {};
 
-  const phase = trimStr(tr.phase || del.zsq_phase).toUpperCase();
-  const phaseLabel = takeoutPhaseLabel(tr.phase || del.zsq_phase, tr.deliverySendStatusDesc);
+  const cancellation = resolveTakeoutCancellation(delivery);
+  const phase = cancellation ? "UNKNOWN" : trimStr(tr.phase || del.zsq_phase).toUpperCase();
+  const cancellationLabel = cancellation && ({ CONFIRMED: "配送已取消", REQUESTED: "取消申请已提交" }[cancellation.cancellationState] || "取消结果待确认");
+  const phaseLabel = cancellation ? cancellationLabel : takeoutPhaseLabel(tr.phase || del.zsq_phase, tr.deliverySendStatusDesc);
 
   let headline = phaseLabel;
   if (phase === "WAITING_RIDER") headline = "正在为您呼唤骑手";
@@ -168,6 +204,10 @@ export function buildRiderDeliveryHero(tracking, delivery) {
     etaMinutes = parseMinutesFromText(platform.durationText);
   }
 
+  if (cancellation) {
+    distanceText = "";
+    etaMinutes = null;
+  }
   const etaMinutesText =
     etaMinutes != null && Number.isFinite(Number(etaMinutes))
       ? String(Math.max(0, Math.round(Number(etaMinutes))))

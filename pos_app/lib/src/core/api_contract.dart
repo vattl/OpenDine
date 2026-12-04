@@ -49,8 +49,11 @@ class AdminRequest {
 
 const shopHeaderExcludedPaths = {
   '/adminLogin',
+  '/cashier/auth/login',
   '/admin/me/permissions',
+  '/cashier/auth/me/permissions',
   '/admin/me/shops',
+  '/cashier/auth/me/shops',
   '/admin/shop/list',
 };
 
@@ -87,28 +90,42 @@ const getUserInfoEndpoint = AdminEndpoint(
   pageSizeLimit: 100,
 );
 
+/// 堂食提前预定单列表与待接单数量（WI-147）
+const orderReservationListEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/order/reservation/list',
+  permissionCode: 'order:view',
+);
+
+/// 收银端手动接单堂食预定单（WI-147）
+const orderReservationAcceptEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/order/reservation/accept',
+  permissionCode: 'order:operate',
+);
+
 const adminLoginEndpoint = AdminEndpoint(
   method: 'POST',
-  path: '/adminLogin',
+  path: '/cashier/auth/login',
   permissionCode: 'public',
   attachShopHeader: false,
 );
 
 const cashierKdsReplicationEventEndpoint = AdminEndpoint(
   method: 'POST',
-  path: '/admin/kds/replication/events',
+  path: '/cashier/kds/replication/events',
   permissionCode: 'kds:sync',
 );
 
 const cashierKdsReplicationBatchEndpoint = AdminEndpoint(
   method: 'POST',
-  path: '/admin/kds/replication/events/batch',
+  path: '/cashier/kds/replication/events/batch',
   permissionCode: 'kds:sync',
 );
 
 const adminPermissionsEndpoint = AdminEndpoint(
   method: 'GET',
-  path: '/admin/me/permissions',
+  path: '/cashier/auth/me/permissions',
   permissionCode: 'admin:manage',
   attachShopHeader: false,
 );
@@ -177,7 +194,7 @@ const adminAccessApprovalsEndpoint = AdminEndpoint(
 
 const adminMeShopsEndpoint = AdminEndpoint(
   method: 'GET',
-  path: '/admin/me/shops',
+  path: '/cashier/auth/me/shops',
   permissionCode: 'shop:manage',
   attachShopHeader: false,
 );
@@ -240,8 +257,8 @@ const adminAdministratorDeleteEndpoint = AdminEndpoint(
 
 const orderListEndpoint = AdminEndpoint(
   method: 'POST',
-  path: '/admin/order/list',
-  permissionCode: 'order:view',
+  path: '/cashier/order/list',
+  permissionCode: 'order:view|cashier:operate',
   pageSizeLimit: 100,
   preserveEmptyStrings: true,
 );
@@ -275,6 +292,35 @@ const cashierOrderUnCheckoutEndpoint = AdminEndpoint(
   path: '/cashier/order/unCheckout',
   permissionCode: 'cashier:operate',
 );
+
+/// 账单作废预检查与预览 (WI-091)
+const cashierOrderVoidPreviewEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/cashier/orders/{orderNo}/void/preview',
+  permissionCode: 'order:operate|cashier:operate',
+);
+
+/// 提交账单作废 (WI-091)
+const cashierOrderVoidSubmitEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/cashier/orders/{orderNo}/void',
+  permissionCode: 'order:operate|cashier:operate',
+);
+
+/// 查询作废工单详情与执行时间线 (WI-091)
+const cashierOrderVoidDetailEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/cashier/orders/void/{voidNo}',
+  permissionCode: 'order:view|cashier:operate',
+);
+
+/// 单笔订单测试标记切换 (WI-093 / WI-094)
+const adminTestDataMarkSingleEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/test-data/mark-single',
+  permissionCode: 'order:operate|cashier:operate',
+);
+
 
 const cashierShiftCurrentEndpoint = AdminEndpoint(
   method: 'GET',
@@ -344,8 +390,8 @@ const orderTodayUnsettledAmountEndpoint = AdminEndpoint(
 
 const tableListEndpoint = AdminEndpoint(
   method: 'POST',
-  path: '/admin/table/list',
-  permissionCode: 'table:manage',
+  path: '/cashier/table/list',
+  permissionCode: 'table:manage|cashier:operate',
   pageSizeLimit: 100,
 );
 
@@ -379,9 +425,27 @@ const tableStatusEndpoint = AdminEndpoint(
   permissionCode: 'table:manage',
 );
 
+const cashierDiningInvitationEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/cashier/order/dining/invitations',
+  permissionCode: 'cashier:operate',
+);
+
 const cashierQuickOrderEndpoint = AdminEndpoint(
   method: 'POST',
   path: '/cashier/order/quickOrder',
+  permissionCode: 'cashier:operate',
+);
+
+const cashierOfflineSyncOrdersEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/cashier/offline/sync-orders',
+  permissionCode: 'cashier:operate',
+);
+
+const cashierOfflineMappingsEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/cashier/offline/mappings',
   permissionCode: 'cashier:operate',
 );
 
@@ -533,6 +597,12 @@ const cashierCheckoutEndpoint = AdminEndpoint(
   method: 'POST',
   path: '/cashier/order/checkout',
   permissionCode: 'cashier:operate',
+);
+
+const cashierOrderSyncWechatEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/cashier/order/sync-wechat',
+  permissionCode: 'cashier:operate|order:operate',
 );
 
 const publicPaymentCapabilitiesEndpoint = AdminEndpoint(
@@ -817,6 +887,20 @@ const kdsTicketRepushEndpoint = AdminEndpoint(
   permissionCode: 'kds:config',
 );
 
+AdminEndpoint cashierOrderPaymentReminderStatusEndpoint(String orderNo) =>
+    AdminEndpoint(
+      method: 'GET',
+      path: '/api/v1/cashier/orders/${Uri.encodeComponent(orderNo.trim())}/payment-reminder',
+      permissionCode: 'order:view',
+    );
+
+AdminEndpoint cashierOrderPaymentReminderSendEndpoint(String orderNo) =>
+    AdminEndpoint(
+      method: 'POST',
+      path: '/api/v1/cashier/orders/${Uri.encodeComponent(orderNo.trim())}/payment-reminder',
+      permissionCode: 'order:operate',
+    );
+
 const takeoutDeliveryDetailEndpoint = AdminEndpoint(
   method: 'GET',
   path: '/admin/takeout/delivery/detail',
@@ -855,7 +939,13 @@ const takeoutZsqSyncEndpoint = AdminEndpoint(
 
 const reportDashboardEndpoint = AdminEndpoint(
   method: 'GET',
-  path: '/admin/report/dashboard',
+  path: '/cashier/report/daily-dashboard',
+  permissionCode: 'report:view',
+);
+
+const cashierReportOverviewEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/cashier/report/overview',
   permissionCode: 'report:view',
 );
 
@@ -863,8 +953,8 @@ const dashboardEndpoint = reportDashboardEndpoint;
 
 const dishListEndpoint = AdminEndpoint(
   method: 'POST',
-  path: '/admin/dish/list',
-  permissionCode: 'dish:manage',
+  path: '/cashier/menu/dishes',
+  permissionCode: 'dish:manage|cashier:operate',
   pageSizeLimit: 100,
 );
 
@@ -882,8 +972,8 @@ const dishUpdateOnSaleEndpoint = AdminEndpoint(
 
 const dishUpdateSaleStatusEndpoint = AdminEndpoint(
   method: 'POST',
-  path: '/admin/dish/updateSaleStatus',
-  permissionCode: 'dish:manage',
+  path: '/cashier/menu/dishes/sale-status',
+  permissionCode: 'dish:manage|cashier:operate',
 );
 
 const dishHqTemplateListEndpoint = AdminEndpoint(
@@ -965,8 +1055,8 @@ const memberRechargeEndpoint = memberRechargeListEndpoint;
 
 const takeoutDeliveryListEndpoint = AdminEndpoint(
   method: 'GET',
-  path: '/admin/takeout/delivery/list',
-  permissionCode: 'order:view',
+  path: '/cashier/takeout/delivery/list',
+  permissionCode: 'order:view|cashier:operate',
   pageSizeLimit: 100,
 );
 
@@ -974,21 +1064,21 @@ const takeoutDeliveryListEndpoint = AdminEndpoint(
 // 尚未迁移的实时看板调用方。
 const settingsTakeoutDeliveryListEndpoint = AdminEndpoint(
   method: 'POST',
-  path: '/admin/takeout/delivery/list',
-  permissionCode: 'order:view',
+  path: '/cashier/takeout/delivery/list',
+  permissionCode: 'order:view|cashier:operate',
   pageSizeLimit: 100,
 );
 
 const takeoutConfigEndpoint = AdminEndpoint(
   method: 'GET',
-  path: '/admin/takeout/config',
-  permissionCode: 'order:view',
+  path: '/cashier/takeout/config',
+  permissionCode: 'order:view|cashier:operate',
 );
 
 const takeoutConfigSaveEndpoint = AdminEndpoint(
   method: 'POST',
-  path: '/admin/takeout/config/save',
-  permissionCode: 'order:config',
+  path: '/cashier/takeout/config/save',
+  permissionCode: 'order:operate|cashier:operate',
 );
 
 const zsqAutoApiEndpoint = AdminEndpoint(
@@ -1005,14 +1095,14 @@ const zsqAutoApiSaveEndpoint = AdminEndpoint(
 
 const categoryListEndpoint = AdminEndpoint(
   method: 'GET',
-  path: '/admin/category/list',
-  permissionCode: 'dish:manage',
+  path: '/cashier/menu/categories',
+  permissionCode: 'dish:manage|cashier:operate',
   pageSizeLimit: 100,
 );
 
 const categoryListAllEndpoint = AdminEndpoint(
   method: 'GET',
-  path: '/admin/category/listAll',
+  path: '/cashier/menu/categories',
   permissionCode: 'dish:manage|cashier:operate',
 );
 
@@ -1042,8 +1132,8 @@ const categorySortEndpoint = AdminEndpoint(
 
 const unitListEndpoint = AdminEndpoint(
   method: 'GET',
-  path: '/admin/unit/listAll',
-  permissionCode: 'dish:manage',
+  path: '/cashier/menu/units',
+  permissionCode: 'dish:manage|cashier:operate',
 );
 
 const unitAddEndpoint = AdminEndpoint(
@@ -1054,8 +1144,8 @@ const unitAddEndpoint = AdminEndpoint(
 
 const comboByDishEndpoint = AdminEndpoint(
   method: 'GET',
-  path: '/admin/combo/getByDishId',
-  permissionCode: 'dish:manage',
+  path: '/cashier/menu/combos/by-dish',
+  permissionCode: 'dish:manage|cashier:operate',
 );
 
 const comboSaveEndpoint = AdminEndpoint(
@@ -1172,50 +1262,50 @@ const announcementDeleteEndpoint = AdminEndpoint(
 
 const dailyContextEndpoint = AdminEndpoint(
   method: 'GET',
-  path: '/admin/daily/context',
-  permissionCode: 'daily:settle',
+  path: '/cashier/daily/context',
+  permissionCode: 'daily:settle|cashier:operate',
 );
 
 const dailySummaryEndpoint = AdminEndpoint(
   method: 'GET',
-  path: '/admin/daily/summary',
-  permissionCode: 'daily:settle',
+  path: '/cashier/daily/summary',
+  permissionCode: 'daily:settle|cashier:operate',
 );
 
 const dailySettleEndpoint = AdminEndpoint(
   method: 'POST',
-  path: '/admin/daily/settle',
-  permissionCode: 'daily:settle',
+  path: '/cashier/daily/settle',
+  permissionCode: 'daily:settle|cashier:operate',
 );
 
 const dailyPrecheckEndpoint = AdminEndpoint(
   method: 'GET',
-  path: '/admin/daily/pre-check',
-  permissionCode: 'daily:settle',
+  path: '/cashier/daily/pre-check',
+  permissionCode: 'daily:settle|cashier:operate',
 );
 
 const dailyVoidStaleTakeoutEndpoint = AdminEndpoint(
   method: 'POST',
-  path: '/admin/daily/void-stale-takeout-orders',
-  permissionCode: 'daily:settle',
+  path: '/cashier/daily/void-stale-takeout-orders',
+  permissionCode: 'daily:settle|cashier:operate',
 );
 
 const dailyZReportEndpoint = AdminEndpoint(
   method: 'GET',
-  path: '/admin/daily/z-report',
-  permissionCode: 'daily:settle',
+  path: '/cashier/daily/z-report',
+  permissionCode: 'daily:settle|cashier:operate',
 );
 
 const dailyZReportsEndpoint = AdminEndpoint(
   method: 'GET',
-  path: '/admin/daily/z-reports',
-  permissionCode: 'daily:settle',
+  path: '/cashier/daily/z-reports',
+  permissionCode: 'daily:settle|cashier:operate',
 );
 
 const dailyReopenEndpoint = AdminEndpoint(
   method: 'POST',
-  path: '/admin/daily/reopen',
-  permissionCode: 'daily:settle',
+  path: '/cashier/daily/reopen',
+  permissionCode: 'daily:settle|cashier:operate',
 );
 
 const dailyAdjustmentsEndpoint = AdminEndpoint(
@@ -1792,6 +1882,20 @@ AdminEndpoint settingsAccessPolicyDeleteEndpoint(int id) => AdminEndpoint(
 const settingsAccessPolicyAssignEndpoint = AdminEndpoint(
   method: 'POST',
   path: '/admin/access/policies/assign',
+  permissionCode: 'access:manage',
+);
+
+/// 查询敏感功能二次授权与时效窗口配置 (WI-157)：GET /admin/access/sensitive-approval-config。
+const settingsSensitiveApprovalConfigGetEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/access/sensitive-approval-config',
+  permissionCode: 'access:view',
+);
+
+/// 保存敏感功能二次授权与时效窗口配置 (WI-157)：PUT /admin/access/sensitive-approval-config。
+const settingsSensitiveApprovalConfigSaveEndpoint = AdminEndpoint(
+  method: 'PUT',
+  path: '/admin/access/sensitive-approval-config',
   permissionCode: 'access:manage',
 );
 
@@ -2449,6 +2553,30 @@ const memberStatsEndpoint = AdminEndpoint(
   path: '/admin/member/stats',
   permissionCode: 'user:view',
 );
+/// WI-092: 查询重复会员账号列表（v1.2.302）
+const memberDuplicatesEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/admin/member/duplicates',
+  permissionCode: 'member:view|member:operate',
+  attachShopHeader: false,
+);
+
+/// WI-092: 单组会员主次账号合并（v1.2.302）
+const memberMergeEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/member/merge',
+  permissionCode: 'member:operate',
+  attachShopHeader: false,
+);
+
+/// WI-092: 一键批量治理合并所有重复会员（v1.2.302）
+const memberMergeAllDuplicatesEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/member/merge-all-duplicates',
+  permissionCode: 'member:operate',
+  attachShopHeader: false,
+);
+
 
 const reportDailyEndpoint = AdminEndpoint(
   method: 'GET',
@@ -2501,7 +2629,7 @@ const pushPreferenceEndpoint = AdminEndpoint(
 
 const appVersionEndpoint = AdminEndpoint(
   method: 'GET',
-  path: '/admin/app/version',
+  path: '/cashier/app/version',
   permissionCode: 'public',
   attachShopHeader: false,
 );
@@ -2651,4 +2779,25 @@ const adminSubscribeLogsGetEndpoint = AdminEndpoint(
   method: 'GET',
   path: '/admin/subscribe/logs',
   permissionCode: 'settings:view|order:view',
+);
+
+/// 首次使用引导：查询系统初始化状态 (GET /onboarding/status)
+const onboardingStatusEndpoint = AdminEndpoint(
+  method: 'GET',
+  path: '/onboarding/status',
+  permissionCode: 'public',
+);
+
+/// 首次使用引导：注册管理员账号并初始化门店 (POST /onboarding/register)
+const onboardingRegisterEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/onboarding/register',
+  permissionCode: 'public',
+);
+
+/// 已登录管理员一键初始化门店 (POST /admin/shop/init)
+const adminShopInitEndpoint = AdminEndpoint(
+  method: 'POST',
+  path: '/admin/shop/init',
+  permissionCode: 'shop:manage',
 );

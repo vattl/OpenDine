@@ -1990,8 +1990,9 @@ Future<MarketingBanner?> showBannerFormDrawer(
 Future<MarketingPopup?> showPopupFormDrawer(
   BuildContext context,
   MarketingRepository repository,
-  MarketingPopup? initial,
-) {
+  MarketingPopup? initial, {
+  String? defaultType,
+}) {
   return showGeneralDialog<MarketingPopup>(
     context: context,
     barrierDismissible: true,
@@ -2008,7 +2009,11 @@ Future<MarketingPopup?> showPopupFormDrawer(
         child: SizedBox(
           width: 520,
           height: double.infinity,
-          child: _PopupFormDrawer(repository: repository, initial: initial),
+          child: _PopupFormDrawer(
+            repository: repository,
+            initial: initial,
+            defaultType: defaultType,
+          ),
         ),
       ),
     ),
@@ -2229,11 +2234,12 @@ class _BannerFormDrawerState extends State<_BannerFormDrawer> {
 }
 
 const _popupTypeLabels = <String, String>{
-  'home_top': '首页顶部',
-  'home_bottom': '首页底部',
+  'home_top': '首页顶部轮播',
+  'home_bottom': '首页底部活动海报',
+  'page_top': '点餐页顶部轮播',
   'page_banner': '页面横幅',
-  'page_hor': '横向横幅',
-  'page_activity': '活动页',
+  'page_hor': '点餐页横向轮播',
+  'page_activity': '首屏活动弹窗',
 };
 
 const _popupTargetLabels = <String, String>{
@@ -2257,6 +2263,7 @@ class _PopupsTab extends StatefulWidget {
 
 class _PopupsTabState extends State<_PopupsTab> {
   late Future<List<MarketingPopup>> _future;
+  String? _typeFilter;
 
   @override
   void initState() {
@@ -2268,11 +2275,15 @@ class _PopupsTabState extends State<_PopupsTab> {
         _future = widget.repository.listPopups();
       });
 
-  Future<void> _openForm(MarketingPopup? existing) async {
+  Future<void> _openForm(
+    MarketingPopup? existing, {
+    String? defaultType,
+  }) async {
     final saved = await showPopupFormDrawer(
       context,
       widget.repository,
       existing,
+      defaultType: defaultType,
     );
     if (saved == null || !mounted) return;
     try {
@@ -2331,24 +2342,105 @@ class _PopupsTabState extends State<_PopupsTab> {
         if (!snapshot.hasData) {
           return const SettingsSkeletonLoader(rows: 3);
         }
-        final popups = snapshot.data!;
+        final allPopups = snapshot.data!;
+        final popups = (_typeFilter == null
+                ? List<MarketingPopup>.from(allPopups)
+                : allPopups
+                    .where((p) => p.type == _typeFilter)
+                    .toList())
+          ..sort((a, b) {
+            final sortDiff = (b.sorting ?? 0).compareTo(a.sorting ?? 0);
+            if (sortDiff != 0) return sortDiff;
+            return (b.id ?? 0).compareTo(a.id ?? 0);
+          });
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                key: const Key('marketing-popup-create'),
-                onPressed: widget.canWrite ? () => _openForm(null) : null,
-                icon: const Icon(Icons.add_circle_outline, size: 18),
-                label: const Text('新增弹窗'),
-              ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    ChoiceChip(
+                      label: Text('全部 (${allPopups.length})'),
+                      selected: _typeFilter == null,
+                      onSelected: (_) => setState(() => _typeFilter = null),
+                    ),
+                    ChoiceChip(
+                      key: const Key('marketing-popup-filter-home-bottom'),
+                      label: Text(
+                        '首页底部活动海报 (${allPopups.where((p) => p.type == 'home_bottom').length})',
+                      ),
+                      selected: _typeFilter == 'home_bottom',
+                      onSelected: (_) =>
+                          setState(() => _typeFilter = 'home_bottom'),
+                    ),
+                    ChoiceChip(
+                      label: Text(
+                        '首屏活动弹窗 (${allPopups.where((p) => p.type == 'page_activity').length})',
+                      ),
+                      selected: _typeFilter == 'page_activity',
+                      onSelected: (_) =>
+                          setState(() => _typeFilter = 'page_activity'),
+                    ),
+                    ChoiceChip(
+                      label: Text(
+                        '首页顶部轮播 (${allPopups.where((p) => p.type == 'home_top').length})',
+                      ),
+                      selected: _typeFilter == 'home_top',
+                      onSelected: (_) =>
+                          setState(() => _typeFilter = 'home_top'),
+                    ),
+                  ],
+                ),
+                Wrap(
+                  spacing: 8,
+                  children: [
+                    OutlinedButton.icon(
+                      key: const Key('marketing-popup-create-home-bottom'),
+                      onPressed: widget.canWrite
+                          ? () => _openForm(null, defaultType: 'home_bottom')
+                          : null,
+                      icon: const Icon(Icons.view_agenda_outlined, size: 16),
+                      label: const Text('新增首页底部海报'),
+                    ),
+                    TextButton.icon(
+                      key: const Key('marketing-popup-create'),
+                      onPressed: widget.canWrite
+                          ? () => _openForm(null, defaultType: _typeFilter)
+                          : null,
+                      icon: const Icon(Icons.add_circle_outline, size: 18),
+                      label: const Text('新增弹窗'),
+                    ),
+                  ],
+                ),
+              ],
             ),
+            if (_typeFilter == 'home_bottom')
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  '首页底部活动海报按「排序值」从大到小在小程序首页最下方纵向依次排布，有启用且在有效期内的活动时自动展示。',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: context.cashier.inkMuted,
+                  ),
+                ),
+              ),
             const SizedBox(height: 10),
             if (popups.isEmpty)
-              const SettingsEmptyState(
-                title: '暂无弹窗广告',
-                description: '弹窗广告按门店展示，可设置目标用户与投放时段。',
+              SettingsEmptyState(
+                title: _typeFilter == 'home_bottom'
+                    ? '暂无首页底部活动海报'
+                    : '暂无弹窗广告',
+                description: _typeFilter == 'home_bottom'
+                    ? '点击「新增首页底部海报」上传海报图，启用后将在小程序首页最下方按排序纵向展示。'
+                    : '弹窗广告按门店展示，可设置目标用户与投放时段。',
               )
             else
               SingleChildScrollView(
@@ -2464,7 +2556,7 @@ class _PopupsTabState extends State<_PopupsTab> {
             ),
             const SizedBox(height: 2),
             Text(
-              '#${popup.id}',
+              '#${popup.id} · 排序 ${popup.sorting ?? 0}',
               style: TextStyle(
                 fontSize: 12,
                 color: context.cashier.inkMuted),
@@ -2548,10 +2640,13 @@ class _PopupsTabState extends State<_PopupsTab> {
 class _PopupFormDrawer extends StatefulWidget {
   const _PopupFormDrawer({
     required this.repository,
-    this.initial});
+    this.initial,
+    this.defaultType,
+  });
 
   final MarketingRepository repository;
   final MarketingPopup? initial;
+  final String? defaultType;
 
   @override
   State<_PopupFormDrawer> createState() => _PopupFormDrawerState();
@@ -2589,7 +2684,8 @@ class _PopupFormDrawerState extends State<_PopupFormDrawer> {
     _shopIds = TextEditingController(
       text: _shopIdsText(initial?.applyShopIds));
     _targetUser = initial?.targetUser ?? 'all';
-    _type = initial?.type ?? 'page_banner';
+    final rawType = initial?.type ?? widget.defaultType ?? 'page_banner';
+    _type = _popupTypeLabels.containsKey(rawType) ? rawType : 'page_banner';
     _enabled = initial == null || initial.isEnabled == 1;
   }
 
@@ -2747,9 +2843,16 @@ class _PopupFormDrawerState extends State<_PopupFormDrawer> {
               ),
               const SizedBox(height: 12),
               SettingsField(
-                label: '点击跳转链接（可选，http/https）',
+                label: '点击跳转链接（可选：页内路径 / 外部小程序 / https）',
                 value: _url.text,
                 onChanged: (value) => _url.text = value,
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '外部小程序示例：wx1234567890abcdef、wx1234567890abcdef/pages/index/index、miniprogram://wx.../pages/... 或 #小程序://短链',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
               ),
               const SizedBox(height: 12),
               _groupTitle(context, '有效期与频次'),
@@ -2839,13 +2942,22 @@ class _PopupFormDrawerState extends State<_PopupFormDrawer> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: SettingsField(
-                      label: '排序值（小者优先）',
+                      label: '排序值（越大越靠前）',
                       value: _sorting.text,
                       onChanged: (value) => _sorting.text = value,
                     ),
                   ),
                 ],
               ),
+              if (_type == 'home_bottom') ...[
+                const SizedBox(height: 8),
+                Text(
+                  '提示：「首页底部活动海报」将在小程序首页最下方按排序值从大到小纵向排布，有活动时自动展示，图片按原比例完整呈现（建议宽度 750px）。',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               SettingsField(
                 label: '适用门店 ID（逗号分隔，留空=全部门店）',

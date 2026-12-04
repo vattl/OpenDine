@@ -1,11 +1,11 @@
 import 'dart:convert';
 
-import 'package:admin_panel_flutter/main.dart';
-import 'package:admin_panel_flutter/src/features/auth/data/cashier_account_storage.dart';
-import 'package:admin_panel_flutter/src/features/auth/data/cashier_session_storage.dart';
-import 'package:admin_panel_flutter/src/features/auth/domain/auth_models.dart';
-import 'package:admin_panel_flutter/src/features/cashier_shell/presentation/cashier_workspace.dart';
-import 'package:admin_panel_flutter/src/features/auth/presentation/cashier_login_page.dart';
+import 'package:pos_app/main.dart';
+import 'package:pos_app/src/features/auth/data/cashier_account_storage.dart';
+import 'package:pos_app/src/features/auth/data/cashier_session_storage.dart';
+import 'package:pos_app/src/features/auth/domain/auth_models.dart';
+import 'package:pos_app/src/features/cashier_shell/presentation/cashier_workspace.dart';
+import 'package:pos_app/src/features/auth/presentation/cashier_login_page.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -33,14 +33,14 @@ void main() {
         selectedShopId: 3,
       );
       final transport = FakeHttpTransport({
-        'GET /admin/me/permissions': jsonEncode({
+        'GET /cashier/auth/me/permissions': jsonEncode({
           'code': 200,
           'data': {
             'scope': 'SHOP',
             'permissions': ['cashier:operate', 'order:view'],
           },
         }),
-        'GET /admin/me/shops': jsonEncode({
+        'GET /cashier/auth/me/shops': jsonEncode({
           'code': 200,
           'data': {
             'shops': [
@@ -57,7 +57,7 @@ void main() {
           'code': 200,
           'data': {'tableList': []},
         }),
-        'POST /admin/order/list': jsonEncode({
+        'POST /cashier/order/list': jsonEncode({
           'code': 200,
           'data': {'records': [], 'total': 0},
         }),
@@ -77,7 +77,7 @@ void main() {
       expect(
         transport.requests
             .firstWhere(
-              (request) => request.uri.path == '/admin/me/permissions',
+              (request) => request.uri.path == '/cashier/auth/me/permissions',
             )
             .headers['Authorization'],
         'Bearer saved-jwt',
@@ -105,7 +105,7 @@ void main() {
       ),
     );
     final transport = FakeHttpTransport({
-      'GET /admin/me/permissions': jsonEncode({
+      'GET /cashier/auth/me/permissions': jsonEncode({
         'code': 4010,
         'msg': 'token invalid',
       }),
@@ -135,7 +135,7 @@ void main() {
       ),
     );
     final transport = FakeHttpTransport({
-      'GET /admin/me/permissions': jsonEncode({
+      'GET /cashier/auth/me/permissions': jsonEncode({
         'code': 5000,
         'msg': 'temporary unavailable',
       }),
@@ -158,18 +158,18 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     final transport = FakeHttpTransport({
-      'POST /adminLogin': jsonEncode({
+      'POST /cashier/auth/login': jsonEncode({
         'code': 200,
         'data': {'token': 'jwt-token', 'scope': 'SHOP'},
       }),
-      'GET /admin/me/permissions': jsonEncode({
+      'GET /cashier/auth/me/permissions': jsonEncode({
         'code': 200,
         'data': {
           'scope': 'SHOP',
           'permissions': ['cashier:operate', 'order:view', 'order:operate'],
         },
       }),
-      'GET /admin/me/shops': jsonEncode({
+      'GET /cashier/auth/me/shops': jsonEncode({
         'code': 200,
         'data': {
           'shops': [
@@ -186,7 +186,7 @@ void main() {
         'code': 200,
         'data': {'tableList': []},
       }),
-      'POST /admin/order/list': jsonEncode({
+      'POST /cashier/order/list': jsonEncode({
         'code': 200,
         'data': {'records': [], 'total': 0},
       }),
@@ -271,14 +271,14 @@ void main() {
       selectedShopId: 3,
     );
     final transport = FakeHttpTransport({
-      'GET /admin/me/permissions': jsonEncode({
+      'GET /cashier/auth/me/permissions': jsonEncode({
         'code': 200,
         'data': {
           'scope': 'SHOP',
           'permissions': ['cashier:operate', 'order:view'],
         },
       }),
-      'GET /admin/me/shops': jsonEncode({
+      'GET /cashier/auth/me/shops': jsonEncode({
         'code': 200,
         'data': {
           'shops': [
@@ -295,11 +295,11 @@ void main() {
         'code': 200,
         'data': {'tableList': []},
       }),
-      'POST /admin/order/list': jsonEncode({
+      'POST /cashier/order/list': jsonEncode({
         'code': 200,
         'data': {'records': [], 'total': 0},
       }),
-      'POST /adminLogin': jsonEncode({
+      'POST /cashier/auth/login': jsonEncode({
         'code': 200,
         'data': {
           'token': 'new-jwt',
@@ -353,7 +353,7 @@ void main() {
       transport.requests.any(
         (request) =>
             request.method == 'POST' &&
-            request.uri.path == '/adminLogin' &&
+            request.uri.path == '/cashier/auth/login' &&
             request.body != null &&
             request.body!.contains('CW099'),
       ),

@@ -1748,7 +1748,7 @@ public class PrintingService {
         int widthChars = "80mm".equalsIgnoreCase(paperSize) ? 48 : 32;
 
         // 2. 门店信息与品牌标头
-        String shopName = "老肥油边王";
+        String shopName = "OpenDine 餐饮门店";
         if (shopService != null) {
             try {
                 Shop s = shopService.getById(shopId);
