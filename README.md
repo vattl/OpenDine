@@ -1,5 +1,5 @@
 <p align="center">
-  <h1 align="center">🍽️ OpenDine 智膳系统 (V2.1)</h1>
+  <h1 align="center">🍽️ OpenDine AI智能餐饮系统 (V2.1)</h1>
   <p align="center">
     <strong>全场景高可用开源餐饮数字化与 AI Agent 运营系统</strong><br>
     微信小程序点餐 + 智能收银 POS + 多租户 SaaS 管理端 + KDS 2.0 后厨流批协同 + AI 大模型与按需 Skill / MCP Agent 控制台
