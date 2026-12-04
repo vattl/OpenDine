@@ -1,127 +1,139 @@
-# AI Development OS v4.3 — Prototype Enforcement Full Edition
+<p align="center">
+  <h1 align="center">🍽️ OpenDine 智膳系统 (V2.1)</h1>
+  <p align="center">
+    <strong>全场景高可用开源餐饮数字化与 AI Agent 运营系统</strong><br>
+    微信小程序点餐 + 智能收银 POS + 多租户 SaaS 管理端 + KDS 2.0 后厨流批协同 + AI 大模型与按需 Skill / MCP Agent 控制台
+  </p>
+  <p align="center">
+    <a href="LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" alt="License"></a>
+    <img src="https://img.shields.io/badge/Java-8%20%7C%2011%20%7C%2017-orange.svg" alt="Java">
+    <img src="https://img.shields.io/badge/Spring%20Boot-2.3.2.RELEASE-brightgreen.svg" alt="Spring Boot">
+    <img src="https://img.shields.io/badge/Flutter-3.x-blue.svg" alt="Flutter">
+    <img src="https://img.shields.io/badge/Uni--App-Vue-green.svg" alt="Uni-App">
+    <img src="https://img.shields.io/badge/MySQL-5.7%20%2F%208.0-blue.svg" alt="MySQL">
+    <img src="https://img.shields.io/badge/PRs-welcome-brightgreen.svg" alt="PRs Welcome">
+  </p>
+</p>
 
-## Complexity-based UI routing
+---
 
-Classify actual user impact before editing; line count is not complexity evidence.
-- `UI Impact: NONE` → `UI Gate: NOT_APPLICABLE`.
-- `UI Impact: MINOR` + `UI Intent: REFINE` → `UI Gate: MINOR`, `PROTOTYPE_REQUIREMENT=NOT_REQUIRED`, `PROTOTYPE_MODE=NOT_APPLICABLE`. Examples: wording, local style adjustment, hiding an optional noncritical button without changing the business path.
-- `UI Impact: STRUCTURAL`, intent `REFACTOR`/`REDESIGN`, or `Prototype Requested: YES` → `UI Gate: REQUIRED`, `PROTOTYPE_REQUIREMENT=REQUIRED`, `PROTOTYPE_MODE=HTML` and the full existing approval/lock/fidelity/capability/adaptive pipeline.
+## 📖 项目简介
 
-MINOR is a proportional route, not a waiver. Record rationale, affected surfaces/profiles, scope review and a verification plan in `UI_MINOR_VERIFICATION.md` using the template. Preserve real backend behavior, permissions and business invariants; production fake/mock/placeholder success remains forbidden. Before acceptance, capture real production visual evidence and functional checks for the affected profiles, backend/permission/invariant verification and file-backed evidence. MINOR requires no HTML prototype, approval/lock, prototype-specific measured mapping/fidelity/capability/adaptive artifacts or final prototype fidelity confirmation.
+**OpenDine** 是一套专为现代实体餐饮门店与连锁品牌打造的**全链路数字化开源系统**。项目基于真实餐饮业务场景持续打磨，覆盖**顾客端扫码点餐与外卖**、**商家收银前台与日结交班**、**多租户 SaaS 运营后台**、**KDS 后厨流批协同大屏**、**AI 大模型与按需专家 Skill / MCP 经营助手**以及**多联网络云打印**的完整闭环。
 
-Hiding a mandatory/business-critical action, changing navigation/page hierarchy, substantial layout, interaction/business flow, new backend capability or permission semantics is not MINOR. Review/escalate it to the complete track or resolve the scope before readiness. Unknown, missing required classification and contradictory route declarations block readiness. The Impact Map remains affected-surface authority; a local gate label cannot override it. Legacy non-UI Work Items without added fields remain compatible. Explicit `--require-ui-prototype` and legacy `--require-structural-ui` both force the complete HTML prototype check even for MINOR.
+系统针对餐饮高峰期并发高、网络易抖动等痛点，在收银与后厨模块深度实现了**云端权威 + 显式边缘容灾（KDS-CA-2.0）双模通信架构**，保障点餐、结账与厨房划菜出餐在断网场景下仍可平稳运转并在恢复后幂等对齐。
 
-Use `python .ai/scripts/validate_ui_gate.py --root . --work-item <work-dir> --phase plan` before editing and `--phase accept` for proportional UI acceptance; `gate.py work` enforces the same route. The remaining prototype-specific sections apply only to `UI Gate: REQUIRED`.
+---
 
-v4.3 is a full superset of v4.2. This package policy requires an HTML review prototype and explicit user approval for prototype-required UI work before production UI editing.
-
-## Execution discipline inside `/work`
-
-Agent dispatch uses `.ai/rules/AGENT_EFFICIENCY_RULES.md`: coherent vertical tasks, one active implementer by default, compact fresh context without conversation history, batched remediation and stable-snapshot reviews. Required independent reviews remain mandatory. These are dispatch instructions; the current validators do not mechanically enforce context word limits or concurrency budgets.
-
-- Behavior work carries observed, hash-chained `RED → GREEN → REFACTOR → REGRESSION` evidence; final green tests cannot hide missing TDD.
-- Every implementation task uses a unique fresh implementer Agent plus separate fresh specification and code-quality reviewers bound to the same final snapshots.
-- `worktree_preflight.py` verifies real linked-worktree/submodule/mapping state, setup and a passing baseline before production edits.
-- `/workflow-diagnose` produces a read-only, `path:line`-cited report for routing drift, repeated work, blockers, evidence gaps and request conflicts.
-- `gate.py` validates planning at ready and completed discipline at accept/integrate; the final sealed third-party audit remains mandatory.
-
-## v4.3 core change
-
-For `UI_IMPACT=STRUCTURAL`, UI intent `REFACTOR|REDESIGN`, or an explicit prototype request:
+## 🏗️ 仓库模块架构 (Monorepo)
 
 ```text
-Design Strategy
-→ Prototype Requirement = REQUIRED
-→ Prototype Mode = HTML
-→ Renderable .html/.htm Prototype
-→ Screenshot / Visual Reference
-→ Design Critique
-→ User Presentation
-→ Explicit User Approval (`Approval Status: APPROVED`)
-→ UI Lock
-→ IMPLEMENTATION_READY=YES
-→ Production UI implementation
+OpenDine/
+├── server/          # ☕ 后端服务 (Spring Boot 2.3.2 / MyBatis-Plus / Redis / WebSocket / AI Agent & MCP)
+├── miniprogram/     # 📱 顾客端：微信点餐与外卖小程序 (Uni-App / Vue)
+├── pos_app/         # 🖥️ 收银端：POS 点餐收银一体机应用 (Flutter 3.x：Windows / Android 平板)
+├── admin_panel/     # 💻 管理端：多租户 SaaS 运营、财务与 AI Agent 控制台 (Flutter 3.x：Web / Windows)
+├── kds_app/         # 🍳 后厨端：KDS 2.0 实时出餐协同大屏 (Flutter 3.x：Windows / Android 大屏)
+├── packages/        # 📦 前端共享基础组件包 (shop_core 共享领域模型)
+├── deploy/          # 🚀 Docker-Compose / Nginx / 开箱即用脱敏数据库初始化脚本 (deploy/sql/init.sql)
+└── docs/            # 📚 OpenAPI 接口规范、权限设计、架构文档与运维指南
 ```
-
-The HTML artifact is the mandatory review format. Native/component-compatible previews may assist feasibility work, but they do not satisfy the approval gate or replace target-stack production implementation.
-
-Prototype approval only authorizes implementation. It does not permit a “close enough” result. Before production UI edits, every prototype and legacy region must be mapped and the translation plan gate must pass. Before UI acceptance, same-viewport screenshots, structural closure, legacy removal, diff evidence and explicit user fidelity confirmation must pass the final fidelity gate.
-
-Prototype interactions are governed separately from visual fidelity. Every material datum/action must map to AVAILABLE, DERIVABLE, API_EXTENSION, NEW_API, or NOT_SUPPORTED. Missing backend support must produce an assigned Backend Capability Request and `BACKEND_COORDINATION_REPORT.md`; production mocks or fake buttons are forbidden. UI acceptance requires `validate_ui_capabilities.py --phase accept` with all interactions verified end-to-end and no open backend items.
-
-Adaptive device UX is a third independent UI concern. Every prototype-required UI Work Item must define terminal/platform, orientation, input modality, usage context, consistent component families/variants and promised business operations in `ADAPTIVE_UI_CONTRACT.md`. Each REQUIRED profile needs HTML prototype evidence before implementation and real production/operation evidence before acceptance. `validate_ui_adaptive.py` blocks arbitrary component sizes, missing device layouts, overflow/clipping and breakpoint-specific loss of business operations.
-
-Every Work Item also has a mandatory third-party Agent acceptance audit. After implementation, tests, security review and internal review are final, the implementer seals `AUDIT_PACKET.md` with SHA-256 evidence hashes. A different fresh-context, read-only Agent writes `AUDIT_RECEIPT.md` and `THIRD_PARTY_AUDIT.md`, covers every required audit axis and every acceptance criterion, and must pass `validate_third_party_audit.py`. The implementer cannot approve its own work.
-
-Audit execution supports either the built-in Agent or registered external CLIs (Codex, Claude Code, and Gemini CLI by default). When no provider is selected, `/agent-provider` prompts for a choice. External setup detects CLI/auth state, previews official install/login actions, requires explicit confirmation for every system mutation, and loops until a bounded read-only/plan live probe passes or the user cancels. Key values are never accepted in chat/argv or written to repository evidence. `EXTERNAL_PROVIDER` audits must bind `AGENT_PROVIDER_READINESS.md` into the receipt and report.
-
-See `docs/UI_PROTOTYPE_ENFORCEMENT.md`.
-
-## Hallmark visual-quality layer
-
-This package bundles the MIT-licensed Hallmark design skill under `skills/hallmark/`. Use `/hallmark` for a new UI direction, `redesign <path>` for an explicit redesign, or `audit <path>` for a report-only review. Its `sloplint.mjs` floor checker covers token use, focus and reduced-motion states, responsive safety, content truth and common AI-generated UI patterns. Hallmark runs inside the existing HTML prototype, backend capability, adaptive UX, fidelity and third-party audit gates.
 
 ---
 
-# AI Development OS v4.2 — Domain & Workflow Consolidation
+## 🌟 核心特性（V2.1 全面升级）
 
-v4.2 keeps every v4.1 capability while tightening the business logic of the workflow. The system now centers on Project Baseline, Work Item, Business Invariants, Impact Map, Implementation Design, Vertical Slices/Scenario Matrix, and Acceptance Evidence.
+### 1. 后端服务 (`server/`)
+- **细粒度 RBAC 与接口权限矩阵 (`DbApiPermissionMapping` / `SysInterceptor`)**：
+  - B 端接口严格对齐 `t_api_permission` 表（支持 `*` 单段通配符与 `HTTP Method + Path` 校验）；
+  - 收银高危操作（改价、退菜、整单作废、大额退款）支持店长双人授权与审批二维码（60s 可配置复用窗口）；
+  - C 端用户支持微信静默登录、手机号安全绑定与会员合并资产守恒。
+- **AI 大模型、按需专家 Skill 库与 MCP 控制台 (`com.lanf.saas.operations.*`)**：
+  - **多厂商/多协议大模型接入**：支持 DeepSeek、火山方舟、通义千问、智谱 GLM、Kimi、硅基流动、OpenAI、Google Gemini、Anthropic Claude、OpenRouter 与本地 Ollama/vLLM；
+  - **按需加载专家 Skill 库 (`AgentSkillRegistry`)**：采用「轻量目录索引 + 意图路由按需加载」机制，普通查询零上下文开销；内置 ClawHub `inventory-demand-planning`（Apache-2.0）餐饮备货与安全库存预测专家 Skill，支持后台在线编辑、`.md` / `.zip` 上传与热生效；
+  - **MCP 与 Agent 能力治理**：内置受控读/写能力注册中心（写操作强制二次确认弹窗），支持注册外部 Streamable HTTP / SSE MCP Server 与在线探活；
+  - **AI 销量与 BOM 备料预测**：结合历史同星期销量、节假日因子、Open-Meteo 气象修正与 `t_dish_material_bom` 自动生成 7 天备料计划。
+- **聚合支付、日结对账与外卖调度**：
+  - 微信支付 APIv3 直连 / 服务商模式、退款幂等守护（`t_payment_refund_guard`）、跨日营业班次日结对账与五维交叉核验；
+  - 完整待支付微信订阅消息提醒（`ORDER_UNPAID`）、同城配送调度与实时骑手轨迹。
 
-See `.ai/rules/WORKFLOW_CORE.md` for the authoritative v4.3 lifecycle.
+### 2. 收银端 POS (`pos_app/`)
+- **统一工业风弹窗与提示体系 (`cashier_feedback.dart`)**：亮/暗双主题自适应的 `CashierToast`（顶部居中浮层不遮挡底栏）、`CashierDialog`（语义徽章 + 结构化信息卡 + 大触控按钮）与 `CashierModalShell`。
+- **完整前台收银闭环**：桌台状态看板、开台点单、挂单/取单、改人数、整单/部分退菜、折扣与优惠券、混合支付与微信刷卡/扫码结账、交接班钱箱盘点、全单作废与小票/厨打路由。
 
-For a new product, begin with `/project`, `/research`, and `/prd`. Executable gates are deliberately scope-specific:
+### 3. 管理端后台 (`admin_panel/`)
+- **多租户 SaaS 运营工作台（V2.1）**：边到边全宽布局，涵盖经营总览、商品与 BOM 成本毛利、库存调拨、订单与外卖、会员治理与合并、财务日结、员工与 RBAC 权限、门店通知中心、SaaS 租户生命周期与 14 天自助试用。
+- **超级管理员专属「AI 大模型与 Agent 控制台」**：统一管理全局模型参数与连通性测试、专家 Skill 上传/编辑/路由模拟、Agent 能力开关与外部 MCP Server、以及各租户门店的 AI 一键开通与调用审计。
+- **登录页支持「记住账户」**：基于本地加密存储，支持历史账户下拉快选与一键移除。
+
+### 4. 后厨端 KDS (`kds_app/`)
+- **KDS-CA-2.0 云端权威 + 显式边缘容灾**：正常优先直连云端；公网异常时自动经收银端局域网代理进入显式容灾态，离线划菜写入本地 Outbox，云端恢复后按顺序幂等重放对齐。
+- **全功能后厨菜品协同**：支持待配菜 / 待制作 / 待传菜 / 已完成多队列流批推进与撤回（Undo Toast）、等叫与起菜拦截、催菜置顶、门店级 `t_dish_shop` 缺货沽清与二次确认，以及顶部**退菜声光强提醒横幅（15 秒自动消失，支持整行与部分退菜）**。
+
+### 5. 微信小程序 (`miniprogram/`)
+- 支持扫码堂食点餐、自提与外卖下单、多人同桌加菜、套餐动态自选、会员储值/优惠券/积分与实时订单状态追踪，并支持多租户 SaaS 小程序自动识别与支付渠道开关控制。
+
+---
+
+## 🚀 极速部署指引
+
+### 方式一：Docker Compose 一键启动（推荐）
 
 ```bash
-python .ai/scripts/gate.py package
-python .ai/scripts/gate.py work --work-item docs/work-items/WI-XXX --phase ready
-python .ai/scripts/gate.py work --work-item docs/work-items/WI-XXX --phase accept
-python .ai/scripts/gate.py work --work-item docs/work-items/WI-XXX --phase integrate
-python .ai/scripts/gate.py release --work-item docs/work-items/WI-XXX --release-evidence path/to/RELEASE_EVIDENCE.md
+cd deploy
+cp .env.example .env
+# 按需修改 .env 中的数据库密码、JWT 密钥等配置
+docker compose up -d
+docker compose ps
 ```
 
-Package integrity is not implementation acceptance, and release preparation is not deployment.
+- **统一入口（Nginx）**：`http://localhost`
+- **后端服务端口**：`http://localhost:8080`
+- **MySQL 首次初始化**：自动导入 [`deploy/sql/init.sql`](deploy/sql/init.sql)（已包含完整表结构、RBAC 角色/权限/接口权限矩阵、审批冲突策略及脱敏示例门店与默认超管账号）。
+- **默认初始超管账号**：`admin` / `Admin@123456`（**首次登录后请立即修改密码**）。
+
+### 方式二：源码本地开发运行
+
+#### 1. 后端工程 (`server/`)
+- **环境要求**：JDK 8+（兼容 JDK 11/17）、Maven 3.6+、MySQL 5.7/8.0、Redis
+```bash
+cd server
+# 1. 创建空库 db_diancan 并导入 ../deploy/sql/init.sql
+# 2. 复制根目录 .env.example 为 .env 并填入本地数据库连接与 JWT 密钥
+./mvnw clean package -DskipTests
+./mvnw spring-boot:run
+```
+
+#### 2. 微信小程序 (`miniprogram/`)
+1. 使用 **微信开发者工具** 打开 `miniprogram` 目录；
+2. 在 `project.config.json` 与 `manifest.json` 中填入您自己的小程序 `appid`；
+3. 将 `utils/requestUtil.js` 中的 `baseUrl` 修改为您的后端域名或本地地址（如 `http://127.0.0.1:8080`）。
+
+#### 3. Flutter 桌面/平板端 (`pos_app/`, `admin_panel/`, `kds_app/`)
+- **环境要求**：Flutter SDK 3.x+
+- 在对应工程 `lib/src/core/app_config.dart`（或通过 `--dart-define=API_BASE_URL=https://your-domain`）配置后端 API 地址：
+```bash
+# 收银端 POS
+cd pos_app && flutter pub get && flutter run -d windows
+
+# 管理端后台
+cd ../admin_panel && flutter pub get && flutter run -d windows
+
+# 后厨 KDS 大屏
+cd ../kds_app && flutter pub get && flutter run -d windows
+```
 
 ---
 
-# AI Development OS v4.1 — Full Edition
+## 🔐 开源数据脱敏说明
 
-A repository-owned engineering operating system for AI coding agents.
+本开源分支 (`main`) 已完成全量脱敏检查：
+- 不包含任何真实生产域名、服务器 IP、微信 AppID / Secret、支付证书、API Key 或真实客户/订单数据；
+- `deploy/sql/init.sql` 仅保留建表结构、基础 RBAC 角色与权限初始化数据以及脱敏演示种子数据，可直接用于全新环境冷启动。
 
-## What v4.1 fixes
+---
 
-### 1. Workflow enforcement
-`/work` is the main entry and routes before editing. Prototype-required UI work must pass HTML prototype review and explicit user approval before production UI changes.
+## 📄 开源许可证
 
-### 2. Persistent project understanding
-Agents read a reusable Project Baseline instead of rediscovering the entire repository every time. The baseline covers technology, architecture and accepted design language, and is versioned/updated when intentional major changes occur.
-
-### 3. Frontend ↔ backend collaboration
-Contract changes work both directions:
-- backend change → frontend consumer handoff/update
-- frontend need → backend capability request
-
-No layer silently assumes another layer will adapt.
-
-## Primary lifecycle
-
-The current authoritative normal lifecycle is:
-
-`REQUEST → UNDERSTAND → BASELINE FAST CONTEXT → ROUTE → DISCOVER → DESIGN → PLAN → IMPLEMENTATION_READY → IMPLEMENT → SELF_VERIFY → REVIEW → THIRD_PARTY_AUDIT → ACCEPT → BASELINE UPDATE → INTEGRATE → optional RELEASE → optional MONITOR`
-
-`ACCEPTED`, `INTEGRATED`, and `RELEASED` are distinct evidence-backed states. The older “PRE-EDIT GUARD” name remains only as a compatibility reference; `IMPLEMENTATION_READY` is the hard production-edit gate.
-
-Every request creates `AUDIT_PLAN.md` during routing. Work type, risk and affected surfaces select specialist audit tracks automatically. A failed audit is archived and must cause code/configuration remediation, retesting, packet resealing and a new independent audit. Normal task completion also requires a task-scoped local Git commit and clean-worktree integration gate; `ACCEPTED` without the commit is only `READY_TO_COMMIT`.
-
-## Main commands
-- `/work` normal work
-- `/continue` resume
-- `/review` independent review
-- `/third-party-audit` mandatory fresh-context acceptance cross-audit
-- `/agent-provider` choose and prove a built-in or external audit Agent
-- `/release` release flow
-- `/incident` incident fast lane
-- `/ui` UI specialist entry
-- `/baseline`, `/baseline-check`, `/rebaseline` baseline maintenance
-- `/contract-handoff` contract collaboration specialist
-
-Older specialist commands remain available but are supporting tools, not competing workflows.
+本项目基于 [Apache License 2.0](LICENSE) 协议开源。  
+允许个人与企业免费商用、修改与集成，商业使用请保留原始版权声明与许可文件。
